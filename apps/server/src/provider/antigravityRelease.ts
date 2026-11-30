@@ -124,6 +124,30 @@ const registryPlatforms: Partial<Record<NodeJS.Platform, string>> = {
   win32: "windows",
 };
 const registryArchitectures: Record<string, string> = { arm64: "aarch64", x64: "x86_64" };
+// How Google names its archives, e.g. macos/agy-acp-server-1.5.0-darwin-arm64.zip
+const archiveDirectories: Partial<Record<NodeJS.Platform, string>> = {
+  darwin: "macos",
+  linux: "linux",
+  win32: "windows",
+};
+const archiveArchitectures: Record<string, string> = { arm64: "arm64", x64: "x86_64" };
+
+/**
+ * The only archive URL accepted for `version` on this platform. The registry is
+ * a public file outside this repository, so a newer entry is trusted only when
+ * it points at Google's archive with exactly the expected name.
+ */
+export function expectedAntigravityArchiveUrl(
+  platform: NodeJS.Platform,
+  arch: string,
+  version: string,
+): string | null {
+  const directory = archiveDirectories[platform];
+  const system = registryPlatforms[platform];
+  const architecture = archiveArchitectures[arch];
+  if (!directory || !system || !architecture || !versionParts(version)) return null;
+  return `${ANTIGRAVITY_DOWNLOAD_PREFIX}${directory}/agy-acp-server-${version}-${system}-${architecture}.zip`;
+}
 
 function versionParts(version: string): ReadonlyArray<number> | null {
   return /^\d+(\.\d+){1,3}$/u.test(version) ? version.split(".").map(Number) : null;
@@ -144,8 +168,9 @@ export function isNewerAntigravityVersion(candidate: string, current: string): b
 /**
  * Reads the official registry for a release newer than `pinned`. Google ships
  * agent releases more often than T3 Code, and an old agent can stop working
- * against Google's service. Only an archive on Google's download host is
- * accepted, and the installer checks it against the registry's SHA-256.
+ * against Google's service. Only Google's archive with the exact expected name
+ * for that version is accepted, and the installer checks it against the
+ * registry's SHA-256.
  * Any failure returns null, which keeps the pinned release.
  */
 export const fetchNewerAntigravityRelease = Effect.fn("fetchNewerAntigravityRelease")(function* (
@@ -167,7 +192,7 @@ export const fetchNewerAntigravityRelease = Effect.fn("fetchNewerAntigravityRele
         !entry ||
         !binary ||
         !isNewerAntigravityVersion(entry.version, pinned.version) ||
-        !binary.archive.startsWith(ANTIGRAVITY_DOWNLOAD_PREFIX) ||
+        binary.archive !== expectedAntigravityArchiveUrl(platform, arch, entry.version) ||
         !/^[a-f0-9]{64}$/u.test(binary.sha256)
       ) {
         return null;
