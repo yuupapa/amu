@@ -50,6 +50,28 @@ import {
   restartCancelledBackgroundWorkNote,
 } from "./RestartBackgroundNote.ts";
 
+const MAX_CAUSE_DEPTH = 8;
+
+/** The innermost cause, which carries the provider's own reason. */
+function rootCauseOf(error: unknown): unknown {
+  let current = error;
+  let root: unknown = undefined;
+  for (let depth = 0; depth < MAX_CAUSE_DEPTH; depth += 1) {
+    if (typeof current !== "object" || current === null || !("cause" in current)) break;
+    const next = current.cause;
+    if (next === undefined || next === null) break;
+    if (next instanceof Error ? next.message.trim() !== "" : typeof next === "string") root = next;
+    current = next;
+  }
+  return root;
+}
+
+function isSignInRequiredFailure(error: unknown): boolean {
+  const root = rootCauseOf(error);
+  const message = root instanceof Error ? root.message : typeof root === "string" ? root : "";
+  return /^Sign in to .+ in Settings before you continue\.$/.test(message);
+}
+
 export class ProviderTurnStartError extends Schema.TaggedError<ProviderTurnStartError>()(
   "ProviderTurnStartError",
   {
@@ -554,7 +576,7 @@ export const layer: Layer.Layer<
         readonly error: Error;
       }) =>
         Effect.gen(function* () {
-          const nestedCause = "cause" in failed.error ? failed.error.cause : undefined;
+          const nestedCause = rootCauseOf(failed.error);
           yield* settleRunBeforeStart({
             signal: failed.signal,
             status: "failed",
@@ -578,7 +600,11 @@ export const layer: Layer.Layer<
           });
         });
       if (sessionResult._tag === "Failure") {
-        if (input.willRetry === true) return yield* sessionResult.failure;
+        // A lost sign-in fails the same way on every attempt, so the run
+        // reports it now instead of repeating the wait.
+        if (input.willRetry === true && !isSignInRequiredFailure(sessionResult.failure)) {
+          return yield* sessionResult.failure;
+        }
         yield* settleStartFailure({
           signal: "provider-session-open-failure",
           title: "Provider session failed to open",

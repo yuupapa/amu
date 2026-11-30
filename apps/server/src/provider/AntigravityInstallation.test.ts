@@ -22,6 +22,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as AntigravityInstallation from "./AntigravityInstallation.ts";
 import { ANTIGRAVITY_AUTH_BROWSER_MARKER } from "./antigravityAuthSupport.ts";
 import {
+  isNewerAntigravityVersion,
   resolveAntigravityReleaseAsset,
   type AntigravityReleaseAsset,
 } from "./antigravityRelease.ts";
@@ -132,6 +133,7 @@ interface HarnessOptions {
   readonly fileSystem?: FileSystem.FileSystem;
   readonly validate?: AntigravityInstallation.AntigravityInstallationOptions["validate"];
   readonly useDefaultValidation?: boolean;
+  readonly newerRelease?: Effect.Effect<AntigravityReleaseAsset | null>;
 }
 
 const makeHarness = Effect.fn("test.makeAntigravityInstallation")(function* (
@@ -174,6 +176,7 @@ const makeHarness = Effect.fn("test.makeAntigravityInstallation")(function* (
   const installation = yield* AntigravityInstallation.makeAntigravityInstallation({
     baseDir,
     releaseAsset: asset,
+    ...(options.newerRelease ? { newerRelease: options.newerRelease } : {}),
     ...(options.useDefaultValidation
       ? {}
       : {
@@ -965,8 +968,8 @@ it.layer(NodeServices.layer)("Antigravity installation", (it) => {
     for (const { platform, arch } of supportedPlatforms) {
       const asset = resolveAntigravityReleaseAsset(platform, arch);
       expect(asset).not.toBeNull();
-      expect(asset?.version).toBe("1.3.0");
-      expect(asset?.url).toContain("1.3.0");
+      expect(asset?.version).toBe("1.5.0");
+      expect(asset?.url).toContain("1.5.0");
       expect(asset?.archiveBytes).toBeGreaterThan(0);
       expect(asset?.executable.bytes).toBeGreaterThan(0);
       expect(asset?.harness.bytes).toBeGreaterThan(0);
@@ -974,4 +977,38 @@ it.layer(NodeServices.layer)("Antigravity installation", (it) => {
 
     expect(resolveAntigravityReleaseAsset("freebsd", "x64")).toBeNull();
   });
+
+  it("only treats a higher dotted version as newer", () => {
+    expect(isNewerAntigravityVersion("1.5.1", "1.5.0")).toBe(true);
+    expect(isNewerAntigravityVersion("1.10.0", "1.9.9")).toBe(true);
+    expect(isNewerAntigravityVersion("1.5.0", "1.5.0")).toBe(false);
+    expect(isNewerAntigravityVersion("1.4.9", "1.5.0")).toBe(false);
+    expect(isNewerAntigravityVersion("agy_acp_server_2.0.0", "1.5.0")).toBe(false);
+  });
+
+  it.effect("installs a newer registry release that has no pinned sizes", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const pinned = yield* releaseAsset();
+      const { installation } = yield* makeHarness({
+        asset: { ...pinned, version: "fixture-old", sha256: previousReleaseId },
+        newerRelease: Effect.succeed({
+          ...pinned,
+          version: "fixture-newer",
+          archiveBytes: null,
+          executable: { name: pinned.executable.name, bytes: null },
+          harness: { name: pinned.harness.name, bytes: null },
+        }),
+      });
+      const started = yield* installation.start;
+      expect(started).toMatchObject({ phase: "downloading", version: "fixture-newer" });
+      expect(yield* terminalState(installation)).toMatchObject({
+        phase: "succeeded",
+        installedVersion: "fixture-newer",
+      });
+      const selected = yield* installation.resolve();
+      expect(selected).toMatchObject({ source: "managed", version: "fixture-newer" });
+      expect(yield* fs.readFileString(selected.executablePath)).toBe(serverContents);
+    }),
+  );
 });

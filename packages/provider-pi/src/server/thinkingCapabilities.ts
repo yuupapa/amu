@@ -36,7 +36,7 @@ export function thinkingCapabilitiesForPiModel(
     optionDescriptors: [
       {
         id: "thinking",
-        label: "Thinking",
+        label: "Reasoning",
         type: "select",
         options: levels.map((level): ProviderOptionChoice => ({
           id: level,

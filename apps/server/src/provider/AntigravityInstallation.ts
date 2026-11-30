@@ -15,6 +15,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
@@ -32,6 +33,7 @@ import {
   prepareAntigravityProfile,
 } from "./antigravityAuthSupport.ts";
 import {
+  fetchNewerAntigravityRelease,
   resolveAntigravityReleaseAsset,
   type AntigravityReleaseAsset,
 } from "./antigravityRelease.ts";
@@ -41,6 +43,11 @@ const DOWNLOAD_TIMEOUT = "45 minutes";
 const VALIDATION_TIMEOUT = "90 seconds";
 const FREE_SPACE_MARGIN = 256 * 1024 * 1024;
 const RECORD_MAX_BYTES = 8 * 1024;
+// Limits for a registry release, whose sizes are not pinned. Its archive must
+// still match the registry hash before anything is extracted.
+const UNPINNED_ARCHIVE_MAX_BYTES = 1024 * 1024 * 1024;
+const UNPINNED_MEMBER_MAX_BYTES = 2 * 1024 * 1024 * 1024;
+const RELEASE_CHECK_INTERVAL = "6 hours";
 const RELEASE_RECORD = ".install-complete.json";
 
 const ReleaseId = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/u));
@@ -115,6 +122,11 @@ export class AntigravityInstallation extends Context.Service<
 export interface AntigravityInstallationOptions {
   readonly baseDir: string;
   readonly releaseAsset?: AntigravityReleaseAsset | null;
+  /**
+   * Looks for a release newer than the pinned one. Defaults to the official
+   * registry, and to no lookup when `releaseAsset` is supplied.
+   */
+  readonly newerRelease?: Effect.Effect<AntigravityReleaseAsset | null>;
   readonly validate?: (
     executable: AntigravityExecutable,
     expectedVersion: string,
@@ -159,6 +171,13 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     options.releaseAsset === undefined
       ? resolveAntigravityReleaseAsset(platform, arch)
       : options.releaseAsset;
+  const newerRelease =
+    options.newerRelease ??
+    (options.releaseAsset === undefined && releaseAsset
+      ? fetchNewerAntigravityRelease(platform, arch, releaseAsset).pipe(
+          Effect.provideService(HttpClient.HttpClient, http),
+        )
+      : Effect.succeed(null));
   const names = executableNames(platform);
   const managedDirectory = path.join(
     options.baseDir,
@@ -471,8 +490,12 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
       const available = yield* Effect.tryPromise(() =>
         NodeFSP.statfs(versionsDirectory, { bigint: true }),
       ).pipe(Effect.option);
+      const archiveLimit = asset.archiveBytes ?? UNPINNED_ARCHIVE_MAX_BYTES;
       const required =
-        asset.archiveBytes + asset.executable.bytes + asset.harness.bytes + FREE_SPACE_MARGIN;
+        (asset.archiveBytes ?? (releaseAsset?.archiveBytes ?? 0) * 2) +
+        (asset.executable.bytes ?? (releaseAsset?.executable.bytes ?? 0) * 2) +
+        (asset.harness.bytes ?? (releaseAsset?.harness.bytes ?? 0) * 2) +
+        FREE_SPACE_MARGIN;
       if (
         Option.isSome(available) &&
         available.value.bavail * available.value.bsize < BigInt(required)
@@ -489,6 +512,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
       const archivePath = path.join(staging, "download.zip");
       const pairDirectory = path.join(staging, "runtime");
       yield* fs.makeDirectory(pairDirectory);
+      const extracted = new Map<string, number>();
       const hash = NodeCrypto.createHash("sha256");
       let downloadedBytes = 0;
       let lastProgressAt = yield* Clock.currentTimeMillis;
@@ -505,6 +529,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
         if (
           identityBody &&
           contentLength !== undefined &&
+          asset.archiveBytes !== null &&
           Number(contentLength) !== asset.archiveBytes
         ) {
           return yield* installationError(
@@ -516,7 +541,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
           Stream.tap((chunk) =>
             Effect.gen(function* () {
               downloadedBytes += chunk.byteLength;
-              if (downloadedBytes > asset.archiveBytes) {
+              if (downloadedBytes > archiveLimit) {
                 return yield* installationError(
                   "download",
                   "The Antigravity download exceeded the pinned release size.",
@@ -536,7 +561,10 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
           Stream.run(fs.sink(archivePath, { flag: "wx", mode: 0o600 })),
         );
       }).pipe(Effect.timeout(DOWNLOAD_TIMEOUT));
-      if (downloadedBytes !== asset.archiveBytes || hash.digest("hex") !== asset.sha256) {
+      if (
+        (asset.archiveBytes !== null && downloadedBytes !== asset.archiveBytes) ||
+        hash.digest("hex") !== asset.sha256
+      ) {
         return yield* installationError(
           "download",
           "The Antigravity download failed its size or SHA-256 check. Nothing was installed.",
@@ -571,7 +599,9 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
             (entry.externalFileAttributes & 0x10) !== 0 ||
             (entry.generalPurposeBitFlag & 1) !== 0 ||
             ![0, 8].includes(entry.compressionMethod) ||
-            entry.uncompressedSize !== expected.bytes
+            (expected.bytes === null
+              ? entry.uncompressedSize <= 0 || entry.uncompressedSize > UNPINNED_MEMBER_MAX_BYTES
+              : entry.uncompressedSize !== expected.bytes)
           ) {
             return yield* installationError(
               "extract",
@@ -589,7 +619,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
               Stream.tap((chunk) =>
                 Effect.gen(function* () {
                   extractedBytes += chunk.byteLength;
-                  if (extractedBytes > expected.bytes) {
+                  if (extractedBytes > entry.uncompressedSize) {
                     return yield* installationError(
                       "extract",
                       "An archive member exceeded its pinned size.",
@@ -601,9 +631,10 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
                 fs.sink(path.join(pairDirectory, entry.fileName), { flag: "wx", mode: 0o700 }),
               ),
             );
-            if (extractedBytes !== expected.bytes) {
+            if (extractedBytes !== entry.uncompressedSize) {
               return yield* installationError("extract", "An archive member was truncated.");
             }
+            extracted.set(entry.fileName, extractedBytes);
           }).pipe(Effect.scoped);
         }
         if (!seen.has(asset.executable.name) || !seen.has(asset.harness.name)) {
@@ -632,8 +663,11 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
       const record: InstalledRelease = {
         releaseId: asset.sha256,
         version: asset.version,
-        executable: asset.executable,
-        harness: asset.harness,
+        executable: {
+          name: asset.executable.name,
+          bytes: extracted.get(asset.executable.name) ?? 0,
+        },
+        harness: { name: asset.harness.name, bytes: extracted.get(asset.harness.name) ?? 0 },
       };
       yield* fs.writeFileString(
         path.join(pairDirectory, RELEASE_RECORD),
@@ -688,20 +722,21 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
             `Google does not publish an Antigravity runtime for ${platform}-${arch}. Use a supported remote environment or a custom executable.`,
           );
         }
+        const target = (yield* newerRelease) ?? releaseAsset;
         const operationId = yield* crypto.randomUUIDv4;
         const next: ProviderInstallState = {
           driver: DRIVER,
           operationId,
           phase: "downloading",
           downloadedBytes: 0,
-          totalBytes: releaseAsset.archiveBytes,
-          version: releaseAsset.version,
+          totalBytes: target.archiveBytes,
+          version: target.version,
           installedVersion: current.installedVersion,
           canRemove: current.canRemove,
           message: "Downloading Google's official Antigravity runtime.",
         };
         yield* SubscriptionRef.set(state, next);
-        const work = install(releaseAsset).pipe(
+        const work = install(target).pipe(
           Effect.onExit((exit) =>
             Exit.isFailure(exit)
               ? SubscriptionRef.update(state, (value) => {
@@ -831,6 +866,22 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
           }) satisfies ProviderInstallState,
       ),
     ),
+  );
+
+  // Settings offers an update when the target version differs from the
+  // installed one, so keep the target current while the server runs.
+  yield* newerRelease.pipe(
+    Effect.flatMap((newer) =>
+      gate.withPermit(
+        SubscriptionRef.update(state, (current) =>
+          !newer || isRunning(current) || current.version === newer.version
+            ? current
+            : { ...current, version: newer.version, totalBytes: newer.archiveBytes },
+        ),
+      ),
+    ),
+    Effect.repeat(Schedule.spaced(RELEASE_CHECK_INTERVAL)),
+    Effect.forkIn(serviceScope),
   );
 
   return AntigravityInstallation.of({

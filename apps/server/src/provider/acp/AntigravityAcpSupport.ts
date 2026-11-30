@@ -3,6 +3,9 @@ import {
   type AntigravityAuthMethod,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+  type ProviderOptionChoice,
+  type ProviderOptionDescriptor,
+  type ProviderOptionSelection,
   type ProviderSendTurnInput,
   type RuntimeMode,
 } from "@t3tools/contracts";
@@ -19,11 +22,14 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import {
+  antigravitySignInRequiredError,
   makeAntigravityStderrHandler,
   makeAntigravityStdoutTransform,
 } from "../antigravityAuthSupport.ts";
 import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import { normalizeAntigravitySessionUpdate } from "./AntigravityProtocol.ts";
+
+const ANTIGRAVITY_AUTHENTICATE_TIMEOUT = "45 seconds";
 
 export interface AntigravityAcpRuntimeInput extends Omit<
   AcpSessionRuntime.AcpSessionRuntimeOptions,
@@ -65,6 +71,17 @@ export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(
       ...input,
       authMethodId: input.authMethod ?? "oauth-personal",
       authenticateEagerly: true,
+      // Without a sign-in flow the agent waits about 150 seconds for a
+      // browser login and then reports an internal error. A stored sign-in
+      // answers within seconds, so a long wait means it is gone.
+      ...(input.onAuthorizationUrl
+        ? {}
+        : {
+            authenticateTimeout: {
+              duration: ANTIGRAVITY_AUTHENTICATE_TIMEOUT,
+              onTimeout: antigravitySignInRequiredError,
+            },
+          }),
       resumeMethod: "resume",
       cancelBehavior: "wait-for-prompt",
       clientCapabilities: {
@@ -102,12 +119,137 @@ export function antigravityPermissionMode(runtimeMode: RuntimeMode): string {
   }
 }
 
+export const ANTIGRAVITY_THINKING_LEVEL_OPTION_ID = "thinking_level";
+export const ANTIGRAVITY_THINKING_LEVEL_OPTION_LABEL = "Thinking Level";
+
+const ANTIGRAVITY_LEGACY_THINKING_VARIANTS: Readonly<
+  Record<string, { readonly familyId: string; readonly level: string }>
+> = {
+  "gemini-3.5-flash-extra-low": { familyId: "gemini-3.5-flash", level: "low" },
+  "gemini-3.5-flash-low": { familyId: "gemini-3.5-flash", level: "medium" },
+  "gemini-3-flash-agent": { familyId: "gemini-3.5-flash", level: "high" },
+  "gemini-3.1-pro-low": { familyId: "gemini-3.1-pro", level: "low" },
+  "gemini-pro-agent": { familyId: "gemini-3.1-pro", level: "high" },
+};
+
+const ANTIGRAVITY_THINKING_LEVEL_LABELS: Readonly<Record<string, string>> = {
+  minimal: "Minimal",
+  low: "Low",
+  medium: "Medium",
+  high: "High",
+  xhigh: "Extra",
+  extra_high: "Extra High",
+  max: "Max",
+};
+
+const ANTIGRAVITY_THINKING_LEVEL_ORDER = [
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "extra_high",
+  "max",
+] as const;
+
+function thinkingLevelRank(level: string): number {
+  const index = (ANTIGRAVITY_THINKING_LEVEL_ORDER as ReadonlyArray<string>).indexOf(level);
+  return index >= 0 ? index : ANTIGRAVITY_THINKING_LEVEL_ORDER.length;
+}
+
+export function parseAntigravityThinkingVariant(
+  modelId: string,
+): { readonly familyId: string; readonly level: string; readonly label: string } | undefined {
+  const legacy = ANTIGRAVITY_LEGACY_THINKING_VARIANTS[modelId];
+  if (legacy !== undefined) {
+    return {
+      familyId: legacy.familyId,
+      level: legacy.level,
+      label: ANTIGRAVITY_THINKING_LEVEL_LABELS[legacy.level] ?? legacy.level,
+    };
+  }
+  const stripped = modelId.endsWith("-effort") ? modelId.slice(0, -"-effort".length) : modelId;
+  const separator = stripped.lastIndexOf("-");
+  if (separator <= 0) return undefined;
+  const familyId = stripped.slice(0, separator);
+  const level = stripped.slice(separator + 1);
+  const label = ANTIGRAVITY_THINKING_LEVEL_LABELS[level];
+  if (!familyId || label === undefined) return undefined;
+  return { familyId, level, label };
+}
+
+/**
+ * Mirrors `agy_acp_server`'s `_group_models` + `_thinking_level_option`:
+ * collapses concrete CCPA / Agent Platform thinking-level model IDs into a
+ * per-family `thinking_level` select descriptor when a family offers at least
+ * two variants and the bare family ID itself is not an ungrouped model ID.
+ * The first variant listed by the server for a family is its default level.
+ */
+export function buildAntigravityThinkingDescriptorsByFamily(
+  availableModels: ReadonlyArray<EffectAcpSchema.ModelInfo> | null | undefined,
+): ReadonlyMap<string, Extract<ProviderOptionDescriptor, { type: "select" }>> {
+  const descriptors = new Map<string, Extract<ProviderOptionDescriptor, { type: "select" }>>();
+  if (!availableModels || availableModels.length === 0) return descriptors;
+
+  const offeredIds = new Set(availableModels.map((model) => model.modelId));
+  const byFamily = new Map<string, Array<{ readonly level: string; readonly label: string }>>();
+
+  for (const model of availableModels) {
+    const parsed = parseAntigravityThinkingVariant(model.modelId);
+    if (parsed === undefined) continue;
+    let members = byFamily.get(parsed.familyId);
+    if (members === undefined) {
+      members = [];
+      byFamily.set(parsed.familyId, members);
+    }
+    if (!members.some((entry) => entry.level === parsed.level)) {
+      members.push({ level: parsed.level, label: parsed.label });
+    }
+  }
+
+  for (const [familyId, members] of byFamily) {
+    if (members.length < 2 || offeredIds.has(familyId)) continue;
+    const defaultLevel = members[0]?.level;
+    const ordered = [...members].sort(
+      (left, right) => thinkingLevelRank(left.level) - thinkingLevelRank(right.level),
+    );
+    const options: Array<ProviderOptionChoice> = ordered.map((entry) => ({
+      id: entry.level,
+      label: entry.label,
+      ...(entry.level === defaultLevel ? { isDefault: true } : {}),
+    }));
+    descriptors.set(familyId, {
+      id: ANTIGRAVITY_THINKING_LEVEL_OPTION_ID,
+      label: ANTIGRAVITY_THINKING_LEVEL_OPTION_LABEL,
+      type: "select",
+      options,
+    });
+  }
+
+  return descriptors;
+}
+
+export function defaultAntigravityThinkingLevelForFamily(
+  availableModels: ReadonlyArray<EffectAcpSchema.ModelInfo> | null | undefined,
+  familyId: string,
+): string | undefined {
+  return buildAntigravityThinkingDescriptorsByFamily(availableModels)
+    .get(familyId)
+    ?.options.find((option) => option.isDefault)?.id;
+}
+
+function flattenSelectConfigOptions(
+  options: EffectAcpSchema.SessionConfigSelectOptions,
+): ReadonlyArray<EffectAcpSchema.SessionConfigSelectOption> {
+  return options.flatMap((entry) => ("value" in entry ? [entry] : entry.options));
+}
+
 function antigravityModelOptions(
   configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption>,
 ) {
   const model = configOptions.find((option) => option.id === "model");
   if (model?.type !== "select") return [];
-  return model.options.flatMap((entry) => ("value" in entry ? [entry] : entry.options));
+  return flattenSelectConfigOptions(model.options);
 }
 
 /**
@@ -136,8 +278,11 @@ export const applyAntigravityAcpModelSelection = Effect.fn("applyAntigravityAcpM
     readonly runtime: Pick<
       AcpSessionRuntime.AcpSessionRuntime["Service"],
       "getConfigOptions" | "setModel"
-    >;
+    > &
+      Partial<Pick<AcpSessionRuntime.AcpSessionRuntime["Service"], "setConfigOption">>;
     readonly model: string | null | undefined;
+    readonly options?: ReadonlyArray<ProviderOptionSelection> | null | undefined;
+    readonly availableModels?: ReadonlyArray<EffectAcpSchema.ModelInfo> | null | undefined;
     /** Model to select for the provider default alias. See `resolveAntigravityModel`. */
     readonly defaultModel?: string | undefined;
     readonly mapError: (cause: EffectAcpErrors.AcpError) => E;
@@ -150,22 +295,66 @@ export const applyAntigravityAcpModelSelection = Effect.fn("applyAntigravityAcpM
       model: input.model,
       defaultModel: input.defaultModel,
     });
+    const explicitThinking = input.options?.find(
+      (selection) =>
+        selection.id === ANTIGRAVITY_THINKING_LEVEL_OPTION_ID &&
+        typeof selection.value === "string",
+    );
+    const explicitThinkingLevel =
+      typeof explicitThinking?.value === "string" ? explicitThinking.value : undefined;
+
     // The default alias never sends an internal ID. It selects the manifest
     // default when that differs from the agent's current model, and otherwise
-    // leaves the agent's choice alone.
+    // leaves the agent's choice alone unless an explicit thinking level was requested.
     const explicit = Boolean(input.model) && input.model !== ANTIGRAVITY_DEFAULT_MODEL;
-    if (resolved === undefined || (!explicit && resolved === current)) return current;
-    const options = antigravityModelOptions(configOptions);
-    if (!options.some((option) => option.value === resolved)) {
-      return yield* Effect.fail(
-        input.mapError(
-          EffectAcpErrors.AcpRequestError.invalidParams(
-            `Antigravity model '${resolved}' is unavailable for this Google account. Select an available model.`,
-          ),
-        ),
-      );
+    if (
+      resolved === undefined ||
+      (!explicit && resolved === current && explicitThinkingLevel === undefined)
+    ) {
+      return current;
     }
-    yield* input.runtime.setModel(resolved).pipe(Effect.mapError(input.mapError));
+
+    if (explicit || resolved !== current) {
+      const options = antigravityModelOptions(configOptions);
+      if (!options.some((option) => option.value === resolved)) {
+        return yield* Effect.fail(
+          input.mapError(
+            EffectAcpErrors.AcpRequestError.invalidParams(
+              `Antigravity model '${resolved}' is unavailable for this Google account. Select an available model.`,
+            ),
+          ),
+        );
+      }
+      yield* input.runtime.setModel(resolved).pipe(Effect.mapError(input.mapError));
+    }
+
+    if (input.runtime.setConfigOption !== undefined) {
+      const latestConfigOptions = yield* input.runtime.getConfigOptions;
+      const thinkingOption = latestConfigOptions.find(
+        (option) =>
+          option.id === ANTIGRAVITY_THINKING_LEVEL_OPTION_ID || option.category === "thought_level",
+      );
+      if (thinkingOption?.type === "select") {
+        const desiredThinkingLevel =
+          explicitThinkingLevel ??
+          (explicit || resolved !== current
+            ? defaultAntigravityThinkingLevelForFamily(input.availableModels, resolved)
+            : undefined);
+        const advertisedValues = flattenSelectConfigOptions(thinkingOption.options).map(
+          (choice) => choice.value,
+        );
+        if (
+          desiredThinkingLevel !== undefined &&
+          advertisedValues.includes(desiredThinkingLevel) &&
+          thinkingOption.currentValue !== desiredThinkingLevel
+        ) {
+          yield* input.runtime
+            .setConfigOption(thinkingOption.id, desiredThinkingLevel)
+            .pipe(Effect.mapError(input.mapError));
+        }
+      }
+    }
+
     return resolved;
   },
 );

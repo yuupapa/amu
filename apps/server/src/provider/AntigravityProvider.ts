@@ -2,6 +2,8 @@ import {
   ANTIGRAVITY_DEFAULT_MODEL,
   ProviderDriverKind,
   type AntigravitySettings,
+  type ProviderOptionChoice,
+  type ProviderOptionDescriptor,
   type ProviderSetupError,
   type ServerProvider,
   type ServerProviderModel,
@@ -19,6 +21,11 @@ import type * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
+import {
+  ANTIGRAVITY_THINKING_LEVEL_OPTION_ID,
+  ANTIGRAVITY_THINKING_LEVEL_OPTION_LABEL,
+  buildAntigravityThinkingDescriptorsByFamily,
+} from "./acp/AntigravityAcpSupport.ts";
 import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
 import {
   makeManualOnlyProviderMaintenanceCapabilities,
@@ -42,9 +49,51 @@ type SessionSetupResult = Pick<
   "configOptions" | "models"
 >;
 
-/** Keep the native model IDs, including model-specific thinking levels. */
+function buildLiveThinkingDescriptor(
+  configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption> | null | undefined,
+  fallbackDefaultId: string | undefined,
+): Extract<ProviderOptionDescriptor, { type: "select" }> | undefined {
+  const thinkingConfig = configOptions?.find(
+    (option) =>
+      option.id === ANTIGRAVITY_THINKING_LEVEL_OPTION_ID || option.category === "thought_level",
+  );
+  if (thinkingConfig?.type !== "select") return undefined;
+  const rawChoices = thinkingConfig.options.flatMap((entry) =>
+    "value" in entry ? [entry] : entry.options,
+  );
+  const seen = new Set<string>();
+  const validIds = rawChoices.map((choice) => choice.value.trim()).filter(Boolean);
+  const defaultId =
+    fallbackDefaultId && validIds.includes(fallbackDefaultId)
+      ? fallbackDefaultId
+      : thinkingConfig.currentValue && validIds.includes(thinkingConfig.currentValue)
+        ? thinkingConfig.currentValue
+        : undefined;
+  const options: Array<ProviderOptionChoice> = [];
+  for (const choice of rawChoices) {
+    const id = choice.value.trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    options.push({
+      id,
+      label: choice.name.trim() || id,
+      ...(choice.description?.trim() ? { description: choice.description.trim() } : {}),
+      ...(id === defaultId ? { isDefault: true } : {}),
+    });
+  }
+  if (options.length === 0) return undefined;
+  return {
+    id: thinkingConfig.id.trim() || ANTIGRAVITY_THINKING_LEVEL_OPTION_ID,
+    label: thinkingConfig.name.trim() || ANTIGRAVITY_THINKING_LEVEL_OPTION_LABEL,
+    type: "select",
+    options,
+  };
+}
+
+/** Keep the native model IDs, including per-family thinking-level capabilities. */
 export function buildAntigravityModelsFromSession(
   setup: SessionSetupResult,
+  previousModels?: ReadonlyArray<ServerProviderModel>,
 ): ReadonlyArray<ServerProviderModel> {
   const config = setup.configOptions?.find(
     (option) => option.id === "model" || option.category === "model",
@@ -60,10 +109,43 @@ export function buildAntigravityModelsFromSession(
             name: model.name,
           })) ?? [])
         : [];
+  const derivedThinkingByFamily = buildAntigravityThinkingDescriptorsByFamily(
+    setup.models?.availableModels,
+  );
+  const previousThinkingBySlug = new Map<
+    string,
+    Extract<ProviderOptionDescriptor, { type: "select" }>
+  >();
+  for (const model of previousModels ?? []) {
+    const existing = model.capabilities?.optionDescriptors?.find(
+      (descriptor): descriptor is Extract<ProviderOptionDescriptor, { type: "select" }> =>
+        descriptor.type === "select" && descriptor.id === ANTIGRAVITY_THINKING_LEVEL_OPTION_ID,
+    );
+    if (existing !== undefined) {
+      previousThinkingBySlug.set(model.slug, existing);
+    }
+  }
+
   const seen = new Set<string>();
   return entries.flatMap((entry): ServerProviderModel[] => {
     if (!entry.value.trim() || seen.has(entry.value)) return [];
     seen.add(entry.value);
+    const derivedDescriptor = derivedThinkingByFamily.get(entry.value);
+    const previousDescriptor =
+      setup.models === undefined ? previousThinkingBySlug.get(entry.value) : undefined;
+    const defaultChoiceId =
+      derivedDescriptor?.options.find((option) => option.isDefault)?.id ??
+      previousDescriptor?.options.find((option) => option.isDefault)?.id;
+    const liveDescriptor =
+      entry.value === currentValue
+        ? buildLiveThinkingDescriptor(setup.configOptions, defaultChoiceId)
+        : undefined;
+    const thinkingDescriptor = liveDescriptor ?? derivedDescriptor ?? previousDescriptor;
+    const capabilities =
+      thinkingDescriptor !== undefined
+        ? createModelCapabilities({ optionDescriptors: [thinkingDescriptor] })
+        : EMPTY_MODEL_CAPABILITIES;
+
     return [
       {
         slug: entry.value,
@@ -72,7 +154,7 @@ export function buildAntigravityModelsFromSession(
         ...(entry.value === currentValue
           ? { isDefault: true, aliases: [ANTIGRAVITY_DEFAULT_MODEL] }
           : {}),
-        capabilities: EMPTY_MODEL_CAPABILITIES,
+        capabilities,
       },
     ];
   });
@@ -308,9 +390,9 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   const onConfigOptionsUpdated = Effect.fn("AntigravityProvider.onConfigOptionsUpdated")(function* (
     configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption>,
   ) {
-    const models = buildAntigravityModelsFromSession({ configOptions });
     yield* SubscriptionRef.update(metadata, (state) => {
       if (state.draft.auth.status !== "authenticated") return state;
+      const models = buildAntigravityModelsFromSession({ configOptions }, state.draft.models);
       return { ...state, draft: { ...state.draft, models } };
     });
   });

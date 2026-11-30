@@ -55,6 +55,15 @@ Managed installation supports Apple Silicon macOS, Linux x64 or ARM64, and Windo
 x64 or ARM64. Intel Macs can connect to a supported remote environment. Allow
 several GB of free disk space, especially on Linux.
 
+Google updates the Antigravity runtime more often than T3 Code. T3 Code checks the
+official ACP Registry for a newer runtime, and **Settings → Providers → Antigravity**
+shows **Update Antigravity** when one is available. Update when sessions fail to
+start or models stop loading: an old runtime can stop working with Google's service.
+
+If Antigravity reports that you need to sign in, sign in again from the same
+settings card. A session that cannot use the saved sign-in stops within a minute
+and says so.
+
 ### Use a manual installation
 
 Download the archive for your environment from the [official ACP Registry][registry].

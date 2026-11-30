@@ -670,4 +670,136 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       }),
     ),
   );
+
+  it.effect(
+    "derives per-family thinking_level descriptors for grouped Gemini models and preserves them across config updates",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const groupedSetup = {
+            sessionId: "session-grouped",
+            models: {
+              currentModelId: "gemini-3.8-flash-high",
+              availableModels: [
+                { modelId: "gemini-4-neon-high", name: "Gemini 4 Neon (High)" },
+                { modelId: "gemini-4-neon-xhigh", name: "Gemini 4 Neon (Extra)" },
+                { modelId: "gemini-4-neon-medium", name: "Gemini 4 Neon (Medium)" },
+                { modelId: "gemini-4-neon-low", name: "Gemini 4 Neon (Low)" },
+                { modelId: "gemini-4-carbon-medium", name: "Gemini 4 Carbon (Medium)" },
+                { modelId: "gemini-4-carbon-high", name: "Gemini 4 Carbon (High)" },
+                { modelId: "gemini-4-carbon-low", name: "Gemini 4 Carbon (Low)" },
+                { modelId: "gemini-3.8-flash-high", name: "Gemini 3.8 Flash (High)" },
+                { modelId: "gemini-3.8-flash-medium", name: "Gemini 3.8 Flash (Medium)" },
+                { modelId: "gemini-3.8-flash-low", name: "Gemini 3.8 Flash (Low)" },
+                { modelId: "gpt-oss-120b-medium", name: "GPT-OSS 120B (Medium)" },
+              ],
+            },
+            configOptions: [
+              {
+                id: "model",
+                name: "Model",
+                category: "model",
+                type: "select",
+                currentValue: "gemini-3.8-flash",
+                options: [
+                  { value: "gemini-4-neon", name: "Gemini 4 Neon" },
+                  { value: "gemini-4-carbon", name: "Gemini 4 Carbon" },
+                  { value: "gemini-3.8-flash", name: "Gemini 3.8 Flash" },
+                  { value: "gpt-oss-120b-medium", name: "GPT-OSS 120B (Medium)" },
+                ],
+              },
+              {
+                id: "thinking_level",
+                name: "Thinking Level",
+                category: "thought_level",
+                type: "select",
+                currentValue: "high",
+                options: [
+                  { value: "low", name: "Low" },
+                  { value: "medium", name: "Medium" },
+                  { value: "high", name: "High" },
+                ],
+              },
+            ],
+          } satisfies EffectAcpSchema.NewSessionResponse;
+
+          const harness = yield* makeHarness();
+          yield* harness.initialize;
+          yield* harness.provider.onSessionStarted({
+            ...started,
+            sessionSetupResult: groupedSetup,
+          });
+
+          const initialModels = (yield* harness.provider.snapshot.getSnapshot).models;
+          const neon = initialModels.find((model) => model.slug === "gemini-4-neon");
+          const carbon = initialModels.find((model) => model.slug === "gemini-4-carbon");
+          const gptOss = initialModels.find((model) => model.slug === "gpt-oss-120b-medium");
+
+          expect(neon?.capabilities?.optionDescriptors).toEqual([
+            {
+              id: "thinking_level",
+              label: "Thinking Level",
+              type: "select",
+              options: [
+                { id: "low", label: "Low" },
+                { id: "medium", label: "Medium" },
+                { id: "high", label: "High", isDefault: true },
+                { id: "xhigh", label: "Extra" },
+              ],
+            },
+          ]);
+          expect(carbon?.capabilities?.optionDescriptors).toEqual([
+            {
+              id: "thinking_level",
+              label: "Thinking Level",
+              type: "select",
+              options: [
+                { id: "low", label: "Low" },
+                { id: "medium", label: "Medium", isDefault: true },
+                { id: "high", label: "High" },
+              ],
+            },
+          ]);
+          expect(gptOss?.capabilities?.optionDescriptors).toEqual([]);
+
+          yield* harness.provider.onConfigOptionsUpdated([
+            {
+              id: "model",
+              name: "Model",
+              category: "model",
+              type: "select",
+              currentValue: "gemini-4-carbon",
+              options: [
+                { value: "gemini-4-neon", name: "Gemini 4 Neon" },
+                { value: "gemini-4-carbon", name: "Gemini 4 Carbon" },
+                { value: "gemini-3.8-flash", name: "Gemini 3.8 Flash" },
+                { value: "gpt-oss-120b-medium", name: "GPT-OSS 120B (Medium)" },
+              ],
+            },
+            {
+              id: "thinking_level",
+              name: "Thinking Level",
+              category: "thought_level",
+              type: "select",
+              currentValue: "low",
+              options: [
+                { value: "low", name: "Low" },
+                { value: "medium", name: "Medium" },
+                { value: "high", name: "High" },
+              ],
+            },
+          ]);
+
+          const updatedModels = (yield* harness.provider.snapshot.getSnapshot).models;
+          expect(
+            updatedModels.find((model) => model.slug === "gemini-4-neon")?.capabilities
+              ?.optionDescriptors,
+          ).toEqual(neon?.capabilities?.optionDescriptors);
+          expect(
+            updatedModels.find((model) => model.slug === "gemini-4-carbon")?.capabilities
+              ?.optionDescriptors,
+          ).toEqual(carbon?.capabilities?.optionDescriptors);
+        }),
+      ),
+  );
 });

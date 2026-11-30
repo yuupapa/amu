@@ -401,6 +401,12 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
     const fingerprint = `${part}/${wal._tag === "Some" ? wal.value.part : "-"}`;
     const cached = cache?.get(canonical);
     if (cached?.fingerprint === fingerprint) return cached.candidates;
+    // A launch that stopped before the agent wrote its schema leaves an empty
+    // file. It holds no history, so it is not a read failure.
+    if (stat.size === 0 && (wal._tag === "None" || wal.value.stat.size === 0)) {
+      cache?.set(canonical, { fingerprint, candidates: [] });
+      return [];
+    }
     const candidates = yield* readDatabase(
       path,
       pathService.basename(path, ".db"),

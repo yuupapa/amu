@@ -176,6 +176,11 @@ function authSupportError(detail: string) {
   return new AcpErrors.AcpTransportError({ detail, cause: undefined });
 }
 
+/** The error a launch reports when the instance has no usable sign-in. */
+export function antigravitySignInRequiredError() {
+  return authSupportError(ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE);
+}
+
 /** Recognizes native auth failures and interactive login blocked by T3. */
 export function isAntigravitySignInRequiredError(error: unknown): boolean {
   return (

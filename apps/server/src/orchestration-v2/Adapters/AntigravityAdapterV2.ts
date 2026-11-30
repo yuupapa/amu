@@ -173,13 +173,15 @@ export function makeAntigravityAcpAdapterFlavor(
     preferResumeSession: true,
     subagentsIdleOnTurnCompletion: true,
     ...(options.onSessionEvent === undefined ? {} : { onSessionEvent: options.onSessionEvent }),
-    applyModelSelection: ({ runtime, modelSelection }) =>
+    applyModelSelection: ({ runtime, startResult, modelSelection }) =>
       Effect.gen(function* () {
         const defaultModel = yield* options.defaultModel;
         return yield* applyAntigravityAcpModelSelection({
           runtime,
           model:
             modelSelection.model === ANTIGRAVITY_DEFAULT_MODEL ? undefined : modelSelection.model,
+          options: modelSelection.options,
+          availableModels: startResult.sessionSetupResult.models?.availableModels,
           defaultModel,
           mapError: (cause) => cause,
         });

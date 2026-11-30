@@ -54,6 +54,7 @@ const waitForResumeRelease = process.env.T3_ACP_WAIT_FOR_RESUME_RELEASE === "1";
 const completeFirstPromptOnCancel = process.env.T3_ACP_COMPLETE_FIRST_PROMPT_ON_CANCEL === "1";
 const floodStderr = process.env.T3_ACP_FLOOD_STDERR === "1";
 const hangPromptForever = process.env.T3_ACP_HANG_PROMPT_FOREVER === "1";
+const hangAuthenticateForever = process.env.T3_ACP_HANG_AUTHENTICATE_FOREVER === "1";
 // Sends fs/write_text_file for this path, then fs/read_text_file, at the start of
 // each prompt whatever the client advertised, and appends each outcome as a JSON
 // line to T3_ACP_CLIENT_FS_PROBE_LOG_PATH.
@@ -516,6 +517,8 @@ const program = Effect.gen(function* () {
   // GEMINI_API_KEY from the process environment and rejects when it is missing.
   yield* agent.handleAuthenticate((request) =>
     Effect.gen(function* () {
+      // Mirrors an agent that waits for a browser login that never arrives.
+      if (hangAuthenticateForever) return yield* Effect.never;
       if (antigravityProfile) {
         if (
           request.methodId !== "oauth-personal" &&

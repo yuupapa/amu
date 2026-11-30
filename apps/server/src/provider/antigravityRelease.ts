@@ -1,87 +1,101 @@
-const ANTIGRAVITY_RELEASE_VERSION = "1.3.0";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+
+const ANTIGRAVITY_RELEASE_VERSION = "1.5.0";
+const ANTIGRAVITY_REGISTRY_URL =
+  "https://raw.githubusercontent.com/agentclientprotocol/registry/main/antigravity-acp/agent.json";
+const ANTIGRAVITY_DOWNLOAD_PREFIX = "https://dl.google.com/agy-extensions/releases/";
+const REGISTRY_TIMEOUT = "10 seconds";
+const REGISTRY_MAX_BYTES = 64 * 1024;
 
 export interface AntigravityReleaseAsset {
   readonly version: string;
   readonly url: string;
   readonly sha256: string;
-  readonly archiveBytes: number;
+  /**
+   * Sizes are pinned for the release this build ships with. A newer release
+   * found in the registry has none: its archive hash is the integrity check.
+   */
+  readonly archiveBytes: number | null;
   readonly executable: {
     readonly name: string;
-    readonly bytes: number;
+    readonly bytes: number | null;
   };
   readonly harness: {
     readonly name: string;
-    readonly bytes: number;
+    readonly bytes: number | null;
   };
 }
 
-// URLs come from the official registry. Hashes and sizes were checked on 2026-10-05.
-// https://github.com/agentclientprotocol/registry/blob/dc55a34900fdd60e5e97c1cbd7825c5a1df673fc/antigravity-acp/agent.json
+// URLs and hashes come from the official registry. Sizes were read from the
+// archives on 2026-11-18.
+// https://github.com/agentclientprotocol/registry/blob/main/antigravity-acp/agent.json
 const releaseAssets = new Map<string, AntigravityReleaseAsset>([
   [
     "darwin-arm64",
     {
       version: ANTIGRAVITY_RELEASE_VERSION,
-      url: "https://dl.google.com/agy-extensions/releases/macos/agy-acp-server-1.3.0-darwin-arm64.zip",
-      sha256: "7cd97045f7b4fe81175a107cdf16f9c51484e3c78a5162cae415338bb6aa5b88",
-      archiveBytes: 111_456_962,
-      executable: { name: "agy_acp_server.par", bytes: 278_535_456 },
-      harness: { name: "localharness_external", bytes: 118_611_392 },
+      url: "https://dl.google.com/agy-extensions/releases/macos/agy-acp-server-1.5.0-darwin-arm64.zip",
+      sha256: "c82ecb4ef476bfc35cbe5b2745cdddef873b99c9f5bd7fd11e5ca1fc1667a3fc",
+      archiveBytes: 100_401_185,
+      executable: { name: "agy_acp_server.par", bytes: 179_756_208 },
+      harness: { name: "localharness_external", bytes: 129_572_384 },
     },
   ],
   [
     "darwin-x64",
     {
       version: ANTIGRAVITY_RELEASE_VERSION,
-      url: "https://dl.google.com/agy-extensions/releases/macos/agy-acp-server-1.3.0-darwin-x86_64.zip",
-      sha256: "bb23956b89984bf5d354af2c3725e6c57f0cc1b7228e77a0e91c9c2bc1d47646",
-      archiveBytes: 117_245_544,
-      executable: { name: "agy_acp_server.par", bytes: 282_840_688 },
-      harness: { name: "localharness_external", bytes: 124_175_392 },
+      url: "https://dl.google.com/agy-extensions/releases/macos/agy-acp-server-1.5.0-darwin-x86_64.zip",
+      sha256: "86a94e33b25d4a38ff30526ad844546860aa9ed98698498d9e87d30eb794426e",
+      archiveBytes: 106_461_356,
+      executable: { name: "agy_acp_server.par", bytes: 184_151_792 },
+      harness: { name: "localharness_external", bytes: 134_730_544 },
     },
   ],
   [
     "linux-x64",
     {
       version: ANTIGRAVITY_RELEASE_VERSION,
-      url: "https://dl.google.com/agy-extensions/releases/linux/agy-acp-server-1.3.0-linux-x86_64.zip",
-      sha256: "9fb60956af0a9d76220a4db91ca9ac88e2a2372ad68f985ab5fceace6b825b96",
-      archiveBytes: 333_727_150,
-      executable: { name: "agy_acp_server.par", bytes: 926_533_965 },
-      harness: { name: "localharness_external", bytes: 130_388_040 },
+      url: "https://dl.google.com/agy-extensions/releases/linux/agy-acp-server-1.5.0-linux-x86_64.zip",
+      sha256: "36f373e8948edf1727b39c7d62b5722d6a4474bdfd72b04ad3d6def571808c9f",
+      archiveBytes: 274_069_093,
+      executable: { name: "agy_acp_server.par", bytes: 714_224_576 },
+      harness: { name: "localharness_external", bytes: 139_570_072 },
     },
   ],
   [
     "linux-arm64",
     {
       version: ANTIGRAVITY_RELEASE_VERSION,
-      url: "https://dl.google.com/agy-extensions/releases/linux/agy-acp-server-1.3.0-linux-arm64.zip",
-      sha256: "500b0bc0fb858e88f4df404d4cedf80bf9298c178291e39e383d6c50b111cbdf",
-      archiveBytes: 321_690_363,
-      executable: { name: "agy_acp_server.par", bytes: 930_848_992 },
-      harness: { name: "localharness_external", bytes: 123_224_968 },
+      url: "https://dl.google.com/agy-extensions/releases/linux/agy-acp-server-1.5.0-linux-arm64.zip",
+      sha256: "1e184f439477b54138e94440056b26a78c0a8075a8fd2ffda637ec31267c6459",
+      archiveBytes: 264_366_319,
+      executable: { name: "agy_acp_server.par", bytes: 721_489_411 },
+      harness: { name: "localharness_external", bytes: 132_951_888 },
     },
   ],
   [
     "win32-x64",
     {
       version: ANTIGRAVITY_RELEASE_VERSION,
-      url: "https://dl.google.com/agy-extensions/releases/windows/agy-acp-server-1.3.0-windows-x86_64.zip",
-      sha256: "65215e0688681fa3116e048a9eab27ef53af1bbd6f3da3f1c52bd4911d8b17f9",
-      archiveBytes: 124_509_787,
-      executable: { name: "agy_acp_server.exe", bytes: 81_437_336 },
-      harness: { name: "localharness_external.exe", bytes: 145_548_952 },
+      url: "https://dl.google.com/agy-extensions/releases/windows/agy-acp-server-1.5.0-windows-x86_64.zip",
+      sha256: "6163f6b59b381bae419652dbae167bc8cda0ef29d665c0ba8af3d8c7fddd8867",
+      archiveBytes: 105_513_364,
+      executable: { name: "agy_acp_server.exe", bytes: 58_314_376 },
+      harness: { name: "localharness_external.exe", bytes: 155_782_808 },
     },
   ],
   [
     "win32-arm64",
     {
       version: ANTIGRAVITY_RELEASE_VERSION,
-      url: "https://dl.google.com/agy-extensions/releases/windows/agy-acp-server-1.3.0-windows-arm64.zip",
-      sha256: "4a0f469720e9beb9438a979f543fdbfad5022ebe0992c052c590bd78b3144ca3",
-      archiveBytes: 124_654_803,
-      executable: { name: "agy_acp_server.exe", bytes: 85_893_472 },
-      harness: { name: "localharness_external.exe", bytes: 135_640_216 },
+      url: "https://dl.google.com/agy-extensions/releases/windows/agy-acp-server-1.5.0-windows-arm64.zip",
+      sha256: "340092b8af6dafc71eb15f4a8ec54b4d1f0bce16d1fa4d163b562c50b905f8f4",
+      archiveBytes: 108_145_235,
+      executable: { name: "agy_acp_server.exe", bytes: 65_077_040 },
+      harness: { name: "localharness_external.exe", bytes: 147_104_920 },
     },
   ],
 ]);
@@ -92,3 +106,82 @@ export function resolveAntigravityReleaseAsset(
 ): AntigravityReleaseAsset | null {
   return releaseAssets.get(`${platform}-${arch}`) ?? null;
 }
+
+const RegistryEntry = Schema.Struct({
+  version: Schema.String,
+  distribution: Schema.Struct({
+    binary: Schema.Record(
+      Schema.String,
+      Schema.Struct({ archive: Schema.String, sha256: Schema.String }),
+    ),
+  }),
+});
+const decodeRegistryEntry = Schema.decodeUnknownEffect(Schema.fromJsonString(RegistryEntry));
+
+const registryPlatforms: Partial<Record<NodeJS.Platform, string>> = {
+  darwin: "darwin",
+  linux: "linux",
+  win32: "windows",
+};
+const registryArchitectures: Record<string, string> = { arm64: "aarch64", x64: "x86_64" };
+
+function versionParts(version: string): ReadonlyArray<number> | null {
+  return /^\d+(\.\d+){1,3}$/u.test(version) ? version.split(".").map(Number) : null;
+}
+
+/** True when `candidate` is a plain dotted version above `current`. */
+export function isNewerAntigravityVersion(candidate: string, current: string): boolean {
+  const next = versionParts(candidate);
+  const base = versionParts(current);
+  if (!next || !base) return false;
+  for (let index = 0; index < Math.max(next.length, base.length); index += 1) {
+    const difference = (next[index] ?? 0) - (base[index] ?? 0);
+    if (difference !== 0) return difference > 0;
+  }
+  return false;
+}
+
+/**
+ * Reads the official registry for a release newer than `pinned`. Google ships
+ * agent releases more often than T3 Code, and an old agent can stop working
+ * against Google's service. Only an archive on Google's download host is
+ * accepted, and the installer checks it against the registry's SHA-256.
+ * Any failure returns null, which keeps the pinned release.
+ */
+export const fetchNewerAntigravityRelease = Effect.fn("fetchNewerAntigravityRelease")(function* (
+  platform: NodeJS.Platform,
+  arch: string,
+  pinned: AntigravityReleaseAsset,
+) {
+  const http = yield* HttpClient.HttpClient;
+  const key = `${registryPlatforms[platform]}-${registryArchitectures[arch]}`;
+  return yield* http.execute(HttpClientRequest.get(ANTIGRAVITY_REGISTRY_URL)).pipe(
+    Effect.flatMap(HttpClientResponse.filterStatusOk),
+    Effect.flatMap((response) => response.text),
+    Effect.flatMap((text) =>
+      text.length <= REGISTRY_MAX_BYTES ? decodeRegistryEntry(text) : Effect.succeed(null),
+    ),
+    Effect.map((entry): AntigravityReleaseAsset | null => {
+      const binary = entry?.distribution.binary[key];
+      if (
+        !entry ||
+        !binary ||
+        !isNewerAntigravityVersion(entry.version, pinned.version) ||
+        !binary.archive.startsWith(ANTIGRAVITY_DOWNLOAD_PREFIX) ||
+        !/^[a-f0-9]{64}$/u.test(binary.sha256)
+      ) {
+        return null;
+      }
+      return {
+        version: entry.version,
+        url: binary.archive,
+        sha256: binary.sha256,
+        archiveBytes: null,
+        executable: { name: pinned.executable.name, bytes: null },
+        harness: { name: pinned.harness.name, bytes: null },
+      };
+    }),
+    Effect.timeout(REGISTRY_TIMEOUT),
+    Effect.orElseSucceed(() => null),
+  );
+});

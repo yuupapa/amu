@@ -168,6 +168,90 @@ describe("applyAntigravityAcpModelSelection", () => {
       expect(error).toEqual({ operation: "select-model", cause: nativeError });
     }),
   );
+
+  it.effect(
+    "applies explicit thinking_level and aligns to family default when switching grouped models",
+    () =>
+      Effect.gen(function* () {
+        const calls: Array<{ readonly kind: string; readonly value: string }> = [];
+        let currentModel = "gemini-3.8-flash";
+        let currentThinking = "high";
+        const availableModels = [
+          { modelId: "gemini-4-carbon-medium", name: "Gemini 4 Carbon (Medium)" },
+          { modelId: "gemini-4-carbon-high", name: "Gemini 4 Carbon (High)" },
+          { modelId: "gemini-4-carbon-low", name: "Gemini 4 Carbon (Low)" },
+          { modelId: "gemini-3.8-flash-high", name: "Gemini 3.8 Flash (High)" },
+          { modelId: "gemini-3.8-flash-low", name: "Gemini 3.8 Flash (Low)" },
+        ];
+        const runtime = {
+          getConfigOptions: Effect.sync((): ReadonlyArray<EffectAcpSchema.SessionConfigOption> => [
+            {
+              id: "model",
+              name: "Model",
+              category: "model",
+              type: "select",
+              currentValue: currentModel,
+              options: [
+                { value: "gemini-4-carbon", name: "Gemini 4 Carbon" },
+                { value: "gemini-3.8-flash", name: "Gemini 3.8 Flash" },
+              ],
+            },
+            {
+              id: "thinking_level",
+              name: "Thinking Level",
+              category: "thought_level",
+              type: "select",
+              currentValue: currentThinking,
+              options: [
+                { value: "low", name: "Low" },
+                { value: "medium", name: "Medium" },
+                { value: "high", name: "High" },
+              ],
+            },
+          ]),
+          setModel: (model: string) =>
+            Effect.sync(() => {
+              currentModel = model;
+              calls.push({ kind: "model", value: model });
+            }),
+          setConfigOption: (configId: string, value: string | boolean) =>
+            Effect.sync(() => {
+              if (configId === "thinking_level" && typeof value === "string") {
+                currentThinking = value;
+              }
+              calls.push({ kind: configId, value: String(value) });
+              return { configOptions: [] } satisfies EffectAcpSchema.SetSessionConfigOptionResponse;
+            }),
+        };
+
+        // Switching from gemini-3.8-flash (high) to gemini-4-carbon without explicit options
+        // aligns thinking_level to gemini-4-carbon's default ("medium").
+        yield* applyAntigravityAcpModelSelection({
+          runtime,
+          model: "gemini-4-carbon",
+          availableModels,
+          mapError: (cause) => cause,
+        });
+        expect(calls).toEqual([
+          { kind: "model", value: "gemini-4-carbon" },
+          { kind: "thinking_level", value: "medium" },
+        ]);
+
+        // Switching thinking_level explicitly to "low" on the same model updates thinking_level.
+        calls.length = 0;
+        yield* applyAntigravityAcpModelSelection({
+          runtime,
+          model: "gemini-4-carbon",
+          options: [{ id: "thinking_level", value: "low" }],
+          availableModels,
+          mapError: (cause) => cause,
+        });
+        expect(calls).toEqual([
+          { kind: "model", value: "gemini-4-carbon" },
+          { kind: "thinking_level", value: "low" },
+        ]);
+      }),
+  );
 });
 
 describe("antigravityPermissionMode", () => {

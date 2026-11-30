@@ -27,6 +27,7 @@ import {
 import { makeAntigravityAuth, type AntigravityAuth } from "../AntigravityAuth.ts";
 import * as AntigravityInstallation from "../AntigravityInstallation.ts";
 import * as AntigravityUsage from "./AntigravityUsage.ts";
+import { readProviderStatusCache, resolveProviderStatusCachePath } from "../providerStatusCache.ts";
 import {
   antigravityAuthConfigIssue,
   antigravityAuthLabel,
@@ -67,6 +68,7 @@ import { discoverAntigravitySkills, resolveAntigravityUserHome } from "./Antigra
 const DRIVER = ProviderDriverKind.make("antigravity");
 const decodeSettings = Schema.decodeSync(AntigravitySettings);
 const isNodeRuntimeUnavailableError = Schema.is(NodeRuntimeUnavailableError);
+const MODEL_REFRESH_TIMEOUT = "90 seconds";
 
 export type AntigravityDriverEnv =
   | AntigravityInstallation.AntigravityInstallation
@@ -158,6 +160,9 @@ export const AntigravityDriver: ProviderDriver<
         accentColor,
         continuationGroupKey: continuationIdentity.continuationKey,
       });
+      // Only checked for existence (signed in or not). Its contents are never
+      // read: reusing Antigravity's OAuth token in other software is not allowed.
+      const tokenFile = path.join(profileDirectory, "antigravity-acp", "acp_token.json");
       const classifyModels = (draft: ServerProviderDraft) =>
         currentCatalog.pipe(
           Effect.map((catalog) => stampIdentity(ModelCatalog.applyModelCatalog(draft, catalog))),
@@ -334,7 +339,9 @@ export const AntigravityDriver: ProviderDriver<
         instanceId,
         makeRuntime: makeDisposableRuntime,
         onAuthenticated: publishCatalog,
-        onSignedOut: Effect.suspend(() => provider.onSignedOut),
+        onSignedOut: Effect.suspend(() =>
+          provider.onSignedOut.pipe(Effect.andThen(provider.snapshot.refresh.pipe(Effect.ignore))),
+        ),
         usesBrowser: antigravityAuthUsesBrowser(auth.authMethod),
       });
 
@@ -440,7 +447,10 @@ export const AntigravityDriver: ProviderDriver<
           }),
       });
 
-      const refreshModels = Effect.fn("AntigravityDriver.refreshModels")(
+      // A refresh costs a cold agent start. Callers that arrive while one is
+      // running share its result instead of starting a second process.
+      let refreshInFlight: Deferred.Deferred<void, ProviderDriverError> | undefined;
+      const refreshModelsOnce = Effect.fn("AntigravityDriver.refreshModels")(
         function* () {
           const processScope = yield* Scope.make();
           yield* Effect.addFinalizer((exit) => Scope.close(processScope, exit));
@@ -451,13 +461,14 @@ export const AntigravityDriver: ProviderDriver<
                 const runtime = yield* makeDisposableRuntime({});
                 const started = yield* runtime.start();
                 yield* publishCatalog(started, runtime);
+                yield* provider.snapshot.refresh.pipe(Effect.ignore);
               }),
             )
             .pipe(Effect.provideService(Scope.Scope, processScope));
         },
         Effect.scoped,
         Effect.timeoutOrElse({
-          duration: "90 seconds",
+          duration: MODEL_REFRESH_TIMEOUT,
           orElse: () =>
             Effect.fail(
               new ProviderDriverError({
@@ -486,6 +497,48 @@ export const AntigravityDriver: ProviderDriver<
               }),
         ),
       );
+      const refreshModels = () =>
+        Effect.uninterruptibleMask((restore) =>
+          Effect.gen(function* () {
+            if (refreshInFlight) return yield* restore(Deferred.await(refreshInFlight));
+            const result = yield* Deferred.make<void, ProviderDriverError>();
+            refreshInFlight = result;
+            const exit = yield* Effect.exit(restore(refreshModelsOnce()));
+            refreshInFlight = undefined;
+            yield* Deferred.done(result, exit);
+            return yield* exit;
+          }),
+        );
+
+      // One-shot upgrade backfill: if an older server cached Antigravity models
+      // without per-family thinking_level descriptors, refresh the catalog once
+      // in the background so Gemini reasoning controls appear immediately.
+      if (enabled && auth.authMethod === "oauth-personal") {
+        yield* Effect.gen(function* () {
+          const hasToken = yield* fileSystem
+            .exists(tokenFile)
+            .pipe(Effect.orElseSucceed(() => false));
+          if (!hasToken) return;
+          const cachePath = yield* resolveProviderStatusCachePath({
+            cacheDir: host.paths.providerStatusCacheDir,
+            instanceId,
+          }).pipe(Effect.provideService(Path.Path, path));
+          const cached = yield* readProviderStatusCache(cachePath).pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+          );
+          if (
+            cached === undefined ||
+            cached.auth.status !== "authenticated" ||
+            cached.models.length === 0 ||
+            cached.models.some((model) => (model.capabilities?.optionDescriptors?.length ?? 0) > 0)
+          ) {
+            return;
+          }
+          const liveSnapshot = yield* provider.snapshot.getSnapshot;
+          if (liveSnapshot.models.length > 0) return;
+          yield* refreshModels().pipe(Effect.ignore);
+        }).pipe(Effect.forkScoped);
+      }
 
       return {
         instanceId,
