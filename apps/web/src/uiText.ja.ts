@@ -1263,6 +1263,15 @@ export const japaneseUiText: Readonly<Record<string, string>> = {
   Sort: "並び替え",
   "Dismiss notification": "通知を閉じる",
   "% left": "% 残り",
+  Wk: "週",
+  Mo: "月",
+  "Open Usage": "使用量を開く",
+  "Sign in to Antigravity in Settings before you continue.":
+    "続ける前に、設定でAntigravityにログインしてください。",
+  "Refresh providers in Settings → Providers to load Antigravity models before sending.":
+    "送信する前に、設定のプロバイダーで更新を押してAntigravityのモデルを読み込んでください。",
+  "Antigravity model refresh timed out. Try again or check Google sign-in.":
+    "Antigravityのモデル更新が時間内に終わりませんでした。もう一度試すか、Googleのログインを確かめてください。",
   Resets: "リセット",
   Output: "出力",
   "Browser device toolbar": "ブラウザの端末ツールバー",
@@ -2521,6 +2530,10 @@ export const japaneseUiText: Readonly<Record<string, string>> = {
   "Showing the source response. The saved quote is unchanged.":
     "引用元の応答を表示しています。保存した引用は保持しています。",
   "Could not copy thread ID": "スレッドのIDをコピーできませんでした",
+  "5-hour limit": "5時間制限",
+  "1-week limit": "1週間制限",
+  "Resets now": "リセット時刻",
+  "Resets in {0}": "あと{0}で回復",
   "Usage limits": "利用上限",
   "Could not copy plan": "計画をコピーできませんでした",
   "Workspace path is unavailable": "作業フォルダーのパスを取得できません",
@@ -3794,6 +3807,8 @@ export const japaneseUiText: Readonly<Record<string, string>> = {
   "Enter your credentials below.": "下に認証情報を入力してください。",
   "Copy sign-in link": "ログインのリンクをコピー",
   "Sign in with Google": "Googleでログイン",
+  "Sign in with Claude": "Claudeでログイン",
+  "Sign in with ChatGPT": "ChatGPTでログイン",
   process: "プロセス",
   processes: "プロセス",
   "Available when this page runs inside the desktop app.":
@@ -3882,6 +3897,9 @@ export const japaneseUiText: Readonly<Record<string, string>> = {
     "JSONファイルを取り込むといつでも復元できます。",
   " · Disabled": "・無効",
   "Extra High": "最高",
+  Extra: "最高",
+  Minimal: "最小",
+  "Thinking Level": "推論レベル",
   Reasoning: "推論",
   Speed: "速度",
   Fast: "高速",

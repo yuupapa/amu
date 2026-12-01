@@ -26,6 +26,7 @@ import { useEnvironmentScope, readEnvironmentScope } from "../../state/session";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
+import { uiFormat, uiLanguage, uiText } from "../../uiText";
 import {
   AlertDialog,
   AlertDialogClose,
@@ -48,9 +49,10 @@ const PACE: Record<LimitPace, { readonly label: string; readonly icon: typeof Ga
 
 /** The series colour the cost chart uses for this driver, so the two views read as one. */
 export function barColor(driver: ServerProvider["driver"]): string {
-  const kind: UsageProviderKind | undefined =
-    driver === "codex" ? "codex" : driver === "claudeAgent" ? "claude" : undefined;
-  return kind ? PROVIDER_PRESENTATION[kind].color : "var(--foreground)";
+  const presentation = Object.values(PROVIDER_PRESENTATION).find(
+    (candidate) => candidate.driverKind === driver,
+  );
+  return presentation?.color ?? "var(--foreground)";
 }
 
 /** Pace as a glyph with the words on hover. */
@@ -84,8 +86,10 @@ function WindowBar({
   color,
   window,
   now,
+  compact = false,
 }: {
   readonly color: string;
+  readonly compact?: boolean;
   readonly window: ServerProviderUsageWindow;
   readonly now: number;
 }) {
@@ -98,9 +102,13 @@ function WindowBar({
   const resetsAt = window.resetsAt
     ? formatUpcomingTimestamp(window.resetsAt, timestampFormat, now)
     : null;
-  const summary = `${window.label}: ${remaining}% left${
-    timeLeft === null ? "" : `, ${timeLeft}% of the window left`
-  }${resetsIn ? `, ${resetsIn}` : ""}`;
+  const summary = compact
+    ? [`${compactUsageWindowLabel(window)} ${remaining}%`, compactResetLabel(window, now)]
+        .filter(Boolean)
+        .join(", ")
+    : `${window.label}: ${remaining}% left${
+        timeLeft === null ? "" : `, ${timeLeft}% of the window left`
+      }${resetsIn ? `, ${resetsIn}` : ""}`;
 
   return (
     <Tooltip>
@@ -132,15 +140,16 @@ function WindowBar({
       <TooltipPopup side="top">
         <div className="flex flex-col gap-0.5">
           <span className="text-foreground">
-            {remaining}% left{timeLeft !== null ? ` · ${timeLeft}% of the window left` : ""}
+            {remaining}%{compact ? "" : " left"}
+            {!compact && timeLeft !== null ? ` · ${timeLeft}% of the window left` : ""}
           </span>
           {timeLeft !== null ? (
             <span className="text-muted-foreground">The line is where even spending would be.</span>
           ) : null}
           {resetsAt ? (
             <span className="text-muted-foreground">
-              Resets {resetsAt}
-              {resetsIn ? ` · ${resetsIn}` : ""}
+              {compact ? compactResetLabel(window, now) : `Resets ${resetsAt}`}
+              {!compact && resetsIn ? ` · ${resetsIn}` : ""}
             </span>
           ) : null}
         </div>
@@ -149,9 +158,42 @@ function WindowBar({
   );
 }
 
+export function compactUsageWindowLabel(window: ServerProviderUsageWindow): string {
+  if (
+    window.id === "gemini-5h" ||
+    window.id === "3p-5h" ||
+    (window.kind === "session" && window.windowDurationMins === 300)
+  ) {
+    return uiText("5-hour limit");
+  }
+  if (
+    window.id === "gemini-weekly" ||
+    window.id === "3p-weekly" ||
+    (window.kind === "weekly" && /^(weekly|1 week|7 days?)$/i.test(window.label))
+  ) {
+    return uiText("1-week limit");
+  }
+  return uiText(window.label);
+}
+
+function compactResetLabel(window: ServerProviderUsageWindow, now: number): string | null {
+  if (!window.resetsAt) return null;
+  const remaining = Date.parse(window.resetsAt) - now;
+  if (!Number.isFinite(remaining)) return null;
+  if (remaining <= 0) return uiText("Resets now");
+  const duration = formatDuration(remaining);
+  if (uiLanguage === "en") return uiFormat("Resets in {0}", duration);
+  const japaneseDuration = duration
+    .replaceAll("d", "日")
+    .replaceAll("h", "時間")
+    .replaceAll("m", "分")
+    .replaceAll(" ", "");
+  return uiFormat("Resets in {0}", japaneseDuration);
+}
+
 /**
  * One account's windows as rows: label and percent, bar, pace and countdown.
- * Compact rows fit the composer panel with narrower columns.
+ * Compact rows put the countdown beside the bar below the label.
  */
 export function LimitWindows({
   driver,
@@ -165,14 +207,32 @@ export function LimitWindows({
   readonly compact?: boolean;
 }) {
   const color = barColor(driver);
+  if (compact) {
+    return (
+      <div className="flex min-w-0 flex-col gap-2">
+        {windows.map((window) => (
+          <div key={window.id} className="min-w-0">
+            <div className="flex items-baseline justify-between gap-2 text-xs">
+              <span className="min-w-0 wrap-break-word text-muted-foreground">
+                {compactUsageWindowLabel(window)}
+              </span>
+              <span className="shrink-0 font-medium text-foreground tabular-nums">
+                {remainingPercent(window)}%
+              </span>
+            </div>
+            <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
+              <WindowBar color={color} window={window} now={now} compact />
+              <span className="text-2xs whitespace-nowrap text-muted-foreground tabular-nums">
+                {compactResetLabel(window, now)}
+              </span>
+            </div>
+          </div>
+        ))}
+      </div>
+    );
+  }
   return (
-    <div
-      className={
-        compact
-          ? "grid grid-cols-[minmax(0,9rem)_minmax(3rem,1fr)_auto] gap-x-3 gap-y-0.5"
-          : "grid grid-cols-[11rem_minmax(0,1fr)_7rem] gap-x-4 gap-y-1"
-      }
-    >
+    <div className="grid grid-cols-[11rem_minmax(0,1fr)_7rem] gap-x-4 gap-y-1">
       {windows.map((window) => {
         const pace = paceOf(window, now);
         const resetsIn = formatResetsIn(window, now);

@@ -662,7 +662,7 @@ export function getAntigravitySendBlockReason(
   // saved credentials and validates the model before sending the prompt.
   if (provider.auth.status === "unknown") return null;
   if (provider.models.length === 0) {
-    return "Refresh Antigravity models in provider settings before sending.";
+    return "Refresh providers in Settings → Providers to load Antigravity models before sending.";
   }
   // A saved model that left the catalog is kept in the picker as unavailable
   // so the user sees what the thread used. The server rejects it at turn

@@ -1,7 +1,7 @@
 // @effect-diagnostics globalDate:off globalTimers:off - Runs in the guest preload, outside any Effect runtime.
 /**
  * Everything the Creator overlay reads from or does to HyperFrames Studio's DOM
- * (verified against Studio 0.8.143 in stage 0):
+ * (verified against Studio 0.8.143 in stage 0, rechecked on 0.9.35):
  * - `<hyperframes-player>` has `currentTime`, `duration`, `playbackRate`,
  *   `pause()` and `seek(t)`, and fires `timeupdate`. Its shadow root holds the
  *   preview iframe, which renders the composition at full size and is scaled

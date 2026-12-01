@@ -12,7 +12,10 @@
  *
  * @module provider/Drivers/ClaudeDriver
  */
-import { ClaudeSettings, ProviderDriverKind } from "@t3tools/contracts";
+import { ClaudeSettings, ProviderDriverKind, ProviderSetupError } from "@t3tools/contracts";
+import * as Option from "effect/Option";
+import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
+import { makeClaudeAuth } from "../ClaudeAuth.ts";
 import * as Cache from "effect/Cache";
 import * as Duration from "effect/Duration";
 import * as Crypto from "effect/Crypto";
@@ -67,6 +70,7 @@ import {
   type ProviderSnapshotSettings,
 } from "@t3tools/provider-core/server/snapshotSettings";
 import {
+  makeClaudeEnvironment,
   makeClaudeCapabilitiesCacheKey,
   makeClaudeContinuationGroupKey,
   resolveClaudeHomePath,
@@ -161,13 +165,33 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
           ? configDir
           : undefined,
       );
-      const stampIdentity = withInstanceIdentity({
+      const pty = yield* Effect.serviceOption(PtyAdapter.PtyAdapter);
+      const authEnvironment = yield* makeClaudeEnvironment(effectiveConfig, processEnv);
+      const canAuthenticate =
+        Option.isSome(pty) &&
+        !authEnvironment.ANTHROPIC_API_KEY?.trim() &&
+        !authEnvironment.ANTHROPIC_AUTH_TOKEN?.trim() &&
+        !authEnvironment.CLAUDE_CODE_OAUTH_TOKEN?.trim() &&
+        !authEnvironment.CLAUDE_CODE_USE_BEDROCK &&
+        !authEnvironment.CLAUDE_CODE_USE_VERTEX &&
+        !authEnvironment.CLAUDE_CODE_USE_FOUNDRY;
+      const stampInstanceIdentity = withInstanceIdentity({
         instanceId,
         driverKind: DRIVER_KIND,
         displayName,
         accentColor,
         continuationGroupKey,
       });
+
+      const stampIdentity: typeof stampInstanceIdentity = (draft) =>
+        stampInstanceIdentity({
+          ...draft,
+          setup: { ...draft.setup, canAuthenticate, canInstall: false },
+          auth: {
+            ...draft.auth,
+            canLogout: canAuthenticate && draft.auth.status === "authenticated",
+          },
+        });
 
       const scopedLimitNames = yield* makeClaudeScopedLimitNames;
       const orchestrationAdapter = yield* createClaudeAdapterV2(
@@ -284,6 +308,32 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         ),
       );
 
+      const auth =
+        canAuthenticate && Option.isSome(pty)
+          ? yield* makeClaudeAuth({
+              instanceId,
+              enabled,
+              binaryPath: effectiveConfig.binaryPath,
+              cwd,
+              environment: authEnvironment,
+              credentialKey: continuationGroupKey,
+              pty: pty.value,
+              refresh: Effect.gen(function* () {
+                yield* Cache.invalidateAll(capabilitiesProbeCache);
+                return (yield* snapshot.refresh).auth.status === "authenticated";
+              }).pipe(
+                Effect.mapError(
+                  () =>
+                    new ProviderSetupError({
+                      instanceId,
+                      operation: "verify",
+                      detail: "Could not refresh Claude authentication status.",
+                    }),
+                ),
+              ),
+            })
+          : undefined;
+
       // Same rules as Codex: serialised on the config directory that holds the
       // login, one request id kept until Claude answers (a cooldown or rate
       // limit is an answer), then a re-probe.
@@ -357,6 +407,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         accentColor,
         enabled,
         snapshot,
+        ...(auth ? { auth } : {}),
         invalidateCaches: Cache.invalidateAll(capabilitiesProbeCache),
         snapshotForCwd: (cwd: string) =>
           snapshot.getSnapshot.pipe(

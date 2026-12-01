@@ -145,4 +145,27 @@ describe("translate", () => {
       "元に戻す：再生位置でクリップを分割（Cmd+Z）",
     );
   });
+
+  it("keeps Studio's 0.9.35 rewordings in Japanese (dash to colon, renamed labels)", () => {
+    expect(translate("Root composition: opens automatically on load")).toBe(
+      translate("Root composition — opens automatically on load"),
+    );
+    expect(translate("Grid hidden (G). Right-click for spacing options")).toBe(
+      translate("Grid hidden (G) — right-click for spacing options"),
+    );
+    expect(translate("Hide thumbnails: labels only")).toBe(
+      translate("Hide thumbnails — labels only"),
+    );
+    expect(translate("Effects: group these clips first")).toBe(
+      translate("Effects — group these clips first"),
+    );
+    expect(translate("Blur opened")).toBe("ぼかしパネルを開きました");
+    expect(translate("Seek preview")).not.toBeNull();
+  });
+
+  it("leaves short generic words untranslated so user names stay as typed", () => {
+    for (const label of ["Back", "Next", "Strong", "Subtle", "Share"]) {
+      expect(translate(label, "content")).toBeNull();
+    }
+  });
 });

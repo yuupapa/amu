@@ -16,7 +16,7 @@ export const PANEL_MIN_WIDTH = 260;
 export const PANEL_MAX_WIDTH = 340;
 export const PANEL_VIEWPORT_SHARE = 0.26;
 export const PANEL_EDGE_MARGIN = 12;
-/** Studio 0.8.143's header is `h-10`. */
+/** Studio's header is `h-10` (0.8.143, rechecked on 0.9.35). */
 export const DEFAULT_HEADER_BOTTOM = 40;
 const HEADER_GAP = 8;
 export const COMPACT_OVERLAP_RATIO = 0.15;

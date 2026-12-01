@@ -1575,7 +1575,7 @@ describe("resolveComposerProviderSelection", () => {
 
   it("blocks saved model sends until Antigravity loads its account catalog", () => {
     expect(getAntigravitySendBlockReason(entry("antigravity").snapshot, "gemini-pro")).toBe(
-      "Refresh Antigravity models in provider settings before sending.",
+      "Refresh providers in Settings → Providers to load Antigravity models before sending.",
     );
   });
 

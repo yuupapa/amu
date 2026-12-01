@@ -21,7 +21,10 @@
  *
  * @module provider/Drivers/CodexDriver
  */
-import { CodexSettings, ProviderDriverKind } from "@t3tools/contracts";
+import { CodexSettings, ProviderDriverKind, ProviderSetupError } from "@t3tools/contracts";
+import * as Option from "effect/Option";
+import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
+import { makeCodexCliAuth } from "../ClaudeAuth.ts";
 import * as Crypto from "effect/Crypto";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -158,13 +161,26 @@ export const CodexDriver: ProviderDriver<CodexSettings, CodexDriverEnv, Path.Pat
       const processEnv = yield* mergeProviderInstanceEnvironment(environment);
       const homeLayout = yield* resolveCodexHomeLayout(config);
       const continuationIdentity = codexContinuationIdentity(homeLayout);
-      const stampIdentity = withInstanceIdentity({
+      const stampInstanceIdentity = withInstanceIdentity({
         instanceId,
         driverKind: DRIVER_KIND,
         displayName,
         accentColor,
         continuationGroupKey: continuationIdentity.continuationKey,
       });
+      // Amu: the same "Sign in" button as Claude, running `codex login` in a
+      // terminal on the provider card.
+      const pty = yield* Effect.serviceOption(PtyAdapter.PtyAdapter);
+      const canAuthenticate = Option.isSome(pty);
+      const stampIdentity: typeof stampInstanceIdentity = (draft) =>
+        stampInstanceIdentity({
+          ...draft,
+          setup: { canInstall: false, ...draft.setup, canAuthenticate },
+          auth: {
+            ...draft.auth,
+            canLogout: canAuthenticate && draft.auth.status === "authenticated",
+          },
+        });
       yield* materializeCodexShadowHome(homeLayout).pipe(
         Effect.mapError(
           (cause) =>
@@ -374,6 +390,32 @@ export const CodexDriver: ProviderDriver<CodexSettings, CodexDriverEnv, Path.Pat
             ),
           );
 
+      const authHome = effectiveConfig.homePath
+        ? expandHomePath(effectiveConfig.homePath, yield* HostProcess.HomeDirectory)
+        : undefined;
+      const auth = Option.isSome(pty)
+        ? yield* makeCodexCliAuth({
+            instanceId,
+            enabled,
+            binaryPath: effectiveConfig.binaryPath,
+            cwd: authHome ?? homeLayout.sharedHomePath,
+            environment: { ...processEnv, ...(authHome ? { CODEX_HOME: authHome } : {}) },
+            credentialKey: accountKey,
+            pty: pty.value,
+            refresh: snapshot.refresh.pipe(
+              Effect.map((refreshed) => refreshed.auth.status === "authenticated"),
+              Effect.mapError(
+                () =>
+                  new ProviderSetupError({
+                    instanceId,
+                    operation: "verify",
+                    detail: "Could not refresh Codex authentication status.",
+                  }),
+              ),
+            ),
+          })
+        : undefined;
+
       return {
         instanceId,
         driverKind: DRIVER_KIND,
@@ -382,6 +424,7 @@ export const CodexDriver: ProviderDriver<CodexSettings, CodexDriverEnv, Path.Pat
         accentColor,
         enabled,
         snapshot,
+        ...(auth ? { auth } : {}),
         snapshotForCwd,
         consumeResetCredit,
         orchestrationAdapter,

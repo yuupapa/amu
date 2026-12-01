@@ -363,14 +363,18 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   if (compactTokens === null) return submit;
 
   return (
-    <div data-chat-composer-compact-send="true" className="flex items-center gap-2">
+    <div
+      data-chat-composer-compact-send="true"
+      className={cn("flex items-center", compact ? "gap-1.5" : "gap-2")}
+    >
       <Tooltip>
         <TooltipTrigger
           render={
             <button
               type="button"
               className={cn(
-                "flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-xs tabular-nums outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-64 sm:h-8 [&_svg]:pointer-events-none [&_svg]:size-3.5",
+                "flex h-9 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border text-xs tabular-nums outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-64 sm:h-8 [&_svg]:pointer-events-none [&_svg]:size-3.5",
+                compact ? "w-9 justify-center sm:w-8" : "px-2.5",
                 keepFullHistory
                   ? "border-border text-muted-foreground hover:text-foreground"
                   : "border-warning/40 text-warning hover:bg-warning/8",
@@ -384,8 +388,12 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
           }
         >
           <Minimize2Icon aria-hidden="true" />
-          {keepFullHistory ? "Full" : "Compact"}
-          <span>{compactTokens}</span>
+          {compact ? null : (
+            <>
+              {keepFullHistory ? "Full" : "Compact"}
+              <span>{compactTokens}</span>
+            </>
+          )}
         </TooltipTrigger>
         <TooltipPopup>
           {keepFullHistory

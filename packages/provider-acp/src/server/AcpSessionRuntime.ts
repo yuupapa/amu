@@ -127,6 +127,15 @@ export interface AcpSessionRuntimeOptions {
    * account vs API key) from the method, so the session must not open first.
    */
   readonly authenticateEagerly?: boolean;
+  /**
+   * Deadline for the eager `authenticate` call. An agent that cannot reach a
+   * browser may wait for a login that never comes; `onTimeout` supplies the
+   * error to report in that case.
+   */
+  readonly authenticateTimeout?: {
+    readonly duration: Duration.Input;
+    readonly onTimeout: () => EffectAcpErrors.AcpError;
+  };
   readonly mcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
   /** Extra workspace roots the agent may read and write besides `cwd`. */
   readonly additionalDirectories?: ReadonlyArray<string>;
@@ -2348,10 +2357,19 @@ export const make = (
         const authenticatePayload = {
           methodId: options.authMethodId ?? "",
         } satisfies EffectAcpSchema.AuthenticateRequest;
+        const authenticateTimeout = options.authenticateTimeout;
+        const authenticate = acp.agent.authenticate(authenticatePayload);
         yield* runLoggedRequest(
           "authenticate",
           authenticatePayload,
-          acp.agent.authenticate(authenticatePayload),
+          authenticateTimeout
+            ? authenticate.pipe(
+                Effect.timeoutOrElse({
+                  duration: authenticateTimeout.duration,
+                  orElse: () => Effect.fail(authenticateTimeout.onTimeout()),
+                }),
+              )
+            : authenticate,
         );
       }
       const { sessionId, sessionSetupResult } = yield* setupSession.pipe(

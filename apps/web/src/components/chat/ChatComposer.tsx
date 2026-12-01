@@ -297,6 +297,7 @@ import {
   renderProviderTraitsPicker,
 } from "./composerProviderState";
 import { ContextWindowMeter, ContextWindowMeterPlaceholder } from "./ContextWindowMeter";
+import { ComposerUsageLimitsMeter } from "./ComposerUsageLimitsMeter";
 import {
   providerSupportsManualCompaction,
   resolveContextWindowModelDisplayName,
@@ -1374,6 +1375,7 @@ const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryActions(
   canOperateThread: boolean;
   activeContextWindow: ContextWindowSnapshot | null;
   reserveContextWindowMeter: boolean;
+  usageLimitsProvider: ServerProvider | null;
   activeThreadModelDisplayName: string | null;
   isPreparingWorktree: boolean;
   pendingAction: {
@@ -1411,6 +1413,12 @@ const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryActions(
 }) {
   return (
     <>
+      {props.usageLimitsProvider?.usageLimits ? (
+        <ComposerUsageLimitsMeter
+          driver={props.usageLimitsProvider.driver}
+          limits={props.usageLimitsProvider.usageLimits}
+        />
+      ) : null}
       {props.activeContextWindow ? (
         <ContextWindowMeter
           usage={props.activeContextWindow}
@@ -3594,9 +3602,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       });
       const primaryActionsCompact =
         footerCompact &&
-        shouldUseCompactComposerPrimaryActions(composerFormWidth, {
-          hasWideActions: composerFooterHasWideActions,
-        });
+        (props.resumeCompactionTokens !== null ||
+          shouldUseCompactComposerPrimaryActions(composerFormWidth, {
+            hasWideActions: composerFooterHasWideActions,
+          }));
       return {
         primaryActionsCompact,
         footerCompact,
@@ -3623,6 +3632,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     composerFooterHasWideActions,
     isComposerApprovalState,
     isComposerCollapsedMobile,
+    props.resumeCompactionTokens,
   ]);
 
   // ------------------------------------------------------------------
@@ -7636,9 +7646,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 data-chat-composer-footer="true"
                 data-chat-composer-footer-compact={isComposerFooterCompact ? "true" : "false"}
                 className={cn(
-                  "flex min-w-0 flex-nowrap items-center justify-between gap-2 overflow-visible px-3 pb-3 sm:px-4 sm:pb-4",
+                  "flex min-w-0 items-center justify-between overflow-visible px-3 pb-3 sm:px-4 sm:pb-4",
                   pendingUserInputs.length > 0 && "pt-2",
-                  isComposerFooterCompact ? "gap-1.5" : "gap-2 sm:gap-0",
+                  isComposerFooterCompact ? "flex-wrap gap-1.5" : "gap-2 sm:gap-0",
                   showMobilePendingAnswerActions && "hidden sm:flex",
                   isComposerResting &&
                     "absolute right-px z-10 h-12 w-auto gap-0 py-0 sm:gap-0 sm:py-0",
@@ -7652,6 +7662,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   data-chat-composer-footer-controls="true"
                   className={cn(
                     "relative -m-1 -ms-3.5 flex min-w-0 flex-1 items-center gap-1 overflow-x-auto p-1 ps-3.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+                    isComposerFooterCompact && "basis-32",
                     isComposerResting && "hidden",
                   )}
                 >
@@ -7666,7 +7677,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   data-chat-composer-primary-actions-compact={
                     isComposerPrimaryActionsCompact ? "true" : "false"
                   }
-                  className="flex shrink-0 flex-nowrap items-center justify-end gap-2"
+                  className={cn(
+                    "ms-auto flex max-w-full shrink-0 items-center justify-end",
+                    isComposerFooterCompact && !isComposerResting ? "flex-wrap gap-1.5" : "gap-2",
+                  )}
                 >
                   {showComposerAttachAction ? (
                     <>
@@ -7712,6 +7726,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       settings.contextWindowMeterEnabled ? activeContextWindow : null
                     }
                     reserveContextWindowMeter={reserveContextWindowMeter}
+                    usageLimitsProvider={selectedProviderStatus}
                     activeThreadModelDisplayName={activeThreadModelDisplayName}
                     pendingAction={pendingPrimaryAction}
                     isRunning={phase === "running"}

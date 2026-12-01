@@ -506,6 +506,8 @@ export function openCode2CommandsToServerProviderSlashCommands(
 const OPENCODE_2_PRESENTATION = {
   ...OPENCODE_PRESENTATION,
   showInteractionModeToggle: true,
+  // The v2 adapter sends token usage, so the composer keeps the meter's place.
+  reportsContextWindow: true,
   supportedRuntimeModes: ["approval-required", "auto-accept-edits", "auto", "full-access"],
 } as const;
 

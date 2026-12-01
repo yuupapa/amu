@@ -47,6 +47,7 @@ const SAVED_OPTION_LABELS: Readonly<Record<string, string>> = {
   agent: "Agent",
   effort: "Effort",
   reasoningEffort: "Reasoning effort",
+  thinking_level: "Thinking Level",
   variant: "Reasoning",
 };
 
@@ -542,7 +543,14 @@ export function buildTraitsTriggerDisplay(input: {
       if (
         reasoningLabelIndex === -1 &&
         descriptor.type === "select" &&
-        ["reasoningEffort", "reasoning", "effort", "variant", "thinking"].includes(descriptor.id)
+        [
+          "reasoningEffort",
+          "reasoning",
+          "effort",
+          "variant",
+          "thinking",
+          "thinking_level",
+        ].includes(descriptor.id)
       ) {
         reasoningLabelIndex = labels.length;
       }

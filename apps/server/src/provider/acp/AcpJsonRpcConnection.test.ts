@@ -354,6 +354,35 @@ describe("AcpSessionRuntime", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("fails an eager authenticate that outlasts its deadline", () =>
+    Effect.gen(function* () {
+      const failure = new EffectAcpErrors.AcpTransportError({
+        detail: "Sign in before continuing.",
+        cause: undefined,
+      });
+      const authenticateStarted = yield* Deferred.make<void>();
+      const runtime = yield* AcpSessionRuntime.make({
+        ...mockRuntimeOptions,
+        spawn: {
+          ...mockRuntimeOptions.spawn,
+          env: { T3_ACP_HANG_AUTHENTICATE_FOREVER: "1" },
+        },
+        authenticateEagerly: true,
+        authenticateTimeout: { duration: "45 seconds", onTimeout: () => failure },
+        requestLogger: (event) =>
+          event.method === "authenticate" && event.status === "started"
+            ? Deferred.succeed(authenticateStarted, undefined).pipe(Effect.asVoid)
+            : Effect.void,
+      });
+      const startup = yield* runtime.start().pipe(Effect.flip, Effect.forkChild);
+      yield* Deferred.await(authenticateStarted);
+      yield* TestClock.adjust("44 seconds");
+      expect(startup.pollUnsafe()).toBeUndefined();
+      yield* TestClock.adjust("1 second");
+      expect(yield* Fiber.join(startup)).toBe(failure);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("fails a pending request when the stderr handler rejects the runtime", () =>
     Effect.gen(function* () {
       const failure = new EffectAcpErrors.AcpTransportError({

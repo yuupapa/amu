@@ -1,4 +1,5 @@
 import { OrchestrationDispatchCommandError } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as Crypto from "effect/Crypto";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 
@@ -6,6 +7,7 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Base64 from "effect/encoding/Base64";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -2242,16 +2244,30 @@ const layerWsCoreRpc = (
                   )
                 )
                   continue;
-                yield* instance.refreshModels().pipe(
+                const refreshed = yield* instance.refreshModels().pipe(
                   Effect.mapError(
                     (error) =>
                       new ProviderSetupError({
                         instanceId: instance.instanceId,
                         operation: "refresh-models",
                         detail: error.detail,
+                        cause: error,
                       }),
                   ),
+                  Effect.exit,
                 );
+                if (Exit.isFailure(refreshed)) {
+                  // A targeted refresh reports its own failure. An untargeted
+                  // one keeps going, so one slow provider cannot hide the
+                  // other providers' results.
+                  if (input.instanceId !== undefined)
+                    return yield* Effect.failCause(refreshed.cause);
+                  yield* Effect.logWarning("provider model refresh failed", {
+                    instanceId: instance.instanceId,
+                    cause: Cause.pretty(refreshed.cause),
+                  });
+                  continue;
+                }
                 providers = yield* providerRegistry.refreshInstance(instance.instanceId);
               }
             }

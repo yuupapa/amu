@@ -35,6 +35,8 @@ import {
 } from "./GuestProtocol.ts";
 // Amu Creator overlay; idle until main sends `creator:activate`.
 import "./creator/overlay.ts";
+// Amu Creator's always-on Studio chrome (branding, hidden hand-offs, font hover).
+import "./creator/studioChrome.ts";
 const OVERLAY_ATTRIBUTE = "data-t3code-annotation-ui";
 const Z_INDEX_OVERLAY = 2147483646;
 const PRIMARY = "var(--t3-primary)";

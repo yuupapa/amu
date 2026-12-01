@@ -423,6 +423,65 @@ const JA_DICT: Readonly<Record<string, string>> = {
   "Color grading": "色調整",
   "Reset color grading": "色調整を元に戻す",
   "Add to composition at current time": "今の再生位置でコンポジションに追加",
+
+  // HyperFrames 0.9.35 で言い換え・追加された文言（0.8.143 の訳は上に残す）。
+  // Back・Next・Strong のような一語は利用者の名前と重なりやすいので足さない。
+  "Root composition: opens automatically on load":
+    "ルート（全体）のコンポジション。開いたときに最初に表示されます",
+  "Grid hidden (G). Right-click for spacing options":
+    "グリッド：非表示（G キー）。右クリックで間隔を設定",
+  "Grid shown (G). Right-click for spacing options":
+    "グリッド：表示中（G キー）。右クリックで間隔を設定",
+  "Hide thumbnails: labels only": "サムネイルを隠して名前だけ表示",
+  "Show thumbnails: posters stay visible; richer previews appear on interaction":
+    "サムネイルを表示（操作すると詳しいプレビューが出ます）",
+  "Copy description for agent prompts": "説明をコピー（AI エージェントへの指示に貼り付けられます）",
+  "Effects: group these clips first": "エフェクト（先にクリップをグループにしてください）",
+  "Ungroup elements": "要素のグループを解除",
+  Blur: "ぼかし",
+  "Blur opened": "ぼかしパネルを開きました",
+  "Motion blur": "モーションブラー",
+  "Motion blur (Beta)": "モーションブラー（試験版）",
+  "Motion blur is read from the main composition. Open it to change this setting.":
+    "モーションブラーはメインのコンポジションの設定を使います。変えるときはメインを開いてください",
+  "Open a composition to set up motion blur.":
+    "モーションブラーを設定するには、コンポジションを開いてください",
+  "Seek preview": "プレビューの再生位置を動かす",
+  "Select a clip to zoom the timeline": "クリップを選ぶと、そこに合わせてタイムラインを拡大します",
+  "Zoom timeline to selected clips": "選んだクリップに合わせてタイムラインを拡大",
+  "Zoom percentage": "拡大率",
+  "Type a zoom percentage": "拡大率を入力",
+  "Show in preview": "プレビューで表示",
+  "Use GPU encoding": "GPU で書き出す",
+  "True-peak limiter": "トゥルーピーク・リミッター",
+  "True-Peak Ceiling": "トゥルーピークの上限",
+  "Target ceiling": "上限の目標値",
+  "How far ahead it looks": "どれだけ先の音まで見て抑えるか",
+  "Remove high frequencies, which darkens or muffles a track.":
+    "高い音を削ります（こもった、暗い音になります）",
+  "Remove low frequencies: the usual fix for rumble on a voice.":
+    "低い音を削ります（声に混じる低いノイズを消すときの定番です）",
+  "Remove and fall back to default": "削除して既定値に戻す",
+  "Computed value. Edit it in the Code tab.":
+    "計算で決まる値です。変えるときはコードタブで編集してください",
+  "No animations on this element yet. Add an effect below to animate it.":
+    "この要素にはまだアニメーションがありません。下でエフェクトを追加すると動かせます",
+  "Inferred from this element's animation. Edit to pin an explicit clip range.":
+    "この要素のアニメーションから推定した範囲です。編集すると範囲を固定できます",
+  "Inferred from this element’s animation. Edit to pin an explicit clip range.":
+    "この要素のアニメーションから推定した範囲です。編集すると範囲を固定できます",
+  "No captions visible at this frame. Scrub to a caption, or select one in the track below":
+    "このフレームに見えている字幕はありません。字幕のある位置へ動かすか、下のトラックで選んでください",
+  "Scripts access variables dynamically, so usage info may be incomplete.":
+    "スクリプトが変数を動的に使うため、使われている場所の情報が欠けることがあります",
+  "Binary file: preview not available": "バイナリファイルのため表示できません",
+  "Couldn't load this file. It may be missing or corrupt":
+    "このファイルを読み込めませんでした。見つからないか、壊れている可能性があります",
+  "Couldn't open this project. It may have been renamed, moved, or deleted.":
+    "このプロジェクトを開けませんでした。名前の変更、移動、削除をされた可能性があります",
+  "Copy failed. Check clipboard permissions and try again.":
+    "コピーできませんでした。クリップボードの許可を確かめて、もう一度試してください",
+  "Retry with video only": "映像だけでやり直す",
 };
 
 const entry = (key: string): string | undefined =>

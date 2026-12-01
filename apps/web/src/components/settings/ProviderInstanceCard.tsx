@@ -963,6 +963,14 @@ export function ProviderInstanceCard({
             </span>
           </span>
         </div>
+        {!readOnly &&
+        enabled &&
+        liveProvider?.auth.status === "unauthenticated" &&
+        liveProvider.setup?.canAuthenticate ? (
+          <Button size="sm" variant="outline" onClick={onSelect}>
+            Sign in
+          </Button>
+        ) : null}
         <span className="flex h-5 shrink-0 items-center">
           <Switch
             checked={enabled}

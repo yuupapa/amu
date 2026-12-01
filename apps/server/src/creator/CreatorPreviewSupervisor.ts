@@ -34,7 +34,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-export const HYPERFRAMES_VERSION = "0.8.143";
+export const HYPERFRAMES_VERSION = "0.9.35";
 
 export interface CreatorPreviewCommand {
   readonly file: string;
