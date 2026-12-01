@@ -9,6 +9,8 @@
  * so the relay shares the attach the preview manager already holds.
  */
 
+import type { GuestKeyboard } from "./GuestKeyboard.ts";
+
 export interface CdpRelayTarget {
   /** Sends a command to the tab's page, or to a child session such as an iframe. */
   readonly send: (
@@ -27,6 +29,11 @@ export interface CdpRelayTarget {
    * Playwright reads the file where it asked for it.
    */
   readonly setDownloadDirectory: (directory: string | null) => void;
+  /**
+   * The tab's own keyboard. Typed text and keys go through it, because
+   * Chromium sends the CDP ones to whatever holds focus in the whole window.
+   */
+  readonly keyboard: Pick<GuestKeyboard, "handles" | "command">;
 }
 
 export interface CdpRelayConnection {
@@ -69,6 +76,7 @@ export function createCdpRelayConnection(
 ): CdpRelayConnection {
   const send = (message: Record<string, unknown>) => write(JSON.stringify(message));
   let attached = false;
+  const { keyboard } = target;
   /**
    * Sessions this relay invented. Extra page sessions (Playwright's
    * `newCDPSession`) all reach the one real debugger session, so each gets the
@@ -165,6 +173,9 @@ export function createCdpRelayConnection(
     // it left sign-in checks and captchas, which run in such frames, frozen.
     if (command.method === "Runtime.runIfWaitingForDebugger" && child === undefined) {
       return Promise.resolve({});
+    }
+    if (child === undefined && keyboard.handles(command.method)) {
+      return keyboard.command(command.method, command.params ?? {});
     }
     return target.send(command.method, command.params ?? {}, child);
   };

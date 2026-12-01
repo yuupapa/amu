@@ -24,6 +24,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import { createCdpRelayConnection, type CdpRelayConnection } from "./CdpRelay.ts";
+import { createGuestKeyboard, type GuestKeyboard } from "./GuestKeyboard.ts";
 
 const encodeEvent = Schema.encodeSync(Schema.fromJsonString(DesktopBrowserEvent));
 const decodeCommand = Schema.decodeUnknownOption(Schema.fromJsonString(DesktopBrowserCommand));
@@ -43,6 +44,8 @@ export interface DesktopBrowserTabKey {
 export interface DesktopBrowserTabDebugger {
   readonly webContents: Electron.WebContents;
   readonly debugger: Electron.Debugger;
+  /** The clipboard's plain text, which an agent's paste shortcut types into the tab. */
+  readonly readClipboardText: () => Promise<string>;
 }
 
 const keyOf = ({ threadId, tabId }: DesktopBrowserTabKey) => `${threadId}\u0000${tabId}`;
@@ -51,6 +54,8 @@ interface AttachedTab {
   readonly key: DesktopBrowserTabKey;
   readonly debuggee: DesktopBrowserTabDebugger;
   relay: CdpRelayConnection | null;
+  /** Lives as long as the attach, so a reconnecting server keeps its typing order. */
+  readonly keyboard: GuestKeyboard;
   /** Where the server wants this tab's downloads; null keeps Electron's own handling. */
   downloadDirectory: string | null;
   /** The guid CDP gave the download that is about to start. */
@@ -127,6 +132,7 @@ export const make = Effect.gen(function* () {
         setDownloadDirectory: (directory) => {
           tab.downloadDirectory = directory;
         },
+        keyboard: tab.keyboard,
       },
       // A released relay's late replies belong to a connection that is gone.
       (message) => {
@@ -167,10 +173,25 @@ export const make = Effect.gen(function* () {
     const id = keyOf(key);
     if (tabs.get(id)?.debuggee.webContents === debuggee.webContents) return;
     detach(key);
+    const { webContents } = debuggee;
     const tab: AttachedTab = {
       key,
       debuggee,
       relay: null,
+      keyboard: createGuestKeyboard({
+        send: (method, params, sessionId) =>
+          sessionId === undefined
+            ? debuggee.debugger.sendCommand(method, params)
+            : debuggee.debugger.sendCommand(method, params, sessionId),
+        insertText: (text) => webContents.insertText(text),
+        sendKey: (event) =>
+          webContents.sendInputEvent({
+            type: event.type,
+            keyCode: event.keyCode,
+            modifiers: [...event.modifiers],
+          }),
+        readClipboardText: debuggee.readClipboardText,
+      }),
       downloadDirectory: null,
       pendingDownloadGuid: null,
       agentInputAt: Number.NEGATIVE_INFINITY,
@@ -179,6 +200,8 @@ export const make = Effect.gen(function* () {
           const guid = (params as { guid?: unknown } | undefined)?.guid;
           tab.pendingDownloadGuid = typeof guid === "string" ? guid : null;
         }
+        // Heard even between server connections, so no cross-site iframe goes unnoticed.
+        tab.keyboard.event(method, params);
         tab.relay?.event(method, params, sessionId);
       },
     };

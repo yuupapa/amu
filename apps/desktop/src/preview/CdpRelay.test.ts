@@ -12,6 +12,7 @@ const makeTarget = (
   title: () => "Fixture",
   userAgent: () => "Electron",
   setDownloadDirectory,
+  keyboard: { handles: () => false, command: async () => ({}) },
 });
 
 // Each relay reply resolves after a few microtasks; one macrotask lets them all land.
@@ -71,6 +72,32 @@ describe("CDP relay", () => {
     expect(written.at(-1)).toEqual({
       id: 5,
       result: { method: "Page.captureScreenshot" },
+      sessionId: "t3-preview-page",
+    });
+  });
+
+  it("hands typed text and keys to the tab's keyboard, not the page's CDP session", async () => {
+    const send = vi.fn(async () => ({}));
+    const command = vi.fn(async () => ({ typed: true }));
+    const written: Array<Record<string, unknown>> = [];
+    const relay = createCdpRelayConnection(
+      {
+        ...makeTarget(send),
+        keyboard: { handles: (method) => method.startsWith("Input.insert"), command },
+      },
+      (raw) => written.push(JSON.parse(raw)),
+    );
+    const text = { id: 1, method: "Input.insertText", params: { text: "A22" } };
+    // Chromium would hand it to the app's own focused field, such as a chat composer.
+    relay.receive(JSON.stringify({ ...text, sessionId: "t3-preview-page" }));
+    // A cross-site iframe's own session is not rerouted, so it goes straight through.
+    relay.receive(JSON.stringify({ ...text, id: 2, sessionId: "iframe-session" }));
+    await settle();
+    expect(command.mock.calls).toEqual([["Input.insertText", { text: "A22" }]]);
+    expect(send.mock.calls).toEqual([["Input.insertText", { text: "A22" }, "iframe-session"]]);
+    expect(written).toContainEqual({
+      id: 1,
+      result: { typed: true },
       sessionId: "t3-preview-page",
     });
   });
