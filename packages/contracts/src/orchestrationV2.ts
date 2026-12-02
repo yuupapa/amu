@@ -664,6 +664,48 @@ export const OrchestrationV2ExecutionNode = Schema.Struct({
 });
 export type OrchestrationV2ExecutionNode = typeof OrchestrationV2ExecutionNode.Type;
 
+/**
+ * The isolated checkout a worker task runs in: a git worktree on its own
+ * branch, created from the coordinator's committed HEAD. Uncommitted changes
+ * in the coordinator's checkout are not copied.
+ */
+export const OrchestrationV2WorkerWorkspace = Schema.Struct({
+  worktreePath: TrimmedNonEmptyString,
+  branch: TrimmedNonEmptyString,
+  baseCommit: Schema.NullOr(TrimmedNonEmptyString),
+  sourceHadUncommittedChanges: Schema.Boolean,
+});
+export type OrchestrationV2WorkerWorkspace = typeof OrchestrationV2WorkerWorkspace.Type;
+
+/** The one structured report a worker sends with worker_done. */
+export const OrchestrationV2WorkerReport = Schema.Struct({
+  outcome: Schema.Literals(["succeeded", "failed"]),
+  summary: TrimmedNonEmptyString,
+  filesModified: Schema.Array(TrimmedNonEmptyString),
+  commits: Schema.Array(TrimmedNonEmptyString),
+  reportPath: Schema.NullOr(TrimmedNonEmptyString),
+  reportedAt: Schema.DateTimeUtc,
+});
+export type OrchestrationV2WorkerReport = typeof OrchestrationV2WorkerReport.Type;
+
+/**
+ * Marks an app-owned task started with worker_start. Its child thread gets a
+ * worker MCP credential (mailbox tools only) and, unless `workspace` is null,
+ * runs in its own worktree.
+ */
+export const OrchestrationV2WorkerLaunch = Schema.Literals(["app", "terminal"]);
+export type OrchestrationV2WorkerLaunch = typeof OrchestrationV2WorkerLaunch.Type;
+
+export const OrchestrationV2SubagentWorker = Schema.Struct({
+  workspace: Schema.NullOr(OrchestrationV2WorkerWorkspace),
+  /** The live-worker limit the coordinator started it under; follow-ups reuse it. */
+  maxConcurrentWorkers: Schema.optional(PositiveInt),
+  /** "terminal" runs the worker's CLI in an Amu terminal; absent means the app runs it. */
+  launch: Schema.optional(OrchestrationV2WorkerLaunch),
+  report: Schema.optional(OrchestrationV2WorkerReport),
+});
+export type OrchestrationV2SubagentWorker = typeof OrchestrationV2SubagentWorker.Type;
+
 export const OrchestrationV2Subagent = Schema.Struct({
   id: NodeId,
   threadId: ThreadId,
@@ -687,6 +729,8 @@ export const OrchestrationV2Subagent = Schema.Struct({
   // blocking tool call). Absent on legacy records; treated as settled_only.
   completionWake: Schema.optional(Schema.Literals(["always", "settled_only"])),
   completionDelivery: Schema.optional(OrchestrationV2DelegatedCompletionTaskDelivery),
+  // Present only on tasks started with worker_start; absent on legacy rows.
+  worker: Schema.optional(OrchestrationV2SubagentWorker),
   status: Schema.Literals([
     "idle",
     "pending",
@@ -2048,11 +2092,24 @@ export const OrchestrationV2ExecutionNodeJson = OrchestrationV2ExecutionNode.map
 );
 export type OrchestrationV2ExecutionNodeJson = typeof OrchestrationV2ExecutionNodeJson.Type;
 
+export const OrchestrationV2WorkerReportJson = OrchestrationV2WorkerReport.mapFields((fields) => ({
+  ...fields,
+  reportedAt: Schema.DateTimeUtcFromString,
+}));
+
+export const OrchestrationV2SubagentWorkerJson = OrchestrationV2SubagentWorker.mapFields(
+  (fields) => ({
+    ...fields,
+    report: Schema.optional(OrchestrationV2WorkerReportJson),
+  }),
+);
+
 export const OrchestrationV2SubagentJson = OrchestrationV2Subagent.mapFields((fields) => ({
   ...fields,
   startedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
   completedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
   updatedAt: Schema.DateTimeUtcFromString,
+  worker: Schema.optional(OrchestrationV2SubagentWorkerJson),
 }));
 export type OrchestrationV2SubagentJson = typeof OrchestrationV2SubagentJson.Type;
 
@@ -3020,7 +3077,26 @@ export const OrchestrationV2Command = Schema.Union([
     // Omitted behaves as "settled_only" (no wake while the parent has a live
     // run); producers that want fire-and-forget wakes must set "always".
     completionWake: Schema.optional(Schema.Literals(["always", "settled_only"])),
+    // worker_start only. Omitted on plain delegations and on legacy commands,
+    // which keep inheriting the parent's checkout.
+    worker: Schema.optional(
+      Schema.Struct({
+        workspace: Schema.NullOr(OrchestrationV2WorkerWorkspace),
+        // Live worker tasks the parent may hold, counted under the parent's
+        // lock so concurrent starts cannot both take the last slot.
+        maxConcurrentWorkers: PositiveInt,
+        launch: Schema.optional(OrchestrationV2WorkerLaunch),
+      }),
+    ),
     createdAt: Schema.optional(Schema.DateTimeUtc),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("delegated_task.worker-report"),
+    commandId: CommandId,
+    parentThreadId: ThreadId,
+    taskId: NodeId,
+    workerThreadId: ThreadId,
+    report: OrchestrationV2WorkerReport,
   }),
   Schema.Struct({
     type: Schema.Literal("delegated_task.wake-policy"),

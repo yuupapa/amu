@@ -467,7 +467,7 @@ export function StorageSettingsPanel() {
   }
 
   return (
-    <SettingsPageContainer>
+    <SettingsPageContainer serverSettings>
       <SettingsSection id="storage-worktrees" title="Worktrees">
         {!isProjectScope && <WorktreesDirectoryRow />}
         {isProjectScope && (

@@ -3,6 +3,7 @@ import { ThreadHoverCardPopup } from "../ThreadHoverCard";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import { CollapsibleSectionHeader, SectionHeaderStatus } from "../ui/collapsible-section-header";
 import { SubagentTooltipContent } from "./SubagentTooltipContent";
+import { workerBadge } from "./workerBadge";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
@@ -225,6 +226,7 @@ export function ThreadRelationshipsPanel(props: {
               providerInstanceId: subagent.providerInstanceId,
               origin: subagent.origin,
               modelSelection: subagent.modelSelection,
+              worker: subagent.worker,
             },
           ]),
       ),
@@ -397,6 +399,9 @@ export function ThreadRelationshipsPanel(props: {
                 node?.thread,
               );
               const failed = status === "failed" || status === "error";
+              const badge = agent
+                ? workerBadge(subagentsByThreadId.get(threadId)?.worker, agent.status)
+                : null;
               const canStop =
                 agent?.origin === "app_owned" &&
                 agent.startedAt &&
@@ -454,6 +459,21 @@ export function ThreadRelationshipsPanel(props: {
                       {threadTitle}
                     </span>
                   </span>
+                  {badge ? (
+                    <span
+                      className={`shrink-0 rounded border px-1 text-2xs leading-4 ${
+                        badge.tone === "active"
+                          ? "border-primary/40 text-primary"
+                          : badge.tone === "done"
+                            ? "border-success/40 text-success-foreground"
+                            : badge.tone === "danger"
+                              ? "border-destructive/40 text-destructive"
+                              : "border-border text-muted-foreground"
+                      } ${trailingVisibilityClass}`}
+                    >
+                      {badge.label}
+                    </span>
+                  ) : null}
                   {agent ? null : (
                     <ArrowRightIcon className="size-3 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
                   )}

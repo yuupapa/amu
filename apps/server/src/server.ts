@@ -58,6 +58,9 @@ import * as TextGeneration from "./textGeneration/TextGeneration.ts";
 import * as ProviderInstanceRegistryHydration from "./provider/ProviderInstanceRegistryHydration.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import * as McpHttpServer from "./mcp/McpHttpServer.ts";
+import * as WorkerWorkspace from "./orchestration-mailbox/WorkerWorkspace.ts";
+import * as MailboxStore from "./orchestration-mailbox/MailboxStore.ts";
+import * as TerminalWorkerHost from "./orchestration-mailbox/TerminalWorkerHost.ts";
 import * as McpSessionRegistry from "./mcp/McpSessionRegistry.ts";
 import * as PreviewAutomationBroker from "./mcp/PreviewAutomationBroker.ts";
 import * as CreatorOpen from "./creator/CreatorOpen.ts";
@@ -591,6 +594,9 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Layer.provideMerge(layerSourceControlProviderRegistry),
   Layer.provideMerge(layerGit),
   Layer.provideMerge(layerVcs),
+  // One host for the provider sessions, the worker_idle tool and the terminal
+  // RPCs, so an idle signal or a keystroke reaches the turn it belongs to.
+  Layer.provideMerge(TerminalWorkerHost.layerProduction),
   Layer.provideMerge(Layer.mergeAll(layerTerminal, layerPreview, layerDevice)),
   Layer.provideMerge(layerPersistence),
   // Both read a user-owned file out of the state directory and stream changes
@@ -723,6 +729,10 @@ const layerMakeRoutes = Layer.mergeAll(
   McpHttpServer.layer.pipe(
     Layer.provide(ProviderAdapterRegistry.layerFromProviderInstanceRegistry),
     Layer.provide(McpOAuth.layerMcpClientAuthenticator),
+    // Read optionally by worker_start; git services come from the server's VCS layers.
+    Layer.provide(WorkerWorkspace.layer),
+    // Read optionally by the mailbox tools; tables live in the server's SQLite.
+    Layer.provide(MailboxStore.layer),
   ),
 ).pipe(
   // Both transports consume the same service instance, so caches single-flight across clients

@@ -42,6 +42,7 @@ import { forkParked } from "./serverActivation.ts";
 import * as Settings from "./serverSettings.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import { isFilesystemRoot, managedWorktreesDirectories } from "./worktreesDirectory.ts";
+import { WORKER_BRANCH_PREFIX } from "./orchestration-mailbox/workerBranch.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import { withWorkspaceLease } from "./workspace/workspaceLease.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -385,6 +386,13 @@ const make = Effect.gen(function* () {
       if (!worktreeCleanupEnabled(settings)) continue;
       const worktreePath = path.resolve(thread.worktreePath!);
       const deleted = "workspaceRoot" in thread;
+      // Amu: a worker's worktree waits for the coordinator to take or drop its
+      // work. Inactivity alone never removes it, and every local file (even
+      // untracked or ignored) keeps it, whatever the project's policy says.
+      const worker = thread.branch?.startsWith(WORKER_BRANCH_PREFIX) === true;
+      const keepRules: WorktreeCleanupRules = worker
+        ? { ...settings, worktreeKeepWhen: "any-local-files" }
+        : settings;
       const project = deleted
         ? { workspaceRoot: thread.workspaceRoot }
         : snapshot.projects.find((entry) => entry.id === thread.projectId);
@@ -424,11 +432,12 @@ const make = Effect.gen(function* () {
         const status = yield* git.statusDetailsLocal(worktreePath);
         if (!status.isRepo || status.branch !== thread.branch)
           return keep("repository or branch changed");
-        const changes = yield* localChangesReason(worktreePath, settings);
+        const changes = yield* localChangesReason(worktreePath, keepRules);
         if (changes !== null) return keep(changes);
         const head = yield* git.resolveCommit({ cwd: worktreePath, revision: "HEAD" });
         const old =
           !deleted &&
+          !worker &&
           settings.worktreeAfterDays !== null &&
           storageCleanupActivityAt(thread) < now - settings.worktreeAfterDays * DAY_MS;
         let eligible = deleted || old;
@@ -480,11 +489,13 @@ const make = Effect.gen(function* () {
         }
         if (!eligible)
           return keep(
-            !deleted && settings.worktreeAfterDays !== null
-              ? `inactive for ${Math.floor((now - storageCleanupActivityAt(thread)) / DAY_MS)} of ${settings.worktreeAfterDays} days`
-              : settings.worktreeOnMerge
-                ? "not merged"
-                : "has commits beyond the default branch",
+            worker
+              ? "worker's work is waiting to be taken or dropped"
+              : !deleted && settings.worktreeAfterDays !== null
+                ? `inactive for ${Math.floor((now - storageCleanupActivityAt(thread)) / DAY_MS)} of ${settings.worktreeAfterDays} days`
+                : settings.worktreeOnMerge
+                  ? "not merged"
+                  : "has commits beyond the default branch",
           );
         const bytes = yield* measureWorktree(worktreePath);
         // Re-read after Git/host calls and size measurement so a queued turn,
@@ -541,7 +552,7 @@ const make = Effect.gen(function* () {
           head.commitSha
         )
           return keep("commit changed since check");
-        const finalChanges = yield* localChangesReason(worktreePath, settings);
+        const finalChanges = yield* localChangesReason(worktreePath, keepRules);
         if (finalChanges !== null) return keep(finalChanges);
         const current = resolveWorktreeCleanup(
           yield* settingsService.getSettings,
@@ -556,7 +567,7 @@ const make = Effect.gen(function* () {
           return keep("settings changed since check");
         // Clean only untracked files; Git must still refuse removal if a tracked
         // edit arrives after our last status check.
-        if (settings.worktreeKeepWhen === "tracked-changes")
+        if (keepRules.worktreeKeepWhen === "tracked-changes")
           yield* cleanupGit(worktreePath, ["clean", "-ffdx"], "git clean");
         yield* cleanupGit(
           project.workspaceRoot,

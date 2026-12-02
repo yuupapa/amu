@@ -114,6 +114,14 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
   ),
   delegate_task: tool(["Delegate", "Delegating", "Delegated", "a child task"], "delegate"),
   task_status: tool(["Get", "Getting", "Got", "delegated task status"], "task-status"),
+  // Amu: worker orchestration (summary actions reuse the closest existing ones).
+  worker_start: tool(["Start", "Starting", "Started", "a worker"], "delegate"),
+  worker_done: tool(["Report", "Reporting", "Reported", "the worker result"], "task-status"),
+  worker_idle: tool(["Mark", "Marking", "Marked", "the worker idle"], "task-status"),
+  agent_send: tool(["Send", "Sending", "Sent", "a mailbox note"], "thread-send"),
+  agent_ask: tool(["Ask", "Asking", "Asked", "through the mailbox"], "thread-send"),
+  agent_reply: tool(["Answer", "Answering", "Answered", "a mailbox question"], "thread-send"),
+  mailbox_check: tool(["Check", "Checking", "Checked", "the mailbox"], "thread-read"),
   task_cancel: tool(
     ["Cancel", "Canceling", "Requested cancellation of", "delegated task"],
     "task-cancel",

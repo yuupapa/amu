@@ -138,10 +138,12 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
           providerInstanceId: ProviderInstanceId.make(request.providerInstanceId),
         },
         client: undefined,
+        // A worker credential carries worker-mailbox instead of the thread
+        // control capabilities every other agent gets.
         capabilities: new Set<McpInvocationContext.McpCapability>([
-          "orchestration",
-          "worktree",
-          "pull-requests",
+          ...(request.capabilities?.has("worker-mailbox") === true
+            ? []
+            : (["orchestration", "worktree", "pull-requests"] as const)),
           ...(request.capabilities ?? (browserToolsAvailable ? (["preview"] as const) : [])),
         ]),
         issuedAt,

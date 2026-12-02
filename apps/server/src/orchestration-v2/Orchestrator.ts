@@ -478,6 +478,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "provider.switch":
       return command.threadId;
     case "delegated_task.request":
+    case "delegated_task.worker-report":
     case "delegated_task.wake-policy":
     case "delegated_task.completion-delivery.acknowledge":
     case "delegated_task.completion-delivery.dispose":
@@ -859,6 +860,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
 
+  // Children of worker_start under "In a terminal" own their CLI process, so
+  // they never join an instance-wide shared provider session. Their first run
+  // records the per-thread id on the provider thread; later runs reuse it from
+  // the projection, so this set only has to cover the starting dispatch.
+  const terminalWorkerThreadIds = new Set<string>();
+
   const providerSessionIdFor = (input: {
     readonly adapter: ProviderAdapter.ProviderAdapterV2["Service"];
     readonly providerInstanceId: ProviderInstanceId;
@@ -866,7 +873,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   }) =>
     input.adapter.getCapabilities().pipe(
       Effect.flatMap((capabilities) =>
-        capabilities.sessions.supportsMultipleProviderThreadsPerSession
+        capabilities.sessions.supportsMultipleProviderThreadsPerSession &&
+        !terminalWorkerThreadIds.has(input.threadId)
           ? Effect.succeed(
               idAllocator.derive.providerSession({
                 providerInstanceId: input.providerInstanceId,
@@ -6561,6 +6569,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       );
 
+      if (command.worker !== undefined) {
+        // Counted under this parent's lock, so two starts racing for the last
+        // slot are decided one after the other.
+        const liveWorkers = countLiveWorkers(parentProjection.subagents, null);
+        if (liveWorkers >= command.worker.maxConcurrentWorkers) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: `This thread already runs ${liveWorkers} workers, the limit of ${command.worker.maxConcurrentWorkers}. Wait for one to finish before starting another.`,
+          });
+        }
+      }
+
       const now = command.createdAt ?? (yield* DateTime.now);
       const taskNodeId = idAllocator.derive.delegatedTaskNode({
         commandId: command.commandId,
@@ -6595,6 +6616,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }),
         runtimeMode: command.runtimeMode,
         interactionMode: command.interactionMode,
+        // A worker with its own worktree must not start in the parent's checkout.
+        ...(command.worker?.workspace == null
+          ? {}
+          : {
+              worktreePath: command.worker.workspace.worktreePath,
+              branch: command.worker.workspace.branch,
+            }),
       };
       const task: OrchestrationV2Subagent = {
         id: taskNodeId,
@@ -6612,6 +6640,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         title: command.title ?? null,
         model: command.modelSelection.model,
         ...(command.completionWake === undefined ? {} : { completionWake: command.completionWake }),
+        ...(command.worker === undefined
+          ? {}
+          : {
+              worker: {
+                workspace: command.worker.workspace,
+                maxConcurrentWorkers: command.worker.maxConcurrentWorkers,
+                ...(command.worker.launch === undefined ? {} : { launch: command.worker.launch }),
+              },
+            }),
         status: "running",
         result: null,
         startedAt: now,
@@ -6714,6 +6751,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         modelSelection: command.modelSelection,
         dispatchMode: { type: "start_immediately" },
       } satisfies Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>;
+      if (command.worker?.launch === "terminal") terminalWorkerThreadIds.add(childThreadId);
       yield* dispatchMessage(childMessageCommand, events, effects);
 
       const childProjection = yield* getProjectionWithPendingEvents(childThreadId, events);
@@ -6819,6 +6857,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
     // Before first publication, follow-ups remain part of the original task.
     if (original === undefined || original.result === null) return;
+    // Waking a finished worker makes it live again, so an agent's follow-up
+    // passes the same limit as a new start. A person typing into the worker's
+    // thread is not held back.
+    if (original.worker !== undefined && command.createdBy !== "user") {
+      const limit = original.worker.maxConcurrentWorkers ?? DEFAULT_WORKER_LIMIT;
+      const liveWorkers = countLiveWorkers(parent.subagents, child.id);
+      if (liveWorkers >= limit) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: `This thread already runs ${liveWorkers} workers, the limit of ${limit}. Wait for one to finish before giving this worker more work.`,
+        });
+      }
+    }
     const owner =
       parent.runs.filter(isBlockingRun).toSorted((a, b) => b.ordinal - a.ordinal)[0] ??
       latestExecutedRun(parent.runs);
@@ -6841,6 +6893,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       title: child.title,
       completionWake: "always",
       completionDelivery: { state: "pending", observedByRunId: null },
+      // A follow-up is new work in the same worktree; it owes its own report.
+      ...(original.worker === undefined
+        ? {}
+        : {
+            worker: {
+              workspace: original.worker.workspace,
+              ...(original.worker.maxConcurrentWorkers === undefined
+                ? {}
+                : { maxConcurrentWorkers: original.worker.maxConcurrentWorkers }),
+              ...(original.worker.launch === undefined ? {} : { launch: original.worker.launch }),
+            },
+          }),
       status: run.status === "queued" ? "pending" : "running",
       progress: undefined,
       result: null,
@@ -6928,6 +6992,67 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   // a child that later terminalizes mid-parent-turn still wakes the parent.
   // Runs under the parent thread's dispatch lock, which is also what finalize
   // takes for its parent-side writes, so the two never interleave on this row.
+  // Records a worker's single worker_done report on its task row. The child's
+  // run still ends the normal way; finalize keeps this field, so the parent's
+  // completion wake and task_status carry the structured report.
+  const dispatchDelegatedTaskWorkerReport = Effect.fn(
+    "orchestrationV2.dispatch.delegatedTaskWorkerReport",
+  )(function* (
+    command: Extract<OrchestrationV2Command, { readonly type: "delegated_task.worker-report" }>,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+  ) {
+    const parentProjection = yield* projectionStore
+      .getThreadRecords(command.parentThreadId, ["subagents"])
+      .pipe(
+        Effect.mapError(
+          (cause) =>
+            new OrchestratorProjectionError({
+              threadId: command.parentThreadId,
+              cause,
+            }),
+        ),
+      );
+    const task = parentProjection.subagents.find(
+      (candidate) => candidate.id === command.taskId && candidate.origin === "app_owned",
+    );
+    const reject = (cause: string) =>
+      new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause,
+      });
+    if (task?.worker === undefined || task.childThreadId !== command.workerThreadId) {
+      return yield* reject(
+        `Thread ${command.workerThreadId} is not the worker of task ${command.taskId}.`,
+      );
+    }
+    if (task.worker.report !== undefined) {
+      return yield* reject(`Worker task ${command.taskId} already sent worker_done.`);
+    }
+    if (isTerminalDelegatedTaskStatus(task.status)) {
+      return yield* reject(`Worker task ${command.taskId} has already ended.`);
+    }
+    const now = yield* DateTime.now;
+    const updatedTask: OrchestrationV2Subagent = {
+      ...task,
+      worker: { ...task.worker, report: command.report },
+      updatedAt: now,
+    };
+    yield* emit(
+      events,
+      command,
+    )({
+      type: "subagent.updated",
+      threadId: command.parentThreadId,
+      ...(task.runId === null ? {} : { runId: task.runId }),
+      nodeId: task.id,
+      driver: task.driver,
+      providerInstanceId: task.providerInstanceId,
+      occurredAt: now,
+      payload: updatedTask,
+    });
+  });
+
   const dispatchDelegatedTaskWakePolicy = Effect.fn(
     "orchestrationV2.dispatch.delegatedTaskWakePolicy",
   )(function* (
@@ -10634,6 +10759,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "delegated_task.request":
         yield* dispatchDelegatedTaskRequest(command, events, effects);
         break;
+      case "delegated_task.worker-report":
+        yield* dispatchDelegatedTaskWorkerReport(command, events);
+        break;
       case "delegated_task.wake-policy":
         yield* dispatchDelegatedTaskWakePolicy(command, events);
         break;
@@ -11207,6 +11335,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ),
   });
 });
+
+/** Fallback for worker tasks recorded before the limit was stored on them. */
+const DEFAULT_WORKER_LIMIT = 4;
+
+/** Worker child threads with live work, optionally leaving one out. */
+const countLiveWorkers = (
+  subagents: ReadonlyArray<OrchestrationV2Subagent>,
+  excludeChildThreadId: ThreadId | null,
+): number =>
+  new Set(
+    subagents.flatMap((candidate) =>
+      candidate.origin === "app_owned" &&
+      candidate.worker !== undefined &&
+      candidate.childThreadId !== null &&
+      candidate.childThreadId !== excludeChildThreadId &&
+      !isTerminalDelegatedTaskStatus(candidate.status)
+        ? [candidate.childThreadId]
+        : [],
+    ),
+  ).size;
 
 export const layer: Layer.Layer<
   OrchestratorV2,

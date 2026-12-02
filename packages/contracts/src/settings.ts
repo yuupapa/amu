@@ -1089,7 +1089,49 @@ export const StorageCleanupSettings = Schema.Struct({
 });
 export type StorageCleanupSettings = typeof StorageCleanupSettings.Type;
 
+/** Amu: one role's worker CLI, e.g. "review" -> Codex. */
+export const WorkerRoleModelSelection = Schema.Struct({
+  role: TrimmedNonEmptyString,
+  modelSelection: ModelSelection,
+});
+export type WorkerRoleModelSelection = typeof WorkerRoleModelSelection.Type;
+
+export const WorkerLaunchMode = Schema.Literals(["app", "terminal"]);
+export type WorkerLaunchMode = typeof WorkerLaunchMode.Type;
+
+export const MaxConcurrentWorkers = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 8 }));
+
+/**
+ * Amu: how worker_start picks and runs workers. The worker CLI is chosen in
+ * this order: the coordinator's explicit target, the role's entry, the
+ * default worker CLI, then the coordinator's own CLI.
+ */
+export const OrchestrationSettings = Schema.Struct({
+  workerModelSelection: Schema.NullOr(ModelSelection).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+  workerRoleModelSelections: Schema.Array(WorkerRoleModelSelection).pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
+  /** app: the provider's integration (chat view). terminal: the real CLI in an Amu terminal. */
+  workerLaunchMode: WorkerLaunchMode.pipe(
+    Schema.withDecodingDefault(Effect.succeed("app" as const)),
+  ),
+  maxConcurrentWorkers: MaxConcurrentWorkers.pipe(Schema.withDecodingDefault(Effect.succeed(4))),
+  allowWorkersToStartWorkers: Schema.Boolean.pipe(
+    Schema.withDecodingDefault(Effect.succeed(false)),
+  ),
+  /** Terminal mode: close a worker's terminal once it reports. */
+  closeFinishedWorkerTerminals: Schema.Boolean.pipe(
+    Schema.withDecodingDefault(Effect.succeed(true)),
+  ),
+});
+export type OrchestrationSettings = typeof OrchestrationSettings.Type;
+
 export const ServerSettings = Schema.Struct({
+  orchestration: OrchestrationSettings.pipe(
+    Schema.withDecodingDefault(Effect.succeed(Schema.decodeSync(OrchestrationSettings)({}))),
+  ),
   worktreeCleanup: WorktreeCleanup.pipe(Schema.withDecodingDefault(Effect.succeed(null))),
   storageCleanup: StorageCleanupSettings.pipe(
     Schema.withDecodingDefault(Effect.succeed(Schema.decodeSync(StorageCleanupSettings)({}))),
@@ -1420,6 +1462,20 @@ export class ServerSettingsError extends Schema.TaggedError<ServerSettingsError>
   }
 }
 
+export class OrchestrationSkillInstallError extends Schema.TaggedError<OrchestrationSkillInstallError>()(
+  "OrchestrationSkillInstallError",
+  { path: Schema.String, reason: Schema.String },
+) {
+  override get message(): string {
+    return `Could not install the orchestration skill at ${this.path}: ${this.reason}`;
+  }
+}
+
+export const OrchestrationSkillInstallResult = Schema.Struct({
+  paths: Schema.Array(Schema.String),
+});
+export type OrchestrationSkillInstallResult = typeof OrchestrationSkillInstallResult.Type;
+
 // ── Unified type ─────────────────────────────────────────────────────
 
 export type UnifiedSettings = ServerSettings & ClientSettings;
@@ -1437,6 +1493,16 @@ const ModelSelectionPatch = Schema.Struct({
 });
 
 export const ServerSettingsPatch = Schema.Struct({
+  orchestration: Schema.optionalKey(
+    Schema.Struct({
+      workerModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
+      workerRoleModelSelections: Schema.optionalKey(Schema.Array(WorkerRoleModelSelection)),
+      workerLaunchMode: Schema.optionalKey(WorkerLaunchMode),
+      maxConcurrentWorkers: Schema.optionalKey(MaxConcurrentWorkers),
+      allowWorkersToStartWorkers: Schema.optionalKey(Schema.Boolean),
+      closeFinishedWorkerTerminals: Schema.optionalKey(Schema.Boolean),
+    }),
+  ),
   worktreeCleanup: Schema.optionalKey(
     Schema.NullOr(
       Schema.Union([

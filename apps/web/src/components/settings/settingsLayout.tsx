@@ -539,15 +539,56 @@ export function SettingResetButton({
   );
 }
 
+/**
+ * True while an environment is connected but its settings have not arrived.
+ * The values shown meanwhile are defaults, so a click would save the opposite
+ * of what the user sees once the real values load.
+ */
+export function serverSettingsLoading(
+  scope: { readonly target: unknown; readonly connectedEnvironments: readonly unknown[] } | null,
+): boolean {
+  return scope !== null && scope.target === null && scope.connectedEnvironments.length > 0;
+}
+
+export function useServerSettingsLoading(): boolean {
+  return serverSettingsLoading(useOptionalSettingsScope());
+}
+
+/** Shows a loading line and holds the controls until environment settings arrive. */
+export function ServerSettingsGate({
+  loading,
+  children,
+}: {
+  loading: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <>
+      {loading ? (
+        <p className="text-sm text-muted-foreground" role="status">
+          Loading settings…
+        </p>
+      ) : null}
+      <fieldset disabled={loading} aria-busy={loading} className="contents">
+        {children}
+      </fieldset>
+    </>
+  );
+}
+
 export function SettingsPageContainer({
   children,
   className,
   width = "readable",
+  serverSettings = false,
 }: {
   children: ReactNode;
   className?: string;
   width?: WorkspacePageWidth;
+  /** The page shows environment settings: hold its controls until they load. */
+  serverSettings?: boolean;
 }) {
+  const loading = useServerSettingsLoading() && serverSettings;
   const navigate = useNavigate();
   const hash = useLocation({ select: (location) => location.hash });
   const highlightTarget = useLocation({
@@ -576,7 +617,11 @@ export function SettingsPageContainer({
       >
         <WorkspacePageContainer width={width} className={cn("gap-8", className)}>
           <SettingsScopeSentence />
-          {children}
+          {serverSettings ? (
+            <ServerSettingsGate loading={loading}>{children}</ServerSettingsGate>
+          ) : (
+            children
+          )}
         </WorkspacePageContainer>
       </div>
     </SettingsSearchTargetProvider>

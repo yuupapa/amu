@@ -148,6 +148,9 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
 const CODEX_PROVIDER = ProviderDriverKind.make("codex");
+
+/** Same budget as Claude's CLAUDE_T3_MCP_TOOL_TIMEOUT_MS: just above the one-hour waits. */
+export const CODEX_T3_MCP_TOOL_TIMEOUT_SEC = 65 * 60;
 export const CODEX_DRIVER_KIND = CODEX_PROVIDER;
 export const CODEX_DEFAULT_INSTANCE_ID = defaultInstanceIdForDriver(CODEX_DRIVER_KIND);
 
@@ -1368,6 +1371,10 @@ export function codexThreadRuntimeParams(input: {
                 http_headers: {
                   Authorization: mcpSession.authorizationHeader,
                 },
+                // Amu: Codex ends an MCP call after 60 s by default. agent_ask
+                // and the wait tools block for up to an hour, so allow a little
+                // more and let the server's own limit end a long call.
+                tool_timeout_sec: CODEX_T3_MCP_TOOL_TIMEOUT_SEC,
               },
               // Amu: the servers added in Settings → MCP, through Amu's proxy
               // (docs/internals/amu-mcp-market.md).

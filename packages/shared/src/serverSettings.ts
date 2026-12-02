@@ -367,6 +367,15 @@ export function applyServerSettingsPatch(
           ],
         }
       : {}),
+    // Selection replacement: deepMerge would carry the old model's options over.
+    ...(patch.orchestration?.workerModelSelection !== undefined
+      ? {
+          orchestration: {
+            ...next.orchestration,
+            workerModelSelection: patch.orchestration.workerModelSelection,
+          },
+        }
+      : {}),
     // Host replacement: deepMerge would keep a cleared account pin.
     ...(patch.github?.hosts !== undefined
       ? { github: { ...next.github, hosts: patch.github.hosts } }

@@ -11,8 +11,17 @@ import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
   type OrchestrationV2TurnItem,
+  type OrchestrationV2WorkerWorkspace,
   OrchestratorMcpFailure,
+  OrchestrationSettings,
   type OrchestratorMcpCapabilitiesResult,
+  type OrchestratorMcpAgentAskInput,
+  type OrchestratorMcpAgentAskResult,
+  type OrchestratorMcpAgentReplyInput,
+  type OrchestratorMcpAgentSendInput,
+  type OrchestratorMcpAgentSendResult,
+  type OrchestratorMcpMailboxCheckInput,
+  type OrchestratorMcpMailboxCheckResult,
   type OrchestratorMcpCreateThreadsInput,
   type OrchestratorMcpCreateThreadsResult,
   type OrchestratorMcpCreatedThread,
@@ -48,6 +57,11 @@ import {
   type OrchestratorMcpThreadTimelineItem,
   type OrchestratorMcpThreadWaitInput,
   type OrchestratorMcpThreadWaitResult,
+  type OrchestratorMcpWorkerDoneInput,
+  type OrchestratorMcpWorkerDoneResult,
+  type OrchestratorMcpWorkerIdleInput,
+  type OrchestratorMcpWorkerIdleResult,
+  type OrchestratorMcpWorkerStartInput,
   type ProviderInteractionMode,
   type ProviderOptionDescriptor,
   type ProviderOptionSelection,
@@ -62,6 +76,7 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Crypto from "effect/Crypto";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -70,6 +85,8 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as Semaphore from "effect/Semaphore";
+import * as Schedule from "effect/Schedule";
 
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import {
@@ -93,6 +110,12 @@ import {
 } from "./McpInvocationContext.ts";
 import * as Metrics from "../observability/Metrics.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
+import * as WorkerWorkspace from "../orchestration-mailbox/WorkerWorkspace.ts";
+import { buildWorkerPreamble } from "../orchestration-mailbox/workerPreamble.ts";
+import * as MailboxStore from "../orchestration-mailbox/MailboxStore.ts";
+import * as TerminalWorkerHost from "../orchestration-mailbox/TerminalWorkerHost.ts";
+import * as Settings from "../serverSettings.ts";
+import { stableHash } from "../orchestration-mailbox/workerBranch.ts";
 
 const DEFAULT_WAIT_TIMEOUT_MS = 10 * 60 * 1_000;
 const MAX_WAIT_TIMEOUT_MS = 60 * 60 * 1_000;
@@ -132,6 +155,34 @@ export interface OrchestratorMcpServiceShape {
     scope: McpInvocationScope,
     taskId: NodeId,
   ) => Effect.Effect<OrchestratorMcpDelegateTaskResult, OrchestratorMcpFailure>;
+  readonly workerStart: (
+    scope: McpInvocationScope,
+    input: OrchestratorMcpWorkerStartInput,
+  ) => Effect.Effect<OrchestratorMcpDelegateTaskResult, OrchestratorMcpFailure>;
+  readonly workerDone: (
+    scope: McpInvocationScope,
+    input: OrchestratorMcpWorkerDoneInput,
+  ) => Effect.Effect<OrchestratorMcpWorkerDoneResult, OrchestratorMcpFailure>;
+  readonly workerIdle: (
+    scope: McpInvocationScope,
+    input?: OrchestratorMcpWorkerIdleInput,
+  ) => Effect.Effect<OrchestratorMcpWorkerIdleResult, OrchestratorMcpFailure>;
+  readonly agentSend: (
+    scope: McpInvocationScope,
+    input: OrchestratorMcpAgentSendInput,
+  ) => Effect.Effect<OrchestratorMcpAgentSendResult, OrchestratorMcpFailure>;
+  readonly agentAsk: (
+    scope: McpInvocationScope,
+    input: OrchestratorMcpAgentAskInput,
+  ) => Effect.Effect<OrchestratorMcpAgentAskResult, OrchestratorMcpFailure>;
+  readonly agentReply: (
+    scope: McpInvocationScope,
+    input: OrchestratorMcpAgentReplyInput,
+  ) => Effect.Effect<OrchestratorMcpAgentSendResult, OrchestratorMcpFailure>;
+  readonly mailboxCheck: (
+    scope: McpInvocationScope,
+    input: OrchestratorMcpMailboxCheckInput,
+  ) => Effect.Effect<OrchestratorMcpMailboxCheckResult, OrchestratorMcpFailure>;
   readonly cancelTask: (
     scope: McpInvocationScope,
     input: OrchestratorMcpTaskCancelInput,
@@ -512,6 +563,49 @@ function canExposeTaskRunResult(run: OrchestrationV2Run | undefined): run is Orc
   return (
     run !== undefined && run.status !== "rolled_back" && isTerminalTaskStatus(taskStatusForRun(run))
   );
+}
+
+/**
+ * The broadest runtime mode a worker runs with, whatever its coordinator's.
+ * "auto" keeps Codex in its workspace-write sandbox (the worker's worktree)
+ * and Claude in its auto permission mode instead of bypassing permissions.
+ */
+const WORKER_RUNTIME_MODE_CEILING: RuntimeMode = "auto";
+/** Live workers one coordinator thread may hold at once. */
+export const DEFAULT_MAX_CONCURRENT_WORKERS = 4;
+
+const DEFAULT_ORCHESTRATION_SETTINGS = Schema.decodeSync(OrchestrationSettings)({});
+
+/**
+ * The worker CLI when the coordinator names none: the role's entry, then the
+ * default worker CLI. Undefined falls back to the coordinator's own CLI.
+ */
+export function workerTargetFromSettings(
+  settings: OrchestrationSettings,
+  role: string | undefined,
+): OrchestratorMcpTarget | undefined {
+  const selection =
+    (role === undefined
+      ? undefined
+      : settings.workerRoleModelSelections.find(
+          (entry) => entry.role.toLowerCase() === role.toLowerCase(),
+        )?.modelSelection) ?? settings.workerModelSelection;
+  if (selection === null || selection === undefined) return undefined;
+  return {
+    providerInstanceId: selection.instanceId,
+    model: selection.model,
+    ...(selection.options === undefined ? {} : { options: selection.options }),
+  };
+}
+/** How long agent_ask waits for an answer when the caller does not say. */
+export const DEFAULT_ASK_WAIT_SECONDS = 600;
+/** How often undelivered mailbox wakes are retried. */
+const MAILBOX_RECONCILE_SECONDS = 60;
+/** Read mail and check receipts are kept this long for retries, then forgotten. */
+const MAILBOX_RETENTION_DAYS = 7;
+
+function lowerRuntimeMode(left: RuntimeMode, right: RuntimeMode): RuntimeMode {
+  return runtimeModeRank(left) <= runtimeModeRank(right) ? left : right;
 }
 
 function runtimeModeRank(mode: RuntimeMode): number {
@@ -901,6 +995,17 @@ const make = Effect.gen(function* () {
         )
       : Effect.succeed(project.defaultModelSelection);
   const secretRequests = yield* SecretRequests.SecretRequests;
+  const workerWorkspaces = yield* Effect.serviceOption(WorkerWorkspace.WorkerWorkspaceProvisioner);
+  const mailboxStore = yield* Effect.serviceOption(MailboxStore.MailboxStore);
+  const terminalWorkerHost = yield* Effect.serviceOption(TerminalWorkerHost.TerminalWorkerHost);
+  const serverSettings = yield* Effect.serviceOption(Settings.ServerSettingsService);
+  /** Settings → Orchestration, or its defaults where settings are unavailable (tests). */
+  const orchestrationSettings = Option.isNone(serverSettings)
+    ? Effect.succeed(DEFAULT_ORCHESTRATION_SETTINGS)
+    : serverSettings.value.getSettings.pipe(
+        Effect.map((settings) => settings.orchestration),
+        Effect.orElseSucceed(() => DEFAULT_ORCHESTRATION_SETTINGS),
+      );
 
   const requireCapability = (scope: McpInvocationScope) =>
     scope.capabilities.has("orchestration")
@@ -1241,6 +1346,219 @@ const make = Effect.gen(function* () {
       };
     });
 
+  // ---- Mailbox (coordinator <-> its workers) ----
+
+  const mailboxCaller = (callerScope: McpInvocationScope, operation: string) =>
+    Effect.gen(function* () {
+      const scope = yield* requireThreadScope(callerScope, operation);
+      if (Option.isNone(mailboxStore)) {
+        return yield* failure("orchestration_error", "The mailbox is not available here.");
+      }
+      if (!scope.capabilities.has("orchestration") && !scope.capabilities.has("worker-mailbox")) {
+        return yield* failure(
+          "capability_denied",
+          "This MCP credential does not grant the mailbox.",
+        );
+      }
+      return { scope, store: mailboxStore.value };
+    });
+
+  /**
+   * The only threads a caller may write to: a worker reaches its coordinator,
+   * a coordinator reaches its own workers. Both come from recorded lineage,
+   * never from the input alone.
+   */
+  const mailboxPeer = (scope: McpThreadInvocationScope, to: ThreadId | undefined) =>
+    Effect.gen(function* () {
+      if (scope.capabilities.has("worker-mailbox")) {
+        const self = yield* threadManagement
+          .getThreadShell(scope.thread.threadId)
+          .pipe(Effect.mapError(threadManagementFailure));
+        const coordinator = self?.lineage.parentThreadId ?? null;
+        if (coordinator === null) {
+          return yield* failure("invalid_request", "This worker has no coordinator to write to.");
+        }
+        if (to !== undefined && to !== coordinator) {
+          return yield* failure(
+            "capability_denied",
+            "Workers can only write to their coordinator; omit `to`.",
+          );
+        }
+        return coordinator;
+      }
+      if (to === undefined) {
+        return yield* failure("invalid_request", "Name the worker's thread in `to`.");
+      }
+      const projection = yield* loadProjection(scope.thread.threadId);
+      const ownWorker = projection.subagents.some(
+        (task) =>
+          task.origin === "app_owned" && task.worker !== undefined && task.childThreadId === to,
+      );
+      if (!ownWorker) {
+        return yield* failure(
+          "capability_denied",
+          `${to} is not one of this thread's workers. The mailbox only connects a coordinator with workers it started.`,
+        );
+      }
+      return to;
+    });
+
+  const mailboxMessageId = (scope: McpInvocationScope, operation: string, key: string) =>
+    `mbx_${operation}_${stableHash(`${scope.requestNamespace}\u0000${operation}\u0000${key}`)}`;
+
+  const putMailboxMessage = (
+    store: MailboxStore.MailboxStore["Service"],
+    message: Omit<MailboxStore.MailboxMessage, "readAt" | "createdAt">,
+  ) =>
+    Effect.gen(function* () {
+      const stored = yield* store.put({
+        ...message,
+        createdAt: DateTime.formatIso(yield* DateTime.now),
+      });
+      if (stored.conflict) {
+        return yield* failure(
+          "invalid_request",
+          "This clientRequestId was already used for a different message. Use a new clientRequestId.",
+        );
+      }
+      return stored.message;
+    });
+
+  /** A worker child of some coordinator, as recorded on the coordinator's tasks. */
+  const workerCoordinatorOf = (threadId: ThreadId) =>
+    Effect.gen(function* () {
+      const shell = yield* threadManagement
+        .getThreadShell(threadId)
+        .pipe(Effect.mapError(threadManagementFailure));
+      const parentThreadId = shell?.lineage.parentThreadId ?? null;
+      if (shell?.lineage.relationshipToParent !== "subagent" || parentThreadId === null) {
+        return null;
+      }
+      const { subagents } = yield* threadManagement
+        .getThreadRecords(parentThreadId, ["subagents"])
+        .pipe(Effect.mapError(threadManagementFailure));
+      return subagents.some(
+        (task) =>
+          task.origin === "app_owned" &&
+          task.worker !== undefined &&
+          task.childThreadId === threadId,
+      )
+        ? parentThreadId
+        : null;
+    });
+
+  // One wake decision at a time, so two senders never both queue a pointer.
+  const wakeLock = yield* Semaphore.make(1);
+
+  /**
+   * Queues one short pointer turn on the recipient, like Orca's idle nudge:
+   * it starts when the recipient is idle, or after its current turn.
+   *
+   * Durable by construction: which mail the last pointer covered is in
+   * SQLite, and the pointer's command id is derived from that, so a retry
+   * after a crash or a failed dispatch (here, at startup, or on the periodic
+   * pass) re-sends the same command and the receipt store drops duplicates.
+   * A pointer whose turn ran without reading the mail is not repeated until
+   * new mail arrives, so an agent that ignores its mail is not woken forever.
+   *
+   * A coordinator gets a notification. A worker is woken through its
+   * coordinator's tracked follow-up path instead: a finished worker that
+   * starts again gets a task and passes the live-worker limit; if the limit
+   * refuses, the mail waits and a later pass retries.
+   */
+  const wakeRecipient = (store: MailboxStore.MailboxStore["Service"], recipient: ThreadId) =>
+    wakeLock
+      .withPermit(
+        Effect.gen(function* () {
+          const newest = yield* store.newestUnread(recipient);
+          if (newest === null) return;
+          const state = yield* store.wakeState(recipient);
+          if (state !== null && state.wokenForRowid >= newest.rowid) return;
+          if (state !== null) {
+            const { runs } = yield* threadManagement
+              .getThreadRecords(recipient, ["runs"])
+              .pipe(Effect.mapError(threadManagementFailure));
+            // A pointer that has not started yet will read this mail too.
+            const pending = runs.some(
+              (run) =>
+                run.userMessageId === state.pointerMessageId &&
+                (run.status === "preparing" || run.status === "queued"),
+            );
+            if (pending) return;
+          }
+          const generation = `${stableHash(recipient)}:${newest.rowid}`;
+          const pointerId = MessageId.make(`message:mailbox-wake:${generation}`);
+          const text = `Your Amu mailbox has unread mail. Call mailbox_check once to read it, and answer any question with agent_reply. Do not poll the mailbox; another note like this arrives when more mail comes.`;
+          const coordinator = yield* workerCoordinatorOf(recipient);
+          yield* threadManagement
+            .dispatch(
+              coordinator === null
+                ? {
+                    type: "message.dispatch",
+                    commandId: CommandId.make(`command:mailbox-wake:${generation}`),
+                    threadId: recipient,
+                    messageId: pointerId,
+                    text,
+                    notification: {
+                      source: { kind: "system" },
+                      outcome: "updated",
+                      summary: "Mailbox: unread mail",
+                    },
+                    attachments: [],
+                    dispatchMode: { type: "queue_after_active" },
+                    senderThreadId: newest.senderThreadId,
+                    createdBy: "agent",
+                    creationSource: "server",
+                  }
+                : {
+                    type: "message.dispatch",
+                    commandId: CommandId.make(`command:mailbox-wake:${generation}`),
+                    threadId: recipient,
+                    messageId: pointerId,
+                    text,
+                    attachments: [],
+                    dispatchMode: { type: "queue_after_active" },
+                    senderThreadId: coordinator,
+                    createdBy: "agent",
+                    creationSource: "mcp",
+                  },
+            )
+            .pipe(Effect.mapError(threadManagementFailure));
+          yield* store.recordWake(recipient, {
+            pointerMessageId: pointerId,
+            wokenForRowid: newest.rowid,
+          });
+        }),
+      )
+      .pipe(
+        // The mail is stored either way; the periodic pass retries the wake.
+        Effect.catch((cause) =>
+          Effect.logWarning("Could not queue the mailbox notification; it will be retried.", {
+            recipient,
+            cause,
+          }),
+        ),
+      );
+
+  /** Retries wakes a crash or a refusal left behind, and forgets old read mail. */
+  const reconcileMailbox = (store: MailboxStore.MailboxStore["Service"]) =>
+    Effect.gen(function* () {
+      for (const recipient of yield* store.recipientsWithUnread) {
+        yield* wakeRecipient(store, recipient);
+      }
+      const now = yield* DateTime.now;
+      yield* store.prune(DateTime.subtract(now, { days: MAILBOX_RETENTION_DAYS }));
+    }).pipe(
+      Effect.catchCause((cause) => Effect.logWarning("Mailbox reconciliation failed.", { cause })),
+    );
+
+  if (Option.isSome(mailboxStore)) {
+    yield* reconcileMailbox(mailboxStore.value).pipe(
+      Effect.repeat(Schedule.spaced(Duration.seconds(MAILBOX_RECONCILE_SECONDS))),
+      Effect.forkScoped,
+    );
+  }
+
   const requestKey = (clientRequestId: string | undefined): Effect.Effect<string> =>
     clientRequestId === undefined
       ? crypto.randomUUIDv4.pipe(Effect.orDie)
@@ -1254,7 +1572,9 @@ const make = Effect.gen(function* () {
     acknowledgementOperation = "task-status-acknowledge",
   ): Effect.Effect<OrchestratorMcpDelegateTaskResult, OrchestratorMcpFailure> =>
     Effect.gen(function* () {
-      yield* requireCapability(scope);
+      // Reads one of the caller's own tasks; a worker allowed to start workers
+      // reads the one worker_start just made.
+      if (!scope.capabilities.has("worker-start")) yield* requireCapability(scope);
       const parentProjection = yield* loadProjection(scope.thread.threadId);
       const task = parentProjection.subagents.find(
         (candidate) =>
@@ -1377,6 +1697,20 @@ const make = Effect.gen(function* () {
           : null,
         latestTerminalResultContextTransferId: resultTransferForRun(terminalRun)?.id ?? null,
         waitTimedOut,
+        ...(task.worker === undefined
+          ? {}
+          : {
+              worker: {
+                workspace: task.worker.workspace,
+                report:
+                  task.worker.report === undefined
+                    ? null
+                    : {
+                        ...task.worker.report,
+                        reportedAt: DateTime.formatIso(task.worker.report.reportedAt),
+                      },
+              },
+            }),
       } satisfies OrchestratorMcpDelegateTaskResult;
       if (
         acknowledgeTerminal &&
@@ -1984,6 +2318,338 @@ const make = Effect.gen(function* () {
             ),
           );
         return yield* readTask(scope, taskId, true, true);
+      }),
+    workerStart: (callerScope, input) =>
+      Effect.gen(function* () {
+        // A coordinator holds orchestration. A worker holds worker-start only
+        // when Settings → Orchestration lets workers start workers; the
+        // threads it starts here are workers too.
+        if (
+          !callerScope.capabilities.has("orchestration") &&
+          !callerScope.capabilities.has("worker-start")
+        ) {
+          return yield* failure(
+            "capability_denied",
+            "This MCP credential cannot start workers. Report to your coordinator with worker_done instead.",
+          );
+        }
+        const scope = yield* requireThreadScope(callerScope, "worker_start");
+        const parent = yield* loadProjection(scope.thread.threadId);
+        const parentRun = parent.runs
+          .filter(ThreadManagementService.isActiveRun)
+          .toSorted((left, right) => right.ordinal - left.ordinal)[0];
+        if (
+          parentRun === undefined ||
+          parentRun.rootNodeId === null ||
+          parentRun.providerInstanceId !== scope.thread.providerInstanceId
+        ) {
+          return yield* failure(
+            "parent_not_active",
+            "worker_start requires an active run owned by this MCP provider session.",
+          );
+        }
+        const providers = yield* loadProviders;
+        const settings = yield* orchestrationSettings;
+        const target = yield* resolveTargetRechecking({
+          parent,
+          target: input.target ?? workerTargetFromSettings(settings, input.role),
+          providers,
+        });
+        const runtimeMode = lowerRuntimeMode(
+          parent.thread.runtimeMode,
+          WORKER_RUNTIME_MODE_CEILING,
+        );
+        const interactionMode = yield* resolveInteractionMode(
+          parent.thread.interactionMode,
+          undefined,
+        );
+        const key = yield* requestKey(input.clientRequestId);
+        const commandId = stableCommandId({
+          scope,
+          requestKey: key,
+          operation: "worker-start",
+        });
+        let workspace: OrchestrationV2WorkerWorkspace | null = null;
+        // Set only when this attempt made the worktree, so a refused start can
+        // hand it back. A retry that found an earlier worktree never removes it.
+        let releaseFresh: Effect.Effect<boolean> = Effect.succeed(false);
+        if (input.workspace !== "current") {
+          if (Option.isNone(workerWorkspaces)) {
+            return yield* failure(
+              "orchestration_error",
+              'This environment cannot create worker worktrees. Use workspace="current" for read-only work.',
+            );
+          }
+          const project = yield* requireProject(parent.thread.projectId);
+          const provisioned = yield* workerWorkspaces.value
+            .provision({
+              projectRoot: project.workspaceRoot,
+              sourceCwd: parent.thread.worktreePath ?? project.workspaceRoot,
+              commandId,
+            })
+            .pipe(Effect.mapError((error) => failure("orchestration_error", error.message)));
+          workspace = provisioned.workspace;
+          if (provisioned.created) {
+            const fresh = provisioned.workspace;
+            const provisioner = workerWorkspaces.value;
+            releaseFresh = provisioner.release({
+              projectRoot: project.workspaceRoot,
+              workspace: fresh,
+            });
+          }
+        }
+        const result = yield* threadManagement
+          .dispatch({
+            type: "delegated_task.request",
+            createdBy: "agent",
+            creationSource: "mcp",
+            commandId,
+            parentThreadId: scope.thread.threadId,
+            parentRunId: parentRun.id,
+            parentNodeId: parentRun.rootNodeId,
+            task: buildWorkerPreamble({
+              coordinatorThreadId: scope.thread.threadId,
+              role: input.role,
+              workspace,
+              task: input.task,
+              mayStartWorkers: settings.allowWorkersToStartWorkers,
+            }),
+            ...(input.title === undefined ? {} : { title: input.title }),
+            modelSelection: target.modelSelection,
+            runtimeMode,
+            interactionMode,
+            completionWake: "always",
+            worker: {
+              workspace,
+              maxConcurrentWorkers: settings.maxConcurrentWorkers,
+              // Settings → Orchestration → "In a terminal" hands the worker's
+              // CLI to an Amu terminal; the default keeps the app runtime.
+              ...(settings.workerLaunchMode === "terminal" ? { launch: "terminal" as const } : {}),
+            },
+          })
+          .pipe(
+            Effect.tapError(() => releaseFresh),
+            Effect.mapError((error) =>
+              failure("orchestration_error", `Unable to start worker: ${errorMessage(error)}`),
+            ),
+          );
+        const taskEvent = result.storedEvents.find(
+          (stored) =>
+            stored.event.type === "subagent.updated" && stored.event.payload.origin === "app_owned",
+        );
+        if (taskEvent?.event.type !== "subagent.updated") {
+          return yield* failure(
+            "orchestration_error",
+            "worker_start did not produce a task projection.",
+          );
+        }
+        return yield* readTask(scope, taskEvent.event.payload.id, false, true);
+      }),
+    workerDone: (callerScope, input) =>
+      Effect.gen(function* () {
+        const scope = yield* requireThreadScope(callerScope, "worker_done");
+        if (!scope.capabilities.has("worker-mailbox")) {
+          return yield* failure(
+            "capability_denied",
+            "worker_done is only for workers started with worker_start.",
+          );
+        }
+        // The worker, its parent and its task all come from the credential,
+        // never from the input, so a worker can only report its own task.
+        const workerThread = yield* threadManagement
+          .getThreadShell(scope.thread.threadId)
+          .pipe(
+            Effect.mapError((error) =>
+              failure(
+                "orchestration_error",
+                `Unable to read worker thread: ${errorMessage(error)}`,
+              ),
+            ),
+          );
+        const parentThreadId = workerThread?.lineage.parentThreadId ?? null;
+        if (parentThreadId === null) {
+          return yield* failure("invalid_request", "This thread has no coordinator to report to.");
+        }
+        const parentProjection = yield* loadProjection(parentThreadId);
+        const task = parentProjection.subagents
+          .filter(
+            (candidate) =>
+              candidate.origin === "app_owned" &&
+              candidate.worker !== undefined &&
+              candidate.childThreadId === scope.thread.threadId &&
+              candidate.status !== "completed" &&
+              candidate.status !== "failed" &&
+              candidate.status !== "cancelled" &&
+              candidate.status !== "interrupted",
+          )
+          .toSorted(
+            (left, right) =>
+              DateTime.toEpochMillis(right.updatedAt) - DateTime.toEpochMillis(left.updatedAt),
+          )[0];
+        if (task === undefined) {
+          return yield* failure(
+            "invalid_request",
+            "No running worker task belongs to this thread; worker_done was already sent or the task ended.",
+          );
+        }
+        const now = yield* DateTime.now;
+        const key = yield* requestKey(input.clientRequestId);
+        yield* threadManagement
+          .dispatch({
+            type: "delegated_task.worker-report",
+            commandId: stableCommandId({ scope, requestKey: key, operation: "worker-done" }),
+            parentThreadId,
+            taskId: task.id,
+            workerThreadId: scope.thread.threadId,
+            report: {
+              outcome: input.outcome,
+              summary: input.summary.trim(),
+              filesModified: input.filesModified ?? [],
+              commits: input.commits ?? [],
+              reportPath: input.reportPath ?? null,
+              reportedAt: now,
+            },
+          })
+          .pipe(
+            Effect.mapError((error) =>
+              failure(
+                "orchestration_error",
+                `Unable to record worker_done: ${errorMessage(error)}`,
+              ),
+            ),
+          );
+        return { taskId: task.id, recorded: true };
+      }),
+    workerIdle: (callerScope, input) =>
+      Effect.gen(function* () {
+        const scope = yield* requireThreadScope(callerScope, "worker_idle");
+        if (!scope.capabilities.has("worker-mailbox")) {
+          return yield* failure(
+            "capability_denied",
+            "worker_idle is only for workers started with worker_start.",
+          );
+        }
+        // The thread comes from the credential, so a worker can only end its
+        // own terminal's turn; a second signal for the same turn is a no-op.
+        const ended = Option.isNone(terminalWorkerHost)
+          ? false
+          : yield* terminalWorkerHost.value.signalIdle(scope.thread.threadId, input?.inputText);
+        return { ended };
+      }),
+    agentSend: (callerScope, input) =>
+      Effect.gen(function* () {
+        const { scope, store } = yield* mailboxCaller(callerScope, "agent_send");
+        const recipient = yield* mailboxPeer(scope, input.to);
+        const key = yield* requestKey(input.clientRequestId);
+        const message = yield* putMailboxMessage(store, {
+          messageId: mailboxMessageId(scope, "send", key),
+          senderThreadId: scope.thread.threadId,
+          recipientThreadId: recipient,
+          kind: "note",
+          replyTo: null,
+          text: input.text,
+        });
+        yield* wakeRecipient(store, recipient);
+        return { messageId: message.messageId, delivery: "queued" as const };
+      }),
+    agentAsk: (callerScope, input) =>
+      Effect.gen(function* () {
+        const { scope, store } = yield* mailboxCaller(callerScope, "agent_ask");
+        const recipient = yield* mailboxPeer(scope, input.to);
+        const key = yield* requestKey(input.clientRequestId);
+        const question = yield* putMailboxMessage(store, {
+          messageId: mailboxMessageId(scope, "ask", key),
+          senderThreadId: scope.thread.threadId,
+          recipientThreadId: recipient,
+          kind: "question",
+          replyTo: null,
+          text: input.question,
+        });
+        const takeAnswer = Effect.gen(function* () {
+          const answer = yield* store.answerTo(question.messageId);
+          if (answer === null) return null;
+          yield* store.markRead(answer.messageId);
+          return answer.text;
+        });
+        // Register first, then look for a stored answer: an answer that lands
+        // between the two is either in SQLite or handed to this waiter.
+        const waiter = yield* store.awaitAnswer(question.messageId);
+        const answered = yield* Effect.gen(function* () {
+          // A retry after the answer arrived returns it instead of asking again.
+          const earlier = yield* takeAnswer;
+          if (earlier !== null) return Option.some(earlier);
+          yield* wakeRecipient(store, recipient);
+          const waitSeconds = input.waitSeconds ?? DEFAULT_ASK_WAIT_SECONDS;
+          if (waitSeconds === 0) return Option.none<string>();
+          return yield* Deferred.await(waiter).pipe(
+            Effect.timeoutOption(Duration.seconds(waitSeconds)),
+          );
+        }).pipe(Effect.ensuring(store.forgetWaiter(question.messageId, waiter)));
+        if (Option.isSome(answered)) {
+          yield* takeAnswer;
+          return {
+            messageId: question.messageId,
+            status: "answered" as const,
+            answer: answered.value,
+          };
+        }
+        const late = yield* takeAnswer;
+        return late === null
+          ? { messageId: question.messageId, status: "waiting" as const, answer: null }
+          : { messageId: question.messageId, status: "answered" as const, answer: late };
+      }),
+    agentReply: (callerScope, input) =>
+      Effect.gen(function* () {
+        const { scope, store } = yield* mailboxCaller(callerScope, "agent_reply");
+        const question = yield* store.get(input.messageId);
+        if (
+          question === null ||
+          question.kind !== "question" ||
+          question.recipientThreadId !== scope.thread.threadId
+        ) {
+          return yield* failure(
+            "invalid_request",
+            `No question ${input.messageId} was sent to this thread. Use the messageId from mailbox_check.`,
+          );
+        }
+        const key = yield* requestKey(input.clientRequestId);
+        // The question is part of the id, so one clientRequestId reused for a
+        // second question never resolves to the first answer.
+        const answer = yield* putMailboxMessage(store, {
+          messageId: mailboxMessageId(scope, `reply:${question.messageId}`, key),
+          senderThreadId: scope.thread.threadId,
+          recipientThreadId: question.senderThreadId,
+          kind: "answer",
+          replyTo: question.messageId,
+          text: input.text,
+        });
+        yield* store.markRead(question.messageId);
+        if (yield* store.offerAnswer(question.messageId, answer.text)) {
+          yield* store.markRead(answer.messageId);
+          return { messageId: answer.messageId, delivery: "answered_waiting_ask" as const };
+        }
+        yield* wakeRecipient(store, question.senderThreadId);
+        return { messageId: answer.messageId, delivery: "queued" as const };
+      }),
+    mailboxCheck: (callerScope, input) =>
+      Effect.gen(function* () {
+        const { scope, store } = yield* mailboxCaller(callerScope, "mailbox_check");
+        if (input.peek === true) {
+          const unread = yield* store.countUnread(scope.thread.threadId);
+          return { messages: [], hasMore: unread > 0, unread };
+        }
+        const batch = yield* store.takeUnread(scope.thread.threadId, input.clientRequestId ?? null);
+        return {
+          messages: batch.messages.map((message) => ({
+            messageId: message.messageId,
+            fromThreadId: message.senderThreadId,
+            kind: message.kind,
+            replyTo: message.replyTo,
+            text: message.text,
+            sentAt: message.createdAt,
+          })),
+          hasMore: batch.hasMore,
+        };
       }),
     taskStatus: (callerScope, taskId) =>
       Effect.gen(function* () {

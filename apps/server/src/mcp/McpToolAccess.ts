@@ -122,6 +122,25 @@ const writingCaller = refuseReadOnlyClient.pipe(
   Effect.tap(assertLiveCaller),
 );
 
+/**
+ * A worker_start child reports to its coordinator through worker tools only.
+ * Tools that act on other threads or start threads refuse its credential, so
+ * a worker cannot reach past its coordinator through the generic thread tools.
+ */
+const refuseWorker = (operation: string) =>
+  McpInvocationContext.McpInvocationContext.pipe(
+    Effect.flatMap((scope) =>
+      scope.capabilities.has("worker-mailbox")
+        ? Effect.fail(
+            new OrchestratorMcpFailure({
+              code: "capability_denied",
+              message: `Workers cannot ${operation}. Report to your coordinator with worker_done instead.`,
+            }),
+          )
+        : Effect.void,
+    ),
+  );
+
 /** The same, for tools whose only capability is controlling threads. */
 const orchestratingCaller = refuseReadOnlyClient.pipe(
   Effect.andThen(readCaller()),
@@ -172,6 +191,7 @@ export const writesThreads = <P, A, E, R>(
       const caller = yield* writingCaller;
       for (const threadId of threads(params)) {
         if (threadId === undefined || threadId === caller.scope.thread?.threadId) continue;
+        yield* refuseWorker("change other threads");
         const target = yield* caller.threads
           .getThreadShell(threadId)
           .pipe(Effect.mapError(unavailable));
@@ -222,6 +242,7 @@ export const startsThreads = <P, A, E, R>(
 ) =>
   declare((params: P) =>
     Effect.gen(function* () {
+      yield* refuseWorker("start threads");
       const { limits } = yield* writingCaller;
       const requested = modes(params);
       const started: StartedModes = {

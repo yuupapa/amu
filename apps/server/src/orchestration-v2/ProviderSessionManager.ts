@@ -43,6 +43,8 @@ import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ServerSettings from "../serverSettings.ts";
+import * as TerminalWorkerHost from "../orchestration-mailbox/TerminalWorkerHost.ts";
+import { terminalWorkerCliForDriver } from "../orchestration-mailbox/terminalWorkerLaunch.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -324,6 +326,8 @@ function providerThreadLoadKey(input: {
   });
 }
 
+const isThreadNotFound = Schema.is(ProjectionStore.ProjectionStoreThreadNotFoundError);
+
 export const layerWithOptions = (
   options: ProviderSessionManagerV2LayerOptions = {},
 ): Layer.Layer<
@@ -354,12 +358,83 @@ export const layerWithOptions = (
        * reverse costs an agent one toolset and is visible immediately (#7083).
        */
       const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+      const terminalWorkerHost = yield* Effect.serviceOption(TerminalWorkerHost.TerminalWorkerHost);
       const projectService = yield* Effect.serviceOption(ProjectService.ProjectService);
       const eventSink = yield* EventSink.EventSinkV2;
       const idAllocator = yield* IdAllocator.IdAllocatorV2;
       const providerEventIngestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
       const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
       const agentScope = yield* AgentScope;
+      // A thread started by worker_start gets a worker credential. Any read
+      // failure while deciding treats the thread as a worker: failing closed
+      // costs it the coordinator tools, never grants them. Only a thread with
+      // no projection at all (it cannot be a worker's child) is not a worker.
+      const isWorkerThread = Effect.fn("ProviderSessionManagerV2.isWorkerThread")(function* (
+        threadId: ThreadId,
+      ) {
+        const thread = yield* projectionStore.getThread(threadId).pipe(
+          Effect.map((value) => Option.some(value)),
+          Effect.catch((cause) =>
+            isThreadNotFound(cause)
+              ? Effect.succeed(Option.none())
+              : Effect.logWarning(
+                  "Could not read the thread's role; issuing a worker credential.",
+                  {
+                    threadId,
+                    cause,
+                  },
+                ).pipe(Effect.as(undefined)),
+          ),
+        );
+        if (thread === undefined) return true;
+        if (Option.isNone(thread)) return false;
+        const parentThreadId = thread.value.lineage.parentThreadId;
+        if (thread.value.lineage.relationshipToParent !== "subagent" || parentThreadId === null) {
+          return false;
+        }
+        return yield* projectionStore.getThreadRecords(parentThreadId, ["subagents"]).pipe(
+          Effect.map((parent) =>
+            parent.subagents.some(
+              (task) =>
+                task.origin === "app_owned" &&
+                task.childThreadId === threadId &&
+                task.worker !== undefined,
+            ),
+          ),
+          Effect.catch((cause) =>
+            Effect.logWarning("Could not resolve worker role; issuing a worker credential.", {
+              threadId,
+              cause,
+            }).pipe(Effect.as(true)),
+          ),
+        );
+      });
+      /**
+       * The worker task behind a thread started with worker_start under
+       * "In a terminal", or undefined for every other thread. Any read failure
+       * answers undefined, which keeps the ordinary app runtime.
+       */
+      const terminalWorkerTask = (threadId: ThreadId) =>
+        Effect.gen(function* () {
+          const thread = yield* projectionStore.getThread(threadId);
+          const parentThreadId = thread.lineage.parentThreadId;
+          if (thread.lineage.relationshipToParent !== "subagent" || parentThreadId === null) {
+            return undefined;
+          }
+          const parent = yield* projectionStore.getThreadRecords(parentThreadId, ["subagents"]);
+          const task = parent.subagents
+            .filter(
+              (candidate) =>
+                candidate.origin === "app_owned" &&
+                candidate.childThreadId === threadId &&
+                candidate.worker !== undefined,
+            )
+            .toSorted(
+              (left, right) =>
+                DateTime.toEpochMillis(right.updatedAt) - DateTime.toEpochMillis(left.updatedAt),
+            )[0];
+          return task?.worker?.launch === "terminal" ? task : undefined;
+        }).pipe(Effect.orElseSucceed(() => undefined));
       const agentAccessSettings = Effect.fn("ProviderSessionManagerV2.agentAccessSettings")(
         function* (threadId: ThreadId) {
           if (Option.isNone(serverSettings))
@@ -503,9 +578,25 @@ export const layerWithOptions = (
                   creator: creatorToolsAvailable,
                   gallery: galleryToolsAvailable,
                 } = yield* agentAccessSettings(threadId);
+                const worker = yield* isWorkerThread(threadId);
+                // Settings → Orchestration may let workers start workers; they
+                // still keep the worker restrictions on threads and the mailbox.
+                const workersMayStartWorkers =
+                  worker &&
+                  Option.isSome(serverSettings) &&
+                  (yield* serverSettings.value.getSettings.pipe(
+                    Effect.map((settings) => settings.orchestration.allowWorkersToStartWorkers),
+                    Effect.orElseSucceed(() => false),
+                  ));
                 const capabilities = new Set<
                   import("../mcp/McpInvocationContext.ts").McpCapability
-                >(["orchestration", "worktree", "pull-requests"]);
+                >(
+                  worker
+                    ? workersMayStartWorkers
+                      ? ["worker-mailbox", "worker-start"]
+                      : ["worker-mailbox"]
+                    : ["orchestration", "worktree", "pull-requests"],
+                );
                 if (browserToolsAvailable) capabilities.add("preview");
                 if (deviceToolsAvailable) capabilities.add("device");
                 if (creatorToolsAvailable) capabilities.add("creator");
@@ -536,7 +627,10 @@ export const layerWithOptions = (
                     resolved.capabilities.has("preview") === browserToolsAvailable &&
                     resolved.capabilities.has("device") === deviceToolsAvailable &&
                     resolved.capabilities.has("creator") === creatorToolsAvailable &&
-                    resolved.capabilities.has("gallery") === galleryToolsAvailable
+                    resolved.capabilities.has("gallery") === galleryToolsAvailable &&
+                    resolved.capabilities.has("worker-mailbox") === worker &&
+                    resolved.capabilities.has("orchestration") === !worker &&
+                    resolved.capabilities.has("worker-start") === workersMayStartWorkers
                   ) {
                     return { mcpCredentialId: existing.providerSessionId, issued: false };
                   }
@@ -2105,8 +2199,62 @@ export const layerWithOptions = (
               // The previous session's agent scope must not explain this
               // session's failures, even when this provider runs without one.
               yield* agentScope.clear(input.threadId);
-              const runtime = yield* adapter
-                .openSession({
+              // A worker started "In a terminal" runs its CLI in an Amu
+              // terminal behind the same session interface; every other
+              // thread, and any worker whose CLI has no terminal launch,
+              // keeps the adapter's own runtime.
+              const terminalRuntime = yield* Effect.gen(function* () {
+                if (Option.isNone(terminalWorkerHost) || mcpCredentialId === undefined)
+                  return undefined;
+                const cli = terminalWorkerCliForDriver(adapter.driver);
+                if (cli === null || input.runtimePolicy.cwd === null) return undefined;
+                // A terminal CLI belongs to one thread. The orchestrator gives
+                // terminal workers their own session id; never take over the
+                // instance-wide shared session other threads attach to.
+                if (
+                  input.providerSessionId ===
+                  idAllocator.derive.providerSession({
+                    providerInstanceId: input.modelSelection.instanceId,
+                  })
+                ) {
+                  return undefined;
+                }
+                if ((yield* terminalWorkerTask(input.threadId)) === undefined) return undefined;
+                const mcp = yield* mcpSessions.read(input.threadId);
+                if (mcp === undefined) return undefined;
+                const capabilities = yield* adapter
+                  .getCapabilities()
+                  .pipe(Effect.orElseSucceed(() => undefined));
+                if (capabilities === undefined) return undefined;
+                const threadId = input.threadId;
+                return terminalWorkerHost.value.makeRuntime({
+                  threadId,
+                  providerSessionId: input.providerSessionId,
+                  instanceId: input.modelSelection.instanceId,
+                  driver: adapter.driver,
+                  capabilities,
+                  modelSelection: input.modelSelection,
+                  cli,
+                  cwd: input.runtimePolicy.cwd,
+                  mcp: { endpoint: mcp.endpoint, authorizationHeader: mcp.authorizationHeader },
+                  // The newest task for the thread is the one its CLI works
+                  // on now (a follow-up owes its own report).
+                  hasReported: terminalWorkerTask(threadId).pipe(
+                    Effect.map((task) => task?.worker?.report !== undefined),
+                  ),
+                  closeWhenFinished: Option.isNone(serverSettings)
+                    ? Effect.succeed(false)
+                    : serverSettings.value.getSettings.pipe(
+                        Effect.map(
+                          (settings) => settings.orchestration.closeFinishedWorkerTerminals,
+                        ),
+                        Effect.orElseSucceed(() => false),
+                      ),
+                });
+              });
+              const runtime = yield* (
+                terminalRuntime ??
+                adapter.openSession({
                   threadId: input.threadId,
                   providerSessionId: input.providerSessionId,
                   modelSelection: input.modelSelection,
@@ -2124,45 +2272,45 @@ export const layerWithOptions = (
                           input.initialProviderItemIdentityVersion,
                       }),
                 })
-                .pipe(
-                  Effect.provideService(Scope.Scope, sessionScope),
-                  // Any failure, including a Stop that interrupts a slow
-                  // handshake, stops the provider process this open started.
-                  // The session cleanup runs first, and the close is
-                  // time-boxed: this runs under the session's open lock, so an
-                  // adapter finalizer that never finishes must not hold the
-                  // interrupter, the lock, or later opens.
-                  Effect.onError(() =>
-                    dropReservation.pipe(
-                      // Clear only a session this open freshly set up: a reused
-                      // one is held by another live provider process and must
-                      // survive this open's failure.
-                      Effect.andThen(
-                        prepared.issued
-                          ? clearMcpSession(input.threadId, mcpCredentialId)
-                          : Effect.void,
-                      ),
-                      Effect.ensuring(
-                        closeScopeWithin(sessionScope, {
-                          providerSessionId: input.providerSessionId,
-                          reason: "open_failed",
-                        }),
-                      ),
+              ).pipe(
+                Effect.provideService(Scope.Scope, sessionScope),
+                // Any failure, including a Stop that interrupts a slow
+                // handshake, stops the provider process this open started.
+                // The session cleanup runs first, and the close is
+                // time-boxed: this runs under the session's open lock, so an
+                // adapter finalizer that never finishes must not hold the
+                // interrupter, the lock, or later opens.
+                Effect.onError(() =>
+                  dropReservation.pipe(
+                    // Clear only a session this open freshly set up: a reused
+                    // one is held by another live provider process and must
+                    // survive this open's failure.
+                    Effect.andThen(
+                      prepared.issued
+                        ? clearMcpSession(input.threadId, mcpCredentialId)
+                        : Effect.void,
+                    ),
+                    Effect.ensuring(
+                      closeScopeWithin(sessionScope, {
+                        providerSessionId: input.providerSessionId,
+                        reason: "open_failed",
+                      }),
                     ),
                   ),
-                  Effect.mapError(
-                    (cause) =>
-                      new ProviderSessionOpenError({
-                        instanceId: input.modelSelection.instanceId,
-                        providerSessionId: input.providerSessionId,
-                        cause,
-                      }),
-                  ),
-                  withMetrics({
-                    counter: providerSessionsTotal,
-                    attributes: { provider: adapter.driver, operation: "open" },
-                  }),
-                );
+                ),
+                Effect.mapError(
+                  (cause) =>
+                    new ProviderSessionOpenError({
+                      instanceId: input.modelSelection.instanceId,
+                      providerSessionId: input.providerSessionId,
+                      cause,
+                    }),
+                ),
+                withMetrics({
+                  counter: providerSessionsTotal,
+                  attributes: { provider: adapter.driver, operation: "open" },
+                }),
+              );
               const eventSubscribers = yield* Ref.make<
                 ReadonlyMap<number, Queue.Queue<ProviderSessionEventSignal, Cause.Done>>
               >(new Map());
