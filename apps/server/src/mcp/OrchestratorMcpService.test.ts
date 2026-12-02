@@ -1331,6 +1331,54 @@ describe("OrchestratorMcpService provider resolution", () => {
     }),
   );
 
+  it.effect("a worker allowed to start workers gets worker_start and nothing else", () =>
+    Effect.gen(function* () {
+      const layerDependencies = Layer.mergeAll(
+        NodeServices.layer,
+        Layer.mock(ThreadManagementService.ThreadManagementService)({}),
+        providerRegistryLayer([]),
+        adapterRegistryLayer([]),
+        Layer.mock(ProjectService.ProjectService)({}),
+        Layer.mock(SecretRequests.SecretRequests)({}),
+        Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+      );
+      const nestedWorker: McpInvocationScope = {
+        ...scope,
+        capabilities: new Set(["worker-mailbox", "worker-start"]),
+      };
+      const plainWorker: McpInvocationScope = {
+        ...scope,
+        capabilities: new Set(["worker-mailbox"]),
+      };
+
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        // Children made by delegate_task or create_threads would not be
+        // workers, so these stay closed to every worker credential.
+        const delegated = yield* service
+          .delegateTask(nestedWorker, {
+            task: "Summarize the diff.",
+            mode: "async",
+            clientRequestId: "nested-delegate",
+          })
+          .pipe(Effect.flip);
+        assert.equal(delegated.code, "capability_denied");
+        const created = yield* service
+          .createThreads(nestedWorker, {
+            threads: [{ prompt: "Summarize the diff." }],
+            clientRequestId: "nested-create",
+          })
+          .pipe(Effect.flip);
+        assert.equal(created.code, "capability_denied");
+        // Without the setting a worker cannot start workers at all.
+        const started = yield* service
+          .workerStart(plainWorker, { task: "Implement the parser.", clientRequestId: "plain" })
+          .pipe(Effect.flip);
+        assert.equal(started.code, "capability_denied");
+      }).pipe(Effect.provide(OrchestratorMcpService.layer.pipe(Layer.provide(layerDependencies))));
+    }),
+  );
+
   it.effect("worker_idle ends only the calling worker's own terminal turn", () =>
     Effect.gen(function* () {
       const signalled = yield* Ref.make<ReadonlyArray<string>>([]);

@@ -1572,7 +1572,9 @@ const make = Effect.gen(function* () {
     acknowledgementOperation = "task-status-acknowledge",
   ): Effect.Effect<OrchestratorMcpDelegateTaskResult, OrchestratorMcpFailure> =>
     Effect.gen(function* () {
-      yield* requireCapability(scope);
+      // Reads one of the caller's own tasks; a worker allowed to start workers
+      // reads the one worker_start just made.
+      if (!scope.capabilities.has("worker-start")) yield* requireCapability(scope);
       const parentProjection = yield* loadProjection(scope.thread.threadId);
       const task = parentProjection.subagents.find(
         (candidate) =>
@@ -2319,9 +2321,20 @@ const make = Effect.gen(function* () {
       }),
     workerStart: (callerScope, input) =>
       Effect.gen(function* () {
-        // loadThreadCaller requires the orchestration capability, which a
-        // worker credential lacks, so workers cannot start workers.
-        const { scope, parent } = yield* loadThreadCaller(callerScope, "worker_start");
+        // A coordinator holds orchestration. A worker holds worker-start only
+        // when Settings → Orchestration lets workers start workers; the
+        // threads it starts here are workers too.
+        if (
+          !callerScope.capabilities.has("orchestration") &&
+          !callerScope.capabilities.has("worker-start")
+        ) {
+          return yield* failure(
+            "capability_denied",
+            "This MCP credential cannot start workers. Report to your coordinator with worker_done instead.",
+          );
+        }
+        const scope = yield* requireThreadScope(callerScope, "worker_start");
+        const parent = yield* loadProjection(scope.thread.threadId);
         const parentRun = parent.runs
           .filter(ThreadManagementService.isActiveRun)
           .toSorted((left, right) => right.ordinal - left.ordinal)[0];

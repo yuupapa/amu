@@ -593,7 +593,7 @@ export const layerWithOptions = (
                 >(
                   worker
                     ? workersMayStartWorkers
-                      ? ["worker-mailbox", "orchestration"]
+                      ? ["worker-mailbox", "worker-start"]
                       : ["worker-mailbox"]
                     : ["orchestration", "worktree", "pull-requests"],
                 );
@@ -629,8 +629,8 @@ export const layerWithOptions = (
                     resolved.capabilities.has("creator") === creatorToolsAvailable &&
                     resolved.capabilities.has("gallery") === galleryToolsAvailable &&
                     resolved.capabilities.has("worker-mailbox") === worker &&
-                    resolved.capabilities.has("orchestration") ===
-                      (!worker || workersMayStartWorkers)
+                    resolved.capabilities.has("orchestration") === !worker &&
+                    resolved.capabilities.has("worker-start") === workersMayStartWorkers
                   ) {
                     return { mcpCredentialId: existing.providerSessionId, issued: false };
                   }

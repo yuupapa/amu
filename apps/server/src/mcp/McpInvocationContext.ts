@@ -22,6 +22,11 @@ const ALL_MCP_CAPABILITIES = [
   // Held only by worker_start children, in place of orchestration, worktree
   // and pull-requests: they report to their coordinator and nothing else.
   "worker-mailbox",
+  // Added to a worker credential when Settings → Orchestration lets workers
+  // start workers. Only worker_start accepts it, so a worker never gains
+  // delegate_task, create_threads or the other orchestration tools, and every
+  // thread it starts is itself a worker.
+  "worker-start",
 ] as const;
 export type McpCapability = (typeof ALL_MCP_CAPABILITIES)[number];
 
