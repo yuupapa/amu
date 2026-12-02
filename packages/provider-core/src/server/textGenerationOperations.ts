@@ -18,6 +18,7 @@ import {
   buildBranchNamePrompt,
   buildCommitMessagePrompt,
   buildPrContentPrompt,
+  buildTaskCategorizationPrompt,
   buildThreadTitlePrompt,
 } from "./textGenerationPrompts.ts";
 import {
@@ -148,10 +149,31 @@ export function fromRunner(name: string, run: Runner): ProviderTextGeneration {
     };
   });
 
+  const categorizeTasks: NonNullable<ProviderTextGeneration["categorizeTasks"]> = Effect.fn(
+    `${name}.categorizeTasks`,
+  )(function* (input) {
+    const generated = yield* run({
+      operation: "categorizeTasks",
+      cwd: input.cwd,
+      modelSelection: input.modelSelection,
+      ...buildTaskCategorizationPrompt({
+        tasks: input.tasks,
+        knownCategories: input.knownCategories,
+      }),
+    });
+    const ids = new Set(input.tasks.map((task) => task.id));
+    return {
+      items: generated.items
+        .map((item) => ({ id: item.id.trim(), category: item.category.trim().slice(0, 60) }))
+        .filter((item) => ids.has(item.id) && item.category.length > 0),
+    };
+  });
+
   return {
     generateCommitMessage,
     generatePrContent,
     generateBranchName,
     generateThreadTitle,
+    categorizeTasks,
   } satisfies ProviderTextGeneration;
 }

@@ -73,16 +73,20 @@ and finish with exactly one \`worker_done\`, then stop.
 1. Write one self-contained task per worker: the target, the change, the
    constraints, what the worker may edit, and the evidence that proves it is
    done. The worker sees only that text and Amu's brief.
-2. Start each one with \`worker_start\` (\`task\`, optional \`title\`, \`role\`,
-   \`target\`, \`workspace\`, \`clientRequestId\`).
+2. Start each one with \`worker_start\` (\`task\`, \`category\`, optional \`title\`,
+   \`role\`, \`target\`, \`workspace\`, \`clientRequestId\`).
+   - \`category\` is the kind of work in the user's language (動画編集,
+     コードレビュー, 調査). Amu's routing notebook picks the CLI by it. Until
+     the user trusts a rule, the call waits for the user to approve or change
+     the pick in Amu; a declined worker is not started again unless asked.
    - \`workspace: "new"\` (default) makes a worktree on a branch named
      \`amu-worker/...\` from your committed HEAD. Commit first if the worker
      needs your latest changes.
    - \`workspace: "current"\` shares your checkout; use it only for read-only
      work such as review or research.
-   - Leave out \`target\` to use the CLI chosen in Settings → Orchestration
-     (per role, then the default). Pass \`target\` only when the user named an
-     agent or model.
+   - Leave out \`target\` to let the routing notebook (or, with it off,
+     Settings → Orchestration) choose. Pass \`target\` only when the user named
+     an agent or model; it is still only a proposal the user confirms.
    - Start independent workers together, up to the limit in settings
      (4 by default). Start the rest as those finish.
 3. **End your turn.** "Tell me when it's done" still means end your turn. Amu

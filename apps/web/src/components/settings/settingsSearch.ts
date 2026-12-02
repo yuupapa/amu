@@ -178,6 +178,24 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["worker terminal close finished orchestration"],
   },
   {
+    id: "orchestration-routing-learning",
+    title: "Learn worker routing",
+    to: "/settings/orchestration",
+    searchTerms: ["routing notebook learn worker cli approve auto 振り分け 学習帳"],
+  },
+  {
+    id: "orchestration-routing-rules",
+    title: "Routing rules",
+    to: "/settings/orchestration",
+    searchTerms: ["routing rules notebook worker cli 振り分け 学習帳 ルール"],
+  },
+  {
+    id: "orchestration-routing-draft",
+    title: "Draft routing rules from history",
+    to: "/settings/orchestration",
+    searchTerms: ["routing draft history past requests 履歴 下書き 振り分け"],
+  },
+  {
     id: "orchestration-install-skill",
     title: "Install orchestration skill",
     to: "/settings/orchestration",

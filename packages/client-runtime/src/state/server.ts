@@ -1099,6 +1099,48 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:scheduled-task:webhook-delivery",
       tag: WS_METHODS.scheduledTasksGetWebhookDelivery,
     }),
+    /** Live worker routing notebook: snapshot on subscribe, then after every change. */
+    routingLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:routing:live",
+      tag: WS_METHODS.routingSubscribe,
+    }),
+    respondRouting: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:routing:respond",
+      tag: WS_METHODS.routingRespond,
+      concurrency: { mode: "singleFlight", key: ({ input }) => input.decisionId },
+    }),
+    correctRouting: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:routing:correct",
+      tag: WS_METHODS.routingCorrect,
+      concurrency: { mode: "singleFlight", key: ({ input }) => input.decisionId },
+    }),
+    updateRoutingRule: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:routing:update-rule",
+      tag: WS_METHODS.routingUpdateRule,
+    }),
+    deleteRoutingRule: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:routing:delete-rule",
+      tag: WS_METHODS.routingDeleteRule,
+    }),
+    resetRouting: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:routing:reset",
+      tag: WS_METHODS.routingReset,
+      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
+    }),
+    buildRoutingDraft: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:routing:build-draft",
+      tag: WS_METHODS.routingBuildDraft,
+      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
+    }),
+    adoptRoutingDraft: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:routing:adopt-draft",
+      tag: WS_METHODS.routingAdoptDraft,
+      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
+    }),
+    dismissRoutingDraft: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:routing:dismiss-draft",
+      tag: WS_METHODS.routingDismissDraft,
+    }),
     /** Live scheduled-task list: snapshot on subscribe, fresh list after every server-side change. */
     scheduledTasksLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:scheduled-tasks:live",

@@ -1125,6 +1125,11 @@ export const OrchestrationSettings = Schema.Struct({
   closeFinishedWorkerTerminals: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(true)),
   ),
+  /**
+   * The routing notebook: worker_start picks the CLI from learned rules and
+   * asks a person until a rule has earned auto. Off keeps the order above.
+   */
+  routingLearning: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
 });
 export type OrchestrationSettings = typeof OrchestrationSettings.Type;
 
@@ -1501,6 +1506,7 @@ export const ServerSettingsPatch = Schema.Struct({
       maxConcurrentWorkers: Schema.optionalKey(MaxConcurrentWorkers),
       allowWorkersToStartWorkers: Schema.optionalKey(Schema.Boolean),
       closeFinishedWorkerTerminals: Schema.optionalKey(Schema.Boolean),
+      routingLearning: Schema.optionalKey(Schema.Boolean),
     }),
   ),
   worktreeCleanup: Schema.optionalKey(

@@ -26,6 +26,7 @@ import {
   DEFAULT_AUTOMATIC_GIT_FETCH_INTERVAL,
   AcpRegistryOperationError,
   CommandId,
+  RoutingError,
   authScopeResponse,
   AuthAccessStreamError,
   type AuthAccessStreamEvent,
@@ -45,7 +46,7 @@ import {
   type OrchestrationV2Command,
   type GitActionProgressEvent,
   type GitManagerServiceError,
-  type MessageId,
+  MessageId,
   type AcpRegistryImportSessionInput,
   type AcpRegistryDeleteSessionInput,
   type AcpRegistryDisableProviderInput,
@@ -184,6 +185,9 @@ import * as StorageCleanup from "./storageCleanup.ts";
 import { installOrchestrationSkill } from "./orchestration-mailbox/orchestrationSkill.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import * as TerminalWorkerHost from "./orchestration-mailbox/TerminalWorkerHost.ts";
+import * as RoutingService from "./orchestration-mailbox/RoutingService.ts";
+import * as TextGeneration from "./textGeneration/TextGeneration.ts";
+import type { RoutingBuildDraftInput } from "@t3tools/contracts";
 import { withTerminalOutputWindow } from "./terminal/OutputProtocol.ts";
 import * as PreviewAutomationBroker from "./mcp/PreviewAutomationBroker.ts";
 import { isDesktopAppSession } from "./auth/desktopSession.ts";
@@ -1304,6 +1308,99 @@ const layerWsCoreRpc = (
       const skillFileSystem = yield* FileSystem.FileSystem;
       const skillPath = yield* Path.Path;
       const serverSettings = yield* ServerSettings.ServerSettingsService;
+      const routing = yield* RoutingService.RoutingService;
+      const routingEnabled = serverSettings.getSettings.pipe(
+        Effect.map((settings) => settings.orchestration.routingLearning),
+        Effect.orElseSucceed(() => true),
+      );
+      const routingState = routingEnabled.pipe(Effect.flatMap(routing.state));
+      const textGeneration = yield* Effect.serviceOption(TextGeneration.TextGeneration);
+      const routingFileSystem = yield* FileSystem.FileSystem;
+      /** The routing draft's sorter: the picked AI, with no project folder or tools. */
+      const routingCategorizer =
+        (modelSelection: RoutingBuildDraftInput["modelSelection"]): RoutingService.Categorize =>
+        (input) =>
+          Option.isNone(textGeneration) || textGeneration.value.categorizeTasks === undefined
+            ? Effect.fail("Text generation is not available in this Amu.")
+            : Effect.scoped(
+                // A private empty folder per call: the CLI must not pick up
+                // settings or instructions planted in a shared directory.
+                routingFileSystem.makeTempDirectoryScoped({ prefix: "amu-routing-sort-" }).pipe(
+                  Effect.mapError(() => "Could not create a private folder for sorting."),
+                  Effect.flatMap((cwd) =>
+                    textGeneration.value.categorizeTasks!({
+                      cwd,
+                      tasks: input.tasks,
+                      knownCategories: input.knownCategories,
+                      modelSelection,
+                    }),
+                  ),
+                  Effect.map((result) => result.items),
+                  Effect.mapError((error) => (typeof error === "string" ? error : error.message)),
+                ),
+              );
+      /**
+       * "Stop and redo with another CLI" on an auto start: stop the worker the
+       * way Stop does, then ask its coordinator to start the redo. The user's
+       * pick is already recorded, so that worker_start needs no new card.
+       */
+      type RoutedDecision = {
+        readonly id: string;
+        readonly threadId: ThreadId;
+        readonly childThreadId: ThreadId | null;
+        readonly categoryLabel: string;
+      };
+      const stopRoutedWorker = (decision: RoutedDecision) =>
+        decision.childThreadId === null
+          ? Effect.fail(
+              new RoutingError({ message: "The worker is still starting. Try again in a moment." }),
+            )
+          : threadManagement
+              .dispatch({
+                type: "thread.stop",
+                commandId: CommandId.make(`command:routing-redo-stop:${decision.id}`),
+                threadId: decision.childThreadId,
+                reason: "The user asked to redo this worker with another CLI.",
+              })
+              .pipe(
+                Effect.asVoid,
+                Effect.mapError(
+                  (cause) =>
+                    new RoutingError({
+                      message: "Could not stop the worker, so nothing was changed. Try again.",
+                      cause,
+                    }),
+                ),
+              );
+      const notifyRoutedRedo = (decision: RoutedDecision) =>
+        Effect.gen(function* () {
+          yield* threadManagement
+            .dispatch({
+              type: "message.dispatch",
+              commandId: CommandId.make(`command:routing-redo:${decision.id}`),
+              threadId: decision.threadId,
+              messageId: MessageId.make(`message:routing-redo:${decision.id}`),
+              text: `The user stopped the worker for "${decision.categoryLabel}" and wants it redone with another CLI. Call worker_start once with redoDecisionId="${decision.id}" and the original task text; Amu starts it with the CLI the user picked. Do not start it any other way.`,
+              notification: {
+                source: { kind: "system" },
+                outcome: "updated",
+                summary: "Routing: redo a worker",
+              },
+              attachments: [],
+              dispatchMode: { type: "queue_after_active" },
+              ...(decision.childThreadId === null
+                ? {}
+                : { senderThreadId: decision.childThreadId }),
+              createdBy: "system",
+              creationSource: "server",
+            })
+            .pipe(
+              Effect.mapError(
+                (cause) =>
+                  new RoutingError({ message: "Could not notify the coordinator.", cause }),
+              ),
+            );
+        });
       const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
       const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
       const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
@@ -2064,6 +2161,39 @@ const layerWsCoreRpc = (
           ),
         [WS_METHODS.scheduledTasksList]: (_input) =>
           scheduledTasks.list().pipe(Effect.map(withVisibleWebhookUrls)),
+        [WS_METHODS.routingSubscribe]: (_input) => routing.changes(routingEnabled),
+        [WS_METHODS.routingRespond]: (input) =>
+          routing.respond(input).pipe(Effect.andThen(routingState)),
+        [WS_METHODS.routingCorrect]: (input) =>
+          (input.action === "redo"
+            ? // Stop first: if the worker cannot be stopped, nothing is recorded
+              // and no second worker starts beside it.
+              routing.checkCorrectable(input).pipe(
+                Effect.tap(stopRoutedWorker),
+                Effect.andThen(routing.correct(input)),
+                // If the coordinator cannot be told, take the redo back so the
+                // person can press it again; the stopped worker stays stopped.
+                Effect.tap((decision) =>
+                  notifyRoutedRedo(decision).pipe(
+                    Effect.tapError(() => routing.withdrawRedo(decision.id)),
+                  ),
+                ),
+              )
+            : routing.correct(input)
+          ).pipe(Effect.andThen(routingState)),
+        [WS_METHODS.routingUpdateRule]: (input) =>
+          routing.updateRule(input).pipe(Effect.andThen(routingState)),
+        [WS_METHODS.routingDeleteRule]: (input) =>
+          routing.deleteRule(input.ruleId).pipe(Effect.andThen(routingState)),
+        [WS_METHODS.routingReset]: (_input) => routing.reset.pipe(Effect.andThen(routingState)),
+        [WS_METHODS.routingBuildDraft]: (input) =>
+          routing
+            .buildDraft(routingCategorizer(input.modelSelection))
+            .pipe(Effect.andThen(routingState)),
+        [WS_METHODS.routingAdoptDraft]: (input) =>
+          routing.adoptDraft(input.itemIds).pipe(Effect.andThen(routingState)),
+        [WS_METHODS.routingDismissDraft]: (_input) =>
+          routing.dismissDraft.pipe(Effect.andThen(routingState)),
         [WS_METHODS.scheduledTasksSubscribe]: (_input) =>
           scheduledTasks.subscribeList().pipe(Stream.map(withVisibleWebhookUrls)),
         [WS_METHODS.scheduledTasksUpsert]: (input) => scheduledTasks.upsert(input),

@@ -258,6 +258,18 @@ export const OrchestratorMcpWorkerStartInput = Schema.Struct({
         "new (default): a git worktree on its own branch from this thread's committed HEAD, so the worker cannot disturb your checkout or other workers. current: share this thread's checkout; only for read-only work.",
     }),
   ),
+  category: Schema.optional(
+    Schema.String.check(Schema.isNonEmpty()).check(Schema.isMaxLength(60)).annotate({
+      description:
+        "The kind of work, in the user's language, e.g. 動画編集, コードレビュー, 調査. Reuse a label from the routing notebook when one fits. Amu picks the worker CLI from the notebook by this label and may ask the user first.",
+    }),
+  ),
+  redoDecisionId: Schema.optional(
+    Schema.String.check(Schema.isNonEmpty()).check(Schema.isMaxLength(200)).annotate({
+      description:
+        "Only when an Amu notification asks for it: redo the worker of that routing decision with the CLI the user picked. Amu reuses the original task, title and workspace; pass the original task text again.",
+    }),
+  ),
   clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
 });
 export type OrchestratorMcpWorkerStartInput = typeof OrchestratorMcpWorkerStartInput.Type;
@@ -841,6 +853,8 @@ export class OrchestratorMcpFailure extends Schema.TaggedError<OrchestratorMcpFa
       "orchestration_error",
       "thread_credential_required",
       "target_required",
+      "routing_declined",
+      "routing_expired",
     ]),
     message: Schema.String,
   },

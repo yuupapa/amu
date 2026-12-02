@@ -4275,4 +4275,57 @@ export const japaneseUiText: Readonly<Record<string, string>> = {
   "Set up a provider to choose a CLI for a role.":
     "役割ごとの CLI を選ぶには、先にプロバイダーを設定してください。",
   "Loading settings…": "設定を読み込んでいます…",
+  "Worker routing": "ワーカーの振り分け",
+  "Start with": "使う AI",
+  "Don't start": "今回は起動しない",
+  "Start with this CLI": "この AI で始める",
+  "Started without asking:": "確認なしで開始：",
+  "Redo with": "やり直す AI",
+  "Ask next time": "次から確認する",
+  "Stop and redo": "止めてやり直す",
+  "Could not answer the routing card": "振り分けの確認に答えられませんでした",
+  "Could not correct the routing": "振り分けを直せませんでした",
+  "Worker CLI": "ワーカーの AI",
+  "Routing notebook": "振り分けの学習帳",
+  "Learn worker routing": "ワーカーの振り分けを学習する",
+  "worker_start picks the CLI from the rules below and asks you in the chat first. After 5 approvals in a row, a rule starts workers without asking; any correction sends it back. Off uses the order above.":
+    "ワーカーを起動するとき、下のルールで AI を選び、まずチャットであなたに確認します。同じルールで5回続けて承認すると、そのルールは確認なしで起動するようになります。一度でも直すと確認に戻ります。オフにすると、上の設定の順で選びます。",
+  "Approvals count only when pressed in Amu, not when an agent says so. If you let an agent operate the browser or desktop, Amu cannot tell its clicks from yours.":
+    "承認として数えるのは、Amu の画面でボタンを押したときだけです。AI が「承認された」と書いても数えません。ただし、ブラウザやデスクトップの操作を AI に任せている場合、AI が押したのかあなたが押したのかを Amu は見分けられません。",
+  "Ask first for all": "すべて確認に戻す",
+  "No rules yet. A rule is added the first time you approve a worker's CLI.":
+    "まだルールはありません。ワーカーの AI を初めて承認したときに追加されます。",
+  "Without asking": "確認なし",
+  "Ask first": "確認する",
+  "Could not reset the routing notebook": "学習帳を確認に戻せませんでした",
+  "Could not update the routing rule": "ルールを変更できませんでした",
+  "Could not remove the routing rule": "ルールを削除できませんでした",
+  "Draft routing rules from history": "履歴から振り分けの下書きを作る",
+  "Reads the requests you and your coordinators gave in Amu, and which CLI handled them, then asks the AI picked here to sort them into kinds of work. The first 300 characters of up to 300 requests go to that AI. Adopted rules still ask you first.":
+    "Amu でこれまでに出した依頼と、それをどの AI が担当したかを読み、ここで選んだ AI に仕事の種類ごとに分けてもらいます。その AI には、最大300件の依頼について冒頭300字ずつを渡します。採用したルールも、最初は確認してから起動します。",
+  "AI that sorts past requests": "履歴を分類する AI",
+  "Draft from history": "履歴から下書きを作る",
+  "Sorting past requests…": "履歴を分類しています…",
+  "Sorting past requests. This can take a few minutes.":
+    "これまでの依頼を分類しています。数分かかることがあります。",
+  "No kind of work came up twice or more in past requests.":
+    "2回以上出てきた仕事の種類はありませんでした。",
+  "Tick the kinds of work to adopt.": "採用する仕事の種類にチェックを入れてください。",
+  "Past requests read:": "読んだ依頼：",
+  "Already has a rule": "ルールあり",
+  "Adopt ticked": "チェックしたものを採用",
+  "Close draft": "下書きを閉じる",
+  "Building the draft failed.": "下書きを作れませんでした。",
+  "Could not build the draft": "下書きを作れませんでした",
+  "Could not adopt the draft": "下書きを採用できませんでした",
+  "Could not close the draft": "下書きを閉じられませんでした",
+  "Amu restarted while the draft was being built.":
+    "下書きを作っている途中で Amu が再起動しました。",
+  "A draft is already being built.": "下書きはすでに作成中です。",
+  "Routing rules": "振り分けのルール",
+  "Approvals in a row": "連続承認",
+  Corrected: "修正",
+  "Handled by this AI": "この AI が担当",
+  "Every kind of work found already has a rule.":
+    "見つかった仕事の種類には、すべてルールがあります。",
 };

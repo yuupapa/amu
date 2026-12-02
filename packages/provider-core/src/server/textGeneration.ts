@@ -101,4 +101,23 @@ export interface ProviderTextGeneration {
   readonly generateThreadTitle: (
     input: ThreadTitleGenerationInput,
   ) => Effect.Effect<ThreadTitleGenerationResult, TextGenerationError>;
+
+  /**
+   * Amu: sort past work requests into kinds of work for the routing notebook.
+   * Optional so providers without a prompt runner need not implement it.
+   */
+  readonly categorizeTasks?: (
+    input: TaskCategorizationInput,
+  ) => Effect.Effect<TaskCategorizationResult, TextGenerationError>;
+}
+
+export interface TaskCategorizationInput {
+  cwd: string;
+  tasks: ReadonlyArray<{ readonly id: string; readonly text: string }>;
+  knownCategories: ReadonlyArray<string>;
+  modelSelection: ModelSelection;
+}
+
+export interface TaskCategorizationResult {
+  items: ReadonlyArray<{ readonly id: string; readonly category: string }>;
 }

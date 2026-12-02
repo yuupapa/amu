@@ -1,4 +1,17 @@
 import {
+  RoutingCorrectInput,
+  RoutingDeleteRuleInput,
+  RoutingError,
+  RoutingResetInput,
+  RoutingBuildDraftInput,
+  RoutingAdoptDraftInput,
+  RoutingDismissDraftInput,
+  RoutingRespondInput,
+  RoutingState,
+  RoutingSubscribeInput,
+  RoutingUpdateRuleInput,
+} from "./routing.ts";
+import {
   OrchestrationV2SearchThreadError,
   OrchestrationV2SearchThreadInput,
   OrchestrationV2SearchThreadResult,
@@ -555,6 +568,15 @@ export const WS_METHODS = {
   // Scheduled tasks
   scheduledTasksList: "scheduledTasks.list",
   scheduledTasksSubscribe: "scheduledTasks.subscribe",
+  routingSubscribe: "routing.subscribe",
+  routingRespond: "routing.respond",
+  routingCorrect: "routing.correct",
+  routingUpdateRule: "routing.updateRule",
+  routingDeleteRule: "routing.deleteRule",
+  routingReset: "routing.reset",
+  routingBuildDraft: "routing.buildDraft",
+  routingAdoptDraft: "routing.adoptDraft",
+  routingDismissDraft: "routing.dismissDraft",
   scheduledTasksUpsert: "scheduledTasks.upsert",
   scheduledTasksSetEnabled: "scheduledTasks.setEnabled",
   scheduledTasksDelete: "scheduledTasks.delete",
@@ -1904,6 +1926,54 @@ const WsScheduledTasksSubscribeRpc = Rpc.make(WS_METHODS.scheduledTasksSubscribe
   stream: true,
 });
 
+/** Streams the routing notebook: one snapshot on subscribe, then a fresh one after every change. */
+const WsRoutingSubscribeRpc = Rpc.make(WS_METHODS.routingSubscribe, {
+  payload: RoutingSubscribeInput,
+  success: RoutingState,
+  error: Schema.Union([RoutingError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+const WsRoutingRespondRpc = Rpc.make(WS_METHODS.routingRespond, {
+  payload: RoutingRespondInput,
+  success: RoutingState,
+  error: Schema.Union([RoutingError, EnvironmentAuthorizationError]),
+});
+const WsRoutingCorrectRpc = Rpc.make(WS_METHODS.routingCorrect, {
+  payload: RoutingCorrectInput,
+  success: RoutingState,
+  error: Schema.Union([RoutingError, EnvironmentAuthorizationError]),
+});
+const WsRoutingUpdateRuleRpc = Rpc.make(WS_METHODS.routingUpdateRule, {
+  payload: RoutingUpdateRuleInput,
+  success: RoutingState,
+  error: Schema.Union([RoutingError, EnvironmentAuthorizationError]),
+});
+const WsRoutingDeleteRuleRpc = Rpc.make(WS_METHODS.routingDeleteRule, {
+  payload: RoutingDeleteRuleInput,
+  success: RoutingState,
+  error: Schema.Union([RoutingError, EnvironmentAuthorizationError]),
+});
+const WsRoutingResetRpc = Rpc.make(WS_METHODS.routingReset, {
+  payload: RoutingResetInput,
+  success: RoutingState,
+  error: Schema.Union([RoutingError, EnvironmentAuthorizationError]),
+});
+const WsRoutingBuildDraftRpc = Rpc.make(WS_METHODS.routingBuildDraft, {
+  payload: RoutingBuildDraftInput,
+  success: RoutingState,
+  error: Schema.Union([RoutingError, EnvironmentAuthorizationError]),
+});
+const WsRoutingAdoptDraftRpc = Rpc.make(WS_METHODS.routingAdoptDraft, {
+  payload: RoutingAdoptDraftInput,
+  success: RoutingState,
+  error: Schema.Union([RoutingError, EnvironmentAuthorizationError]),
+});
+const WsRoutingDismissDraftRpc = Rpc.make(WS_METHODS.routingDismissDraft, {
+  payload: RoutingDismissDraftInput,
+  success: RoutingState,
+  error: Schema.Union([RoutingError, EnvironmentAuthorizationError]),
+});
+
 const WsScheduledTasksUpsertRpc = Rpc.make(WS_METHODS.scheduledTasksUpsert, {
   payload: ScheduledTaskUpsertInput,
   success: ScheduledTaskMutationResult,
@@ -2069,6 +2139,15 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerSignalProcessRpc,
   WsScheduledTasksListRpc,
   WsScheduledTasksSubscribeRpc,
+  WsRoutingSubscribeRpc,
+  WsRoutingRespondRpc,
+  WsRoutingCorrectRpc,
+  WsRoutingUpdateRuleRpc,
+  WsRoutingDeleteRuleRpc,
+  WsRoutingResetRpc,
+  WsRoutingBuildDraftRpc,
+  WsRoutingAdoptDraftRpc,
+  WsRoutingDismissDraftRpc,
   WsScheduledTasksUpsertRpc,
   WsScheduledTasksSetEnabledRpc,
   WsScheduledTasksDeleteRpc,

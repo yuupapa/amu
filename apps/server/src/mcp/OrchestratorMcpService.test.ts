@@ -43,6 +43,8 @@ import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as WorkerWorkspace from "../orchestration-mailbox/WorkerWorkspace.ts";
 import * as TerminalWorkerHost from "../orchestration-mailbox/TerminalWorkerHost.ts";
 import * as MailboxStore from "../orchestration-mailbox/MailboxStore.ts";
+import * as RoutingService from "../orchestration-mailbox/RoutingService.ts";
+import * as Stream from "effect/Stream";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
 import { idleThreadProjection, liveThreadShell } from "./McpToolAccess.testkit.ts";
@@ -1246,6 +1248,132 @@ describe("OrchestratorMcpService provider resolution", () => {
         assert.include(command?.task, "Implement the parser.");
       }).pipe(Effect.provide(OrchestratorMcpService.layer.pipe(Layer.provide(layerDependencies))));
     }),
+  );
+
+  it.effect(
+    "routes a worker through the notebook: it waits for a person, and a declined card starts nothing",
+    () =>
+      Effect.gen(function* () {
+        const dispatched = yield* Ref.make<ReadonlyArray<unknown>>([]);
+        const task = {
+          id: taskId,
+          threadId: parentThreadId,
+          runId: parentRunId,
+          parentNodeId,
+          origin: "app_owned",
+          createdBy: "agent",
+          driver: ProviderDriverKind.make("codex"),
+          providerInstanceId: codexInstanceId,
+          providerThreadId: null,
+          childThreadId,
+          nativeTaskRef: null,
+          prompt: "worker brief",
+          title: null,
+          model: "gpt-5.4",
+          worker: { workspace: null },
+          status: "running",
+          result: null,
+          startedAt: null,
+          completedAt: null,
+        };
+        let started = false;
+        const layerDependencies = Layer.mergeAll(
+          NodeServices.layer,
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            getThreadRecords: (threadId) =>
+              Effect.succeed(
+                threadId === parentThreadId
+                  ? parentProjection(started ? [task] : [])
+                  : childProjection,
+              ),
+            dispatch: (command) =>
+              Ref.update(dispatched, (commands) => [...commands, command]).pipe(
+                Effect.andThen(
+                  Effect.sync(() => {
+                    started = true;
+                  }),
+                ),
+                Effect.as({
+                  sequence: 1,
+                  storedEvents: [
+                    {
+                      sequence: 1,
+                      commandId: null,
+                      event: { type: "subagent.updated", payload: task },
+                    },
+                  ],
+                } as never),
+              ),
+          }),
+          providerRegistryLayer([
+            providerSnapshot({
+              instanceId: codexInstanceId,
+              driver: ProviderDriverKind.make("codex"),
+              model: "gpt-5.4",
+            }),
+          ]),
+          adapterRegistryLayer([codexInstanceId]),
+          Layer.mock(ProjectService.ProjectService)({
+            getById: () =>
+              Effect.succeed(Option.some({ id: projectId, workspaceRoot: "/repo" } as never)),
+          }),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+          RoutingService.layer.pipe(
+            Layer.provide(SqlitePersistence.layerMemory),
+            Layer.provide(NodeServices.layer),
+          ),
+        );
+
+        yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const routing = yield* RoutingService.RoutingService;
+          const pendingCard = routing.changes(Effect.succeed(true)).pipe(
+            Stream.map((state) =>
+              state.decisions.find((decision) => decision.status === "pending"),
+            ),
+            Stream.filter((decision) => decision !== undefined),
+            Stream.runHead,
+            Effect.map((found) => Option.getOrThrow(found)!),
+          );
+
+          const first = yield* service
+            .workerStart(scope, {
+              task: "Survey the parsers.",
+              category: "調査",
+              workspace: "current",
+              clientRequestId: "routed-1",
+            })
+            .pipe(Effect.forkChild);
+          const card = yield* pendingCard;
+          assert.equal(card.categoryLabel, "調査");
+          // Nothing starts while the card waits.
+          assert.lengthOf(yield* Ref.get(dispatched), 0);
+          yield* routing.respond({ decisionId: card.id, action: "approve" });
+          yield* Fiber.join(first);
+          assert.lengthOf(yield* Ref.get(dispatched), 1);
+          const learned = (yield* routing.state(true)).rules;
+          assert.lengthOf(learned, 1);
+
+          // The coordinator naming a CLI itself is only a proposal: still a card.
+          const second = yield* service
+            .workerStart(scope, {
+              task: "Survey the lexers.",
+              category: "調査",
+              workspace: "current",
+              target: { providerInstanceId: codexInstanceId, model: "gpt-5.4" },
+              clientRequestId: "routed-2",
+            })
+            .pipe(Effect.forkChild);
+          const secondCard = yield* pendingCard;
+          yield* routing.respond({ decisionId: secondCard.id, action: "decline" });
+          const refused = yield* Fiber.join(second).pipe(Effect.flip);
+          assert.equal(refused.code, "routing_declined");
+          assert.lengthOf(yield* Ref.get(dispatched), 1);
+        }).pipe(
+          Effect.provide(OrchestratorMcpService.layer.pipe(Layer.provideMerge(layerDependencies))),
+        );
+      }),
   );
 
   it.effect("records worker_done only for the calling worker's own running task", () =>

@@ -113,6 +113,8 @@ import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as WorkerWorkspace from "../orchestration-mailbox/WorkerWorkspace.ts";
 import { buildWorkerPreamble } from "../orchestration-mailbox/workerPreamble.ts";
 import * as MailboxStore from "../orchestration-mailbox/MailboxStore.ts";
+import * as RoutingService from "../orchestration-mailbox/RoutingService.ts";
+import { routingLabel } from "../orchestration-mailbox/routingRules.ts";
 import * as TerminalWorkerHost from "../orchestration-mailbox/TerminalWorkerHost.ts";
 import * as Settings from "../serverSettings.ts";
 import { stableHash } from "../orchestration-mailbox/workerBranch.ts";
@@ -997,6 +999,7 @@ const make = Effect.gen(function* () {
   const secretRequests = yield* SecretRequests.SecretRequests;
   const workerWorkspaces = yield* Effect.serviceOption(WorkerWorkspace.WorkerWorkspaceProvisioner);
   const mailboxStore = yield* Effect.serviceOption(MailboxStore.MailboxStore);
+  const routing = yield* Effect.serviceOption(RoutingService.RoutingService);
   const terminalWorkerHost = yield* Effect.serviceOption(TerminalWorkerHost.TerminalWorkerHost);
   const serverSettings = yield* Effect.serviceOption(Settings.ServerSettingsService);
   /** Settings → Orchestration, or its defaults where settings are unavailable (tests). */
@@ -2350,11 +2353,113 @@ const make = Effect.gen(function* () {
         }
         const providers = yield* loadProviders;
         const settings = yield* orchestrationSettings;
-        const target = yield* resolveTargetRechecking({
-          parent,
-          target: input.target ?? workerTargetFromSettings(settings, input.role),
-          providers,
+        const key = yield* requestKey(input.clientRequestId);
+        const commandId = stableCommandId({
+          scope,
+          requestKey: key,
+          operation: "worker-start",
         });
+        // A redo the user asked for from an auto start's card: the original
+        // task, title and workspace, with the CLI the user picked. The user's
+        // pick is recorded server-side, so it starts without another card.
+        const redo =
+          input.redoDecisionId === undefined
+            ? null
+            : Option.isNone(routing)
+              ? yield* failure("invalid_request", "Routing is not available in this environment.")
+              : yield* routing.value
+                  .takeRedo(scope.thread.threadId, input.redoDecisionId, commandId)
+                  .pipe(Effect.mapError((error) => failure("invalid_request", error.message)));
+        // A redo that fails before its worker starts goes back, so it can be retried.
+        const releaseRedo =
+          redo === null || Option.isNone(routing)
+            ? Effect.void
+            : routing.value.releaseRedo(redo.decision.id, commandId);
+        const task = redo?.task ?? input.task;
+        const title = redo === null ? input.title : (redo.title ?? undefined);
+        const role = redo === null ? input.role : (redo.role ?? undefined);
+        const workspaceMode = redo?.workspace ?? input.workspace ?? "new";
+        const selectionTarget = (selection: ModelSelection): OrchestratorMcpTarget => ({
+          providerInstanceId: selection.instanceId,
+          model: selection.model,
+          ...(selection.options === undefined ? {} : { options: selection.options }),
+        });
+        const settingsTarget = () =>
+          resolveTargetRechecking({
+            parent,
+            target: input.target ?? workerTargetFromSettings(settings, role),
+            providers,
+          });
+        let decisionId: string | null = null;
+        let target: { readonly modelSelection: ModelSelection };
+        if (redo !== null) {
+          target = yield* resolveTargetRechecking({
+            parent,
+            target: selectionTarget(redo.modelSelection),
+            providers,
+          }).pipe(Effect.tapError(() => releaseRedo));
+          decisionId = `rt_${stableHash(commandId)}`;
+          yield* routing.pipe(
+            Option.match({
+              onNone: () => Effect.void,
+              onSome: (service) =>
+                service.recordRedo({
+                  decisionId: decisionId!,
+                  spec: redo,
+                  threadId: scope.thread.threadId,
+                }),
+            }),
+          );
+        } else if (Option.isSome(routing) && settings.routingLearning) {
+          // The notebook picks the CLI. The coordinator's own target is only a
+          // proposal: a rule still in confirm waits for a person either way.
+          const fallback = (yield* resolveTargetRechecking({
+            parent,
+            target: workerTargetFromSettings(settings, role),
+            providers,
+          })).modelSelection;
+          const explicit =
+            input.target === undefined
+              ? undefined
+              : (yield* resolveTargetRechecking({ parent, target: input.target, providers }))
+                  .modelSelection;
+          decisionId = `rt_${stableHash(commandId)}`;
+          const outcome = yield* routing.value
+            .route({
+              decisionId,
+              threadId: scope.thread.threadId,
+              projectId: parent.thread.projectId,
+              categoryLabel: routingLabel(input.category, role),
+              explicit,
+              fallback,
+              task,
+              title: title ?? null,
+              role: role ?? null,
+              workspace: workspaceMode,
+            })
+            .pipe(Effect.mapError((error) => failure("invalid_request", error.message)));
+          if (outcome.kind === "declined") {
+            return yield* failure(
+              "routing_declined",
+              "The user chose not to start this worker. Do not start it again unless the user asks; tell the user what you will do instead.",
+            );
+          }
+          if (outcome.kind === "expired") {
+            return yield* failure(
+              "routing_expired",
+              `${outcome.reason} The worker was not started. Tell the user, and call worker_start again only if the work is still needed.`,
+            );
+          }
+          // The approved pick is checked again: the provider may have gone
+          // away while the card waited.
+          target = yield* resolveTargetRechecking({
+            parent,
+            target: selectionTarget(outcome.modelSelection),
+            providers,
+          });
+        } else {
+          target = yield* settingsTarget();
+        }
         const runtimeMode = lowerRuntimeMode(
           parent.thread.runtimeMode,
           WORKER_RUNTIME_MODE_CEILING,
@@ -2363,18 +2468,13 @@ const make = Effect.gen(function* () {
           parent.thread.interactionMode,
           undefined,
         );
-        const key = yield* requestKey(input.clientRequestId);
-        const commandId = stableCommandId({
-          scope,
-          requestKey: key,
-          operation: "worker-start",
-        });
         let workspace: OrchestrationV2WorkerWorkspace | null = null;
         // Set only when this attempt made the worktree, so a refused start can
         // hand it back. A retry that found an earlier worktree never removes it.
         let releaseFresh: Effect.Effect<boolean> = Effect.succeed(false);
-        if (input.workspace !== "current") {
+        if (workspaceMode !== "current") {
           if (Option.isNone(workerWorkspaces)) {
+            yield* releaseRedo;
             return yield* failure(
               "orchestration_error",
               'This environment cannot create worker worktrees. Use workspace="current" for read-only work.',
@@ -2387,7 +2487,10 @@ const make = Effect.gen(function* () {
               sourceCwd: parent.thread.worktreePath ?? project.workspaceRoot,
               commandId,
             })
-            .pipe(Effect.mapError((error) => failure("orchestration_error", error.message)));
+            .pipe(
+              Effect.tapError(() => releaseRedo),
+              Effect.mapError((error) => failure("orchestration_error", error.message)),
+            );
           workspace = provisioned.workspace;
           if (provisioned.created) {
             const fresh = provisioned.workspace;
@@ -2409,12 +2512,12 @@ const make = Effect.gen(function* () {
             parentNodeId: parentRun.rootNodeId,
             task: buildWorkerPreamble({
               coordinatorThreadId: scope.thread.threadId,
-              role: input.role,
+              role,
               workspace,
-              task: input.task,
+              task,
               mayStartWorkers: settings.allowWorkersToStartWorkers,
             }),
-            ...(input.title === undefined ? {} : { title: input.title }),
+            ...(title === undefined ? {} : { title }),
             modelSelection: target.modelSelection,
             runtimeMode,
             interactionMode,
@@ -2428,7 +2531,7 @@ const make = Effect.gen(function* () {
             },
           })
           .pipe(
-            Effect.tapError(() => releaseFresh),
+            Effect.tapError(() => Effect.andThen(releaseFresh, releaseRedo)),
             Effect.mapError((error) =>
               failure("orchestration_error", `Unable to start worker: ${errorMessage(error)}`),
             ),
@@ -2442,6 +2545,10 @@ const make = Effect.gen(function* () {
             "orchestration_error",
             "worker_start did not produce a task projection.",
           );
+        }
+        const childThreadId = taskEvent.event.payload.childThreadId;
+        if (decisionId !== null && Option.isSome(routing) && childThreadId !== null) {
+          yield* routing.value.attachChild(decisionId, childThreadId);
         }
         return yield* readTask(scope, taskEvent.event.payload.id, false, true);
       }),

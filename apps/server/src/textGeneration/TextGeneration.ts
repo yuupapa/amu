@@ -32,7 +32,8 @@ type TextGenerationOp =
   | "generateCommitMessage"
   | "generatePrContent"
   | "generateBranchName"
-  | "generateThreadTitle";
+  | "generateThreadTitle"
+  | "categorizeTasks";
 
 const resolveInstance = (
   registry: ProviderInstanceRegistry.ProviderInstanceRegistry["Service"],
@@ -83,6 +84,19 @@ export const make = Effect.gen(function* () {
               ));
             return yield* textGeneration.generateThreadTitle({ ...input, linkedContext });
           }),
+        ),
+      ),
+    categorizeTasks: (input) =>
+      resolveInstance(registry, "categorizeTasks", input.modelSelection.instanceId).pipe(
+        Effect.flatMap((textGeneration) =>
+          textGeneration.categorizeTasks === undefined
+            ? Effect.fail(
+                new TextGenerationError({
+                  operation: "categorizeTasks",
+                  detail: "This AI cannot sort past requests. Pick Claude Code or Codex.",
+                }),
+              )
+            : textGeneration.categorizeTasks(input),
         ),
       ),
   });

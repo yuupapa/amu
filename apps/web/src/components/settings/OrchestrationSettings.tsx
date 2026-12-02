@@ -1,5 +1,14 @@
 import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
+import {
+  ROUTING_AUTO_STREAK,
+  type EnvironmentId,
+  type RoutingCategory,
+  type RoutingDraft,
+  type RoutingRule,
+} from "@t3tools/contracts";
+import { useAtomValue } from "@effect/atom-react";
+import { useEnvironmentQuery } from "../../state/query";
 import type {
   ModelSelection,
   ProviderInstanceId,
@@ -264,6 +273,335 @@ function InstallSkillRow() {
   );
 }
 
+function RoutingRuleRow(props: {
+  readonly rule: RoutingRule;
+  readonly category: RoutingCategory | undefined;
+  readonly disabled: boolean;
+  readonly onUpdate: (patch: {
+    readonly modelSelection?: ModelSelection;
+    readonly stage?: RoutingRule["stage"];
+  }) => void;
+  readonly onDelete: () => void;
+}) {
+  const { rule } = props;
+  const label = props.category?.label ?? rule.categoryId;
+  return (
+    <div className="flex flex-wrap items-center gap-2 border-t border-border/60 py-2 first:border-t-0">
+      <span className="min-w-28 text-sm font-medium">{label}</span>
+      <WorkerModelPicker
+        selection={rule.modelSelection}
+        ariaLabel={`CLI for ${label}`}
+        onChange={(modelSelection) => props.onUpdate({ modelSelection })}
+      />
+      <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+        <Switch
+          checked={rule.stage === "auto"}
+          disabled={props.disabled}
+          onCheckedChange={(checked) => props.onUpdate({ stage: checked ? "auto" : "confirm" })}
+          aria-label={`Start ${label} workers without asking`}
+        />
+        <span>{rule.stage === "auto" ? "Without asking" : "Ask first"}</span>
+      </span>
+      <span className="flex items-center gap-1 whitespace-nowrap text-xs text-muted-foreground">
+        {rule.stage === "auto" ? (
+          <>
+            <span>Approved</span>
+            <span className="tabular-nums">{rule.approvals}</span>
+          </>
+        ) : (
+          <>
+            <span>Approvals in a row</span>
+            <span className="tabular-nums">{`${Math.min(rule.streak, ROUTING_AUTO_STREAK)}/${ROUTING_AUTO_STREAK}`}</span>
+          </>
+        )}
+        <span aria-hidden>·</span>
+        <span>Corrected</span>
+        <span className="tabular-nums">{rule.corrections}</span>
+      </span>
+      <Button size="sm" variant="ghost" disabled={props.disabled} onClick={props.onDelete}>
+        Remove
+      </Button>
+    </div>
+  );
+}
+
+/**
+ * A one-time draft of rules from past Amu requests. Excerpts of the requests
+ * go to the AI picked here; nothing is used until adopted, and adopted rules
+ * still ask first.
+ */
+function RoutingDraftRow(props: {
+  readonly environmentId: EnvironmentId;
+  readonly draft: RoutingDraft | null;
+  readonly canOperate: boolean;
+  readonly report: (title: string, result: { readonly _tag: string }) => void;
+}) {
+  const { fallback, instanceEntries } = useWorkerProviders();
+  const selectionLabel = (selection: ModelSelection) => {
+    const entry = instanceEntries.find(
+      (candidate) => candidate.instanceId === selection.instanceId,
+    );
+    const model = entry?.models.find((candidate) => candidate.slug === selection.model);
+    return `${entry?.displayName ?? selection.instanceId} · ${model?.name ?? selection.model}`;
+  };
+  const [sorter, setSorter] = useState<ModelSelection | null>(null);
+  const sorterSelection = sorter ?? fallback;
+  const [chosen, setChosen] = useState<ReadonlySet<string> | null>(null);
+  const build = useAtomCommand(serverEnvironment.buildRoutingDraft, {
+    label: "routing draft build",
+  });
+  const adopt = useAtomCommand(serverEnvironment.adoptRoutingDraft, {
+    label: "routing draft adopt",
+  });
+  const dismiss = useAtomCommand(serverEnvironment.dismissRoutingDraft, {
+    label: "routing draft dismiss",
+  });
+  const { draft } = props;
+  const building = draft?.status === "building";
+  const open = (draft?.items ?? []).filter((item) => !item.hasRule);
+  // Every kind without a rule is ticked until the person changes the ticks.
+  const ticked = chosen ?? new Set(open.map((item) => item.id));
+  const toggle = (id: string, on: boolean) => {
+    const next = new Set(ticked);
+    if (on) next.add(id);
+    else next.delete(id);
+    setChosen(next);
+  };
+  return (
+    <SettingsRow
+      serverScoped
+      settingKeys={["orchestration"]}
+      {...searchableSetting("orchestration-routing-draft")}
+      description="Reads the requests you and your coordinators gave in Amu, and which CLI handled them, then asks the AI picked here to sort them into kinds of work. The first 300 characters of up to 300 requests go to that AI. Adopted rules still ask you first."
+      control={
+        <span className="flex flex-wrap items-center gap-2">
+          <WorkerModelPicker
+            selection={sorterSelection}
+            ariaLabel="AI that sorts past requests"
+            onChange={setSorter}
+          />
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!props.canOperate || building}
+            onClick={() => {
+              setChosen(null);
+              void build({
+                environmentId: props.environmentId,
+                input: { modelSelection: sorterSelection },
+              }).then((result) => props.report("Could not build the draft", result));
+            }}
+          >
+            {building ? "Sorting past requests…" : "Draft from history"}
+          </Button>
+        </span>
+      }
+    >
+      {draft === null ? null : (
+        <div className="mt-2 max-w-3xl pb-3.5" data-routing-draft={draft.status}>
+          {draft.status === "failed" ? (
+            <p className="text-xs text-destructive">
+              {draft.error ?? "Building the draft failed."}
+            </p>
+          ) : draft.status === "building" ? (
+            <p className="flex gap-1 text-xs text-muted-foreground">
+              <span>Sorting past requests. This can take a few minutes.</span>
+              {draft.requestCount > 0 ? (
+                <span className="tabular-nums">{`(${draft.requestCount})`}</span>
+              ) : null}
+            </p>
+          ) : draft.items.length === 0 ? (
+            <p className="flex gap-1 text-xs text-muted-foreground">
+              <span>No kind of work came up twice or more in past requests.</span>
+              <span className="tabular-nums">{`(${draft.requestCount})`}</span>
+            </p>
+          ) : (
+            <>
+              <p className="mb-1 flex flex-wrap gap-x-2 text-xs text-muted-foreground">
+                <span className="whitespace-nowrap">
+                  <span>Past requests read:</span>{" "}
+                  <span className="tabular-nums">{draft.requestCount}</span>
+                </span>
+                <span>
+                  {open.length === 0
+                    ? "Every kind of work found already has a rule."
+                    : "Tick the kinds of work to adopt."}
+                </span>
+              </p>
+              {draft.items.map((item) => (
+                <label
+                  key={item.id}
+                  className="flex items-start gap-2 border-t border-border/60 py-2 first-of-type:border-t-0"
+                >
+                  <input
+                    type="checkbox"
+                    className="mt-1"
+                    disabled={item.hasRule || !props.canOperate}
+                    checked={!item.hasRule && ticked.has(item.id)}
+                    onChange={(event) => toggle(item.id, event.target.checked)}
+                  />
+                  <span className="flex min-w-0 flex-col gap-0.5">
+                    <span className="flex flex-wrap items-center gap-2 text-sm">
+                      <span className="font-medium">{item.categoryLabel}</span>
+                      <span className="text-muted-foreground">→</span>
+                      <span>{selectionLabel(item.modelSelection)}</span>
+                      <span className="flex items-center gap-1 whitespace-nowrap text-xs text-muted-foreground">
+                        <span>Handled by this AI</span>
+                        <span className="tabular-nums">{`${item.matching}/${item.total}`}</span>
+                      </span>
+                      {item.hasRule ? (
+                        <span className="text-xs text-muted-foreground">Already has a rule</span>
+                      ) : null}
+                    </span>
+                    <span className="line-clamp-2 text-xs text-muted-foreground">
+                      {item.examples.join(" / ")}
+                    </span>
+                  </span>
+                </label>
+              ))}
+              <div className="mt-2 flex gap-2">
+                {open.length === 0 ? null : (
+                  <Button
+                    size="sm"
+                    disabled={!props.canOperate || open.every((item) => !ticked.has(item.id))}
+                    onClick={() =>
+                      void adopt({
+                        environmentId: props.environmentId,
+                        input: {
+                          itemIds: open
+                            .filter((item) => ticked.has(item.id))
+                            .map((item) => item.id),
+                        },
+                      }).then((result) => props.report("Could not adopt the draft", result))
+                    }
+                  >
+                    Adopt ticked
+                  </Button>
+                )}
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={!props.canOperate}
+                  onClick={() =>
+                    void dismiss({ environmentId: props.environmentId, input: {} }).then((result) =>
+                      props.report("Could not close the draft", result),
+                    )
+                  }
+                >
+                  Close draft
+                </Button>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+    </SettingsRow>
+  );
+}
+
+/** Settings → Orchestration → Routing notebook: the learned rules for one environment. */
+function RoutingNotebookRows(props: { readonly environmentId: EnvironmentId }) {
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const canOperate = useAtomValue(
+    serverEnvironment.updateRoutingRule.permissionAtom(props.environmentId),
+  );
+  const routing = useEnvironmentQuery(
+    serverEnvironment.routingLive({ environmentId: props.environmentId, input: {} }),
+  );
+  const updateRule = useAtomCommand(serverEnvironment.updateRoutingRule, {
+    label: "routing rule update",
+  });
+  const deleteRule = useAtomCommand(serverEnvironment.deleteRoutingRule, {
+    label: "routing rule delete",
+  });
+  const reset = useAtomCommand(serverEnvironment.resetRouting, { label: "routing reset" });
+  const report = (title: string, result: { readonly _tag: string }) => {
+    if (result._tag === "Success" || isAtomCommandInterrupted(result as never)) return;
+    toastManager.add({
+      type: "error",
+      title,
+      description: String(squashAtomCommandFailure(result as never)),
+    });
+  };
+  const rules = routing.data?.rules ?? [];
+  const categories = routing.data?.categories ?? [];
+  return (
+    <>
+      <SettingsRow
+        serverScoped
+        settingKeys={["orchestration"]}
+        {...searchableSetting("orchestration-routing-learning")}
+        description="worker_start picks the CLI from the rules below and asks you in the chat first. After 5 approvals in a row, a rule starts workers without asking; any correction sends it back. Off uses the order above."
+        control={
+          <Switch
+            checked={settings.orchestration.routingLearning}
+            onCheckedChange={(checked) =>
+              updateSettings({ orchestration: { routingLearning: Boolean(checked) } })
+            }
+            aria-label="Learn worker routing"
+          />
+        }
+      />
+      <SettingsRow
+        serverScoped
+        settingKeys={["orchestration"]}
+        {...searchableSetting("orchestration-routing-rules")}
+        description="Approvals count only when pressed in Amu, not when an agent says so. If you let an agent operate the browser or desktop, Amu cannot tell its clicks from yours."
+        control={
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!canOperate || rules.length === 0}
+            onClick={() =>
+              void reset({ environmentId: props.environmentId, input: {} }).then((result) =>
+                report("Could not reset the routing notebook", result),
+              )
+            }
+          >
+            Ask first for all
+          </Button>
+        }
+      >
+        <div className="mt-2 max-w-3xl pb-3.5">
+          {rules.length === 0 ? (
+            <p className="text-xs text-muted-foreground">
+              No rules yet. A rule is added the first time you approve a worker's CLI.
+            </p>
+          ) : (
+            rules.map((rule) => (
+              <RoutingRuleRow
+                key={rule.id}
+                rule={rule}
+                category={categories.find((category) => category.id === rule.categoryId)}
+                disabled={!canOperate}
+                onUpdate={(patch) =>
+                  void updateRule({
+                    environmentId: props.environmentId,
+                    input: { ruleId: rule.id, ...patch },
+                  }).then((result) => report("Could not update the routing rule", result))
+                }
+                onDelete={() =>
+                  void deleteRule({
+                    environmentId: props.environmentId,
+                    input: { ruleId: rule.id },
+                  }).then((result) => report("Could not remove the routing rule", result))
+                }
+              />
+            ))
+          )}
+        </div>
+      </SettingsRow>
+      <RoutingDraftRow
+        environmentId={props.environmentId}
+        draft={routing.data?.draft ?? null}
+        canOperate={canOperate}
+        report={report}
+      />
+    </>
+  );
+}
+
 export function OrchestrationSettingsPanel() {
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
@@ -435,6 +773,12 @@ export function OrchestrationSettingsPanel() {
           }
         />
       </SettingsSection>
+
+      {connectedEnvironments[0] === undefined ? null : (
+        <SettingsSection id="orchestration-routing" title="Routing notebook">
+          <RoutingNotebookRows environmentId={connectedEnvironments[0].environmentId} />
+        </SettingsSection>
+      )}
 
       <SettingsSection id="orchestration-skill" title="Skill">
         <InstallSkillRow />
