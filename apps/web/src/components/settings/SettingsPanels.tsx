@@ -1193,7 +1193,7 @@ export function AppearanceSettingsPanel() {
   } as CSSProperties;
 
   return (
-    <SettingsPageContainer>
+    <SettingsPageContainer serverSettings>
       <SettingsSection id="appearance" title="Colors & themes" variant="plain" hideTitle>
         <div id={searchableSetting("theme").id}>
           <ThemeLibrary
@@ -2270,7 +2270,7 @@ export function GeneralSettingsPanel() {
   );
 
   return (
-    <SettingsPageContainer>
+    <SettingsPageContainer serverSettings>
       <AmuHelp />
       <ProjectDefaultsSettings category="general" />
       <SettingsSection id="organization" title="Organization">

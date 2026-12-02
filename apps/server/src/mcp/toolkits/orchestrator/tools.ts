@@ -29,6 +29,18 @@ import {
   OrchestratorMcpThreadWaitResult,
   ThreadMetadataMcpUpdateInput,
   ThreadMetadataMcpUpdateResult,
+  OrchestratorMcpWorkerDoneInput,
+  OrchestratorMcpAgentAskInput,
+  OrchestratorMcpAgentAskResult,
+  OrchestratorMcpAgentReplyInput,
+  OrchestratorMcpAgentSendInput,
+  OrchestratorMcpAgentSendResult,
+  OrchestratorMcpMailboxCheckInput,
+  OrchestratorMcpMailboxCheckResult,
+  OrchestratorMcpWorkerDoneResult,
+  OrchestratorMcpWorkerIdleInput,
+  OrchestratorMcpWorkerIdleResult,
+  OrchestratorMcpWorkerStartInput,
 } from "@t3tools/contracts";
 import { Tool, Toolkit } from "effect/ai";
 
@@ -73,6 +85,97 @@ export const DelegateTaskTool = Tool.make("delegate_task", {
   .annotate(Tool.Title, "Delegate a child task")
   .annotate(Tool.Destructive, true)
   .annotate(Tool.OpenWorld, true);
+
+export const WorkerStartTool = Tool.make("worker_start", {
+  description:
+    "Needs an agent running inside a T3 thread. Start one worker for an implementation task. By default the worker gets its own git worktree on a new branch from this thread's committed HEAD (uncommitted changes are not copied), so it cannot disturb your checkout or other workers; workspace=current shares your checkout for read-only work. The worker receives a brief telling it to report once with worker_done (outcome, three-sentence summary, files, commits) and then stop. Its completion wakes this thread through a notification; end your turn instead of polling, then read the result with task_status, whose worker field carries the worktree and the report. Workers run at most in auto mode and cannot start workers themselves. Start up to four at once, each with a self-contained task. Nothing is merged for you: review the worker's branch and merge or open a PR yourself, with the user's approval. Use delegate_task instead for quick questions or research that needs no report.",
+  parameters: OrchestratorMcpWorkerStartInput,
+  success: OrchestratorMcpDelegateTaskResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "Start a worker")
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.OpenWorld, true);
+
+const WorkerDoneTool = Tool.make("worker_done", {
+  description:
+    "Only for workers started with worker_start. Report your task's result to your coordinator, exactly once, then stop working. outcome is succeeded when you finished the task even if the findings are bad, failed only when you could not finish it. summary is three sentences: what you did, what you found, what is left.",
+  parameters: OrchestratorMcpWorkerDoneInput,
+  success: OrchestratorMcpWorkerDoneResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "Report worker result")
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true);
+
+const WorkerIdleTool = Tool.make("worker_idle", {
+  description:
+    "Called by a terminal worker's idle hook (t3 orch hook), not by the model. Tells Amu the worker's CLI finished its turn and waits at its prompt. Do not call this yourself; use worker_done to report.",
+  parameters: OrchestratorMcpWorkerIdleInput,
+  success: OrchestratorMcpWorkerIdleResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "Mark worker idle")
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true);
+
+const AgentSendTool = Tool.make("agent_send", {
+  description:
+    "Mailbox between a coordinator and the workers it started with worker_start. Send a short note: a worker writes to its coordinator (omit to); a coordinator writes to one of its workers (to = the worker's thread). The recipient is notified when it is idle, so end your turn instead of waiting. For more work, a coordinator should send a follow-up with t3_thread_send instead, so it is tracked as a task.",
+  parameters: OrchestratorMcpAgentSendInput,
+  success: OrchestratorMcpAgentSendResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "Send a mailbox note")
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true);
+
+const AgentAskTool = Tool.make("agent_ask", {
+  description:
+    "Mailbox: ask a question and wait for the answer in this same call (default 600 seconds, up to 3600). A worker asks its coordinator (omit to); a coordinator asks one of its workers. Use it instead of a local question prompt, which nobody watches. If no answer comes in time, status is waiting: stop, and the answer arrives later as a notification to read with mailbox_check. Retrying with the same clientRequestId never asks twice.",
+  parameters: OrchestratorMcpAgentAskInput,
+  success: OrchestratorMcpAgentAskResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "Ask through the mailbox")
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true);
+
+const AgentReplyTool = Tool.make("agent_reply", {
+  description:
+    "Mailbox: answer a question sent to this thread, using its messageId from mailbox_check. A worker blocked in agent_ask receives the answer at once; otherwise the asker is notified when idle.",
+  parameters: OrchestratorMcpAgentReplyInput,
+  success: OrchestratorMcpAgentSendResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "Answer a mailbox question")
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true);
+
+const MailboxCheckTool = Tool.make("mailbox_check", {
+  description:
+    "Mailbox: read this thread's unread notes, questions and answers, oldest first; they are then marked read. Call it when a mailbox notification arrives, not in a polling loop. Pass a clientRequestId so a retried call returns the same messages.",
+  parameters: OrchestratorMcpMailboxCheckInput,
+  success: OrchestratorMcpMailboxCheckResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "Check the mailbox")
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true);
 
 const TaskStatusTool = Tool.make("task_status", {
   description:
@@ -259,6 +362,13 @@ const ThreadInterruptTool = Tool.make("t3_thread_interrupt", {
 export const OrchestratorToolkit = Toolkit.make(
   OrchestratorCapabilitiesTool,
   DelegateTaskTool,
+  WorkerStartTool,
+  WorkerDoneTool,
+  WorkerIdleTool,
+  AgentSendTool,
+  AgentAskTool,
+  AgentReplyTool,
+  MailboxCheckTool,
   TaskStatusTool,
   TaskCancelTool,
   ScheduleTaskTool,

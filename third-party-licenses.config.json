@@ -1,6 +1,13 @@
 {
   "customNotices": [
     {
+      "bundles": ["desktop"],
+      "license": "MIT",
+      "name": "Orca agent orchestration (worker preamble, mailbox message types, orchestration guide)",
+      "noticeFile": "apps/server/src/orchestration-mailbox/ORCA-LICENSE",
+      "sourceUrl": "https://github.com/stablyai/orca"
+    },
+    {
       "bundles": ["assets", "desktop", "web"],
       "license": "CC0-1.0",
       "name": "Notification Sound 1 by deadrobotmusic",

@@ -19,6 +19,9 @@ const ALL_MCP_CAPABILITIES = [
   "pull-requests",
   "creator",
   "gallery",
+  // Held only by worker_start children, in place of orchestration, worktree
+  // and pull-requests: they report to their coordinator and nothing else.
+  "worker-mailbox",
 ] as const;
 export type McpCapability = (typeof ALL_MCP_CAPABILITIES)[number];
 

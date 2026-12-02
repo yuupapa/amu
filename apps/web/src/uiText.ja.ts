@@ -4229,4 +4229,50 @@ export const japaneseUiText: Readonly<Record<string, string>> = {
     "{0} に入れました。使うには新しいターミナルを開いてください。",
   "Installed at {0}, which is not on your PATH yet. Add its folder to your PATH to run `t3`.":
     "{0} に入れましたが、まだ PATH に入っていません。`t3` を使うには、このフォルダーを PATH に足してください。",
+  Orchestration: "オーケストレーション",
+  Workers: "ワーカー",
+  Skill: "スキル",
+  "Default worker CLI": "標準のワーカー CLI",
+  "The CLI and model a worker runs when the coordinator does not name one. Off uses the coordinator's own CLI.":
+    "指示役が指定しなかったときにワーカーが使う CLI とモデルです。オフにすると、指示役と同じ CLI を使います。",
+  "Connect an environment to choose its worker CLI.":
+    "ワーカー CLI を選ぶには、環境に接続してください。",
+  "Use a separate worker CLI": "ワーカー専用の CLI を使う",
+  "CLI per role": "役割ごとの CLI",
+  "A worker started with this role uses this CLI. Roles match without regard to case. A role not listed uses the default worker CLI.":
+    "この役割で起動したワーカーは、ここで選んだ CLI を使います。役割名の大文字と小文字は区別しません。一覧にない役割は、標準のワーカー CLI を使います。",
+  "New role name": "新しい役割の名前",
+  "Add role": "役割を追加",
+  "That role is already listed.": "この役割はすでに一覧にあります。",
+  "Worker launch mode": "ワーカーの起動方法",
+  "In Amu chat": "Amu のチャットで",
+  "In a terminal": "ターミナルで",
+  "Each worker runs as its own Amu thread. You read and steer it like any chat.":
+    "ワーカーごとに Amu のスレッドを作って動かします。ふつうのチャットと同じように読んだり指示したりできます。",
+  "Each worker runs the real CLI in its thread's terminal. Amu pastes new messages into it and waits while you are typing. A CLI without a terminal launch keeps running in the app.":
+    "ワーカーごとに、そのスレッドのターミナルで本物の CLI を動かします。新しいメッセージは Amu が貼り付けます。あなたが入力している間は待ちます。ターミナル起動に対応していない CLI は、これまでどおりアプリ内で動きます。",
+  "Workers at once": "同時に動かすワーカー数",
+  "How many workers one coordinator can run at the same time. More start only after one finishes.":
+    "1つの指示役が同時に動かせるワーカーの数です。上限に達したら、どれかが終わってから次を起動します。",
+  "Workers may start workers": "ワーカーがワーカーを起動する",
+  "Off keeps workers from starting their own workers. Turn on only for tasks that need another layer.":
+    "オフにすると、ワーカーは自分のワーカーを起動できません。もう一段の分担が必要な作業のときだけオンにしてください。",
+  "Close finished worker terminals": "終わったワーカーのターミナルを閉じる",
+  "In terminal mode, close a worker's terminal after it reports. Its thread and worktree stay.":
+    "ターミナルで動かす場合に、報告を終えたワーカーのターミナルを閉じます。スレッドとワークツリーは残ります。",
+  "Install orchestration skill": "オーケストレーションのスキルを入れる",
+  "Writes SKILL.md into ~/.agents/skills and ~/.claude/skills on the selected machines, so Claude Code, Codex and other CLIs know how to start workers and use the mailbox. A skill of the same name that Amu did not write is left unchanged.":
+    "選んだマシンの ~/.agents/skills と ~/.claude/skills に SKILL.md を書き込みます。これで Claude Code や Codex などの CLI が、ワーカーの起動方法とメッセージのやり取り方を覚えます。Amu が書いたものではない同じ名前のスキルがあれば、書き換えずに残します。",
+  "Install skill": "スキルを入れる",
+  "Orchestration skill installed": "オーケストレーションのスキルを入れました",
+  "Could not install the skill on {0}": "{0} にスキルを入れられませんでした",
+  "Worker CLI not saved": "ワーカー CLI を保存できませんでした",
+  "worker launch mode": "ワーカーの起動方法",
+  "workers at once": "同時に動かすワーカー数",
+  Waiting: "返事待ち",
+  Reported: "報告済み",
+  "No report": "報告なし",
+  "Set up a provider to choose a CLI for a role.":
+    "役割ごとの CLI を選ぶには、先にプロバイダーを設定してください。",
+  "Loading settings…": "設定を読み込んでいます…",
 };

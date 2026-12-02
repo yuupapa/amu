@@ -498,6 +498,38 @@ describe("storage cleanup reports and local file policies", () => {
       }),
     ),
   );
+  // Amu: a worker's worktree waits for its coordinator, not for an idle timer,
+  // and its untracked files survive even the weakest keep policy.
+  it.live.each([
+    ["a clean worktree", null],
+    ["an untracked file under the tracked-changes policy", "notes.txt"],
+  ] as const)("keeps an inactive worker worktree with %s", ([, file]) =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { service, fs, worktree, command, setPolicy, setThreads } = yield* cleanupFixture;
+        const workerWorktree = `${worktree}-worker`;
+        yield* command(worktree, ["worktree", "add", "-b", "amu-worker/abc123", workerWorktree]);
+        setThreads([shell({ branch: "amu-worker/abc123", worktreePath: workerWorktree })]);
+        if (file !== null) {
+          setPolicy("tracked-changes");
+          yield* fs.writeFileString(`${workerWorktree}/${file}`, "worker notes\n");
+        }
+        const report = yield* service.runNow;
+        expect(report.entries.filter((entry) => entry.kind === "worktree")).toMatchObject([
+          {
+            outcome: "kept",
+            reason:
+              file === null
+                ? "Worker's work is waiting to be taken or dropped"
+                : "Has uncommitted changes (1 file)",
+          },
+        ]);
+        expect(yield* fs.exists(workerWorktree)).toBe(true);
+        if (file !== null)
+          expect(yield* fs.readFileString(`${workerWorktree}/${file}`)).toBe("worker notes\n");
+      }),
+    ),
+  );
   it.live("preserves tracked edits written after the final status check", () =>
     runCleanupTest(
       Effect.gen(function* () {

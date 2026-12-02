@@ -181,7 +181,9 @@ import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import * as ServerSettings from "./serverSettings.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
+import { installOrchestrationSkill } from "./orchestration-mailbox/orchestrationSkill.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
+import * as TerminalWorkerHost from "./orchestration-mailbox/TerminalWorkerHost.ts";
 import { withTerminalOutputWindow } from "./terminal/OutputProtocol.ts";
 import * as PreviewAutomationBroker from "./mcp/PreviewAutomationBroker.ts";
 import { isDesktopAppSession } from "./auth/desktopSession.ts";
@@ -1282,6 +1284,7 @@ const layerWsCoreRpc = (
       const vcsProvisioning = yield* VcsProvisioningService.VcsProvisioningService;
       const vcsStatusBroadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
       const terminalManager = yield* TerminalManager.TerminalManager;
+      const terminalWorkerHost = yield* Effect.serviceOption(TerminalWorkerHost.TerminalWorkerHost);
       const previewManager = yield* PreviewManager.PreviewManager;
       const portDiscovery = yield* PortScanner.PortDiscovery;
       const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
@@ -1298,6 +1301,8 @@ const layerWsCoreRpc = (
       const config = yield* ServerConfig.ServerConfig;
       const lifecycleEvents = yield* ServerLifecycleEvents.ServerLifecycleEvents;
       const storageCleanup = yield* StorageCleanup.StorageCleanup;
+      const skillFileSystem = yield* FileSystem.FileSystem;
+      const skillPath = yield* Path.Path;
       const serverSettings = yield* ServerSettings.ServerSettingsService;
       const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
       const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
@@ -1839,6 +1844,7 @@ const layerWsCoreRpc = (
               command.type === "thread.fork" || command.type === "thread.merge_back"
                 ? command.targetThreadId
                 : command.type === "delegated_task.request" ||
+                    command.type === "delegated_task.worker-report" ||
                     command.type === "delegated_task.wake-policy" ||
                     command.type === "delegated_task.completion-delivery.acknowledge" ||
                     command.type === "delegated_task.completion-delivery.dispose" ||
@@ -2426,6 +2432,11 @@ const layerWsCoreRpc = (
           }),
         [WS_METHODS.serverRunStorageCleanup]: () => storageCleanup.runNow,
         [WS_METHODS.serverGetStorageCleanupReport]: () => storageCleanup.reports,
+        [WS_METHODS.serverInstallOrchestrationSkill]: () =>
+          installOrchestrationSkill().pipe(
+            Effect.provideService(FileSystem.FileSystem, skillFileSystem),
+            Effect.provideService(Path.Path, skillPath),
+          ),
         [WS_METHODS.serverGetSettings]: (_input) =>
           serverSettings.getSettings.pipe(Effect.map(ServerSettings.redactServerSettingsForClient)),
         [WS_METHODS.serverUpdateSettings]: ({ patch, providerInstanceMutation }) =>
@@ -2906,7 +2917,12 @@ const layerWsCoreRpc = (
               (unsubscribe) => Effect.sync(unsubscribe),
             ).pipe(Effect.catchCause((cause) => Queue.failCause(queue, cause))),
           ),
-        [WS_METHODS.terminalWrite]: (input) => terminalManager.write(input),
+        [WS_METHODS.terminalWrite]: (input) =>
+          // A person typing into a worker's terminal holds Amu's own typing back.
+          (Option.isNone(terminalWorkerHost)
+            ? Effect.void
+            : terminalWorkerHost.value.noteHumanInput(input.threadId, input.terminalId, input.data)
+          ).pipe(Effect.andThen(terminalManager.write(input))),
         [WS_METHODS.terminalResize]: (input) => terminalManager.resize(input),
         [WS_METHODS.terminalClear]: (input) => terminalManager.clear(input),
         [WS_METHODS.terminalRestart]: (input) => terminalManager.restart(input),

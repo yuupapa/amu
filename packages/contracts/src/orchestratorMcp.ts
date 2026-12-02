@@ -30,6 +30,7 @@ import {
   OrchestrationV2CreationSource,
   OrchestrationV2RunStatus,
   OrchestrationV2TurnItemStatus,
+  OrchestrationV2WorkerWorkspace,
 } from "./orchestrationV2.ts";
 import {
   ProviderOptionDescriptor,
@@ -190,6 +191,23 @@ export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
 });
 export type OrchestratorMcpDelegateTaskInput = typeof OrchestratorMcpDelegateTaskInput.Type;
 
+/** The worker_done report as task_status returns it. */
+export const OrchestratorMcpWorkerReport = Schema.Struct({
+  outcome: Schema.Literals(["succeeded", "failed"]),
+  summary: Schema.String,
+  filesModified: Schema.Array(Schema.String),
+  commits: Schema.Array(Schema.String),
+  reportPath: Schema.NullOr(Schema.String),
+  reportedAt: Schema.String,
+});
+export type OrchestratorMcpWorkerReport = typeof OrchestratorMcpWorkerReport.Type;
+
+export const OrchestratorMcpTaskWorker = Schema.Struct({
+  workspace: Schema.NullOr(OrchestrationV2WorkerWorkspace),
+  report: Schema.NullOr(OrchestratorMcpWorkerReport),
+});
+export type OrchestratorMcpTaskWorker = typeof OrchestratorMcpTaskWorker.Type;
+
 export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
   taskId: NodeId,
   childThreadId: ThreadId,
@@ -210,8 +228,167 @@ export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
     description:
       "True only on that mode=wait call when timeoutMs elapsed. The timeout does not cancel the child. Later task_status reads return false and use status for liveness.",
   }),
+  worker: Schema.optional(
+    OrchestratorMcpTaskWorker.annotate({
+      description:
+        "Present for tasks started with worker_start: the worker's worktree and, once sent, its worker_done report.",
+    }),
+  ),
 });
 export type OrchestratorMcpDelegateTaskResult = typeof OrchestratorMcpDelegateTaskResult.Type;
+
+const OrchestratorMcpWorkerText = Schema.String.check(Schema.isNonEmpty()).check(
+  Schema.isMaxLength(8_000),
+);
+const OrchestratorMcpWorkerPathList = Schema.Array(
+  Schema.String.check(Schema.isNonEmpty()).check(Schema.isMaxLength(1_000)),
+).check(Schema.isMaxLength(500));
+
+export const OrchestratorMcpWorkerStartInput = Schema.Struct({
+  task: OrchestratorMcpPrompt.annotate({
+    description:
+      "Self-contained task for one worker. The worker sees only this text plus the app's worker brief.",
+  }),
+  title: Schema.optional(OrchestratorMcpTitle),
+  target: Schema.optional(OrchestratorMcpTarget),
+  role: Schema.optional(OrchestratorMcpTaskRole),
+  workspace: Schema.optional(
+    Schema.Literals(["new", "current"]).annotate({
+      description:
+        "new (default): a git worktree on its own branch from this thread's committed HEAD, so the worker cannot disturb your checkout or other workers. current: share this thread's checkout; only for read-only work.",
+    }),
+  ),
+  clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
+});
+export type OrchestratorMcpWorkerStartInput = typeof OrchestratorMcpWorkerStartInput.Type;
+
+export const OrchestratorMcpWorkerDoneInput = Schema.Struct({
+  outcome: Schema.Literals(["succeeded", "failed"]).annotate({
+    description:
+      "failed only when you could not finish the task. Finished work with bad findings is still succeeded.",
+  }),
+  summary: OrchestratorMcpWorkerText.annotate({
+    description: "Three sentences: what you did, what you found, what is left.",
+  }),
+  filesModified: Schema.optional(OrchestratorMcpWorkerPathList),
+  commits: Schema.optional(OrchestratorMcpWorkerPathList),
+  reportPath: Schema.optional(
+    Schema.String.check(Schema.isNonEmpty()).check(Schema.isMaxLength(1_000)),
+  ),
+  clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
+});
+export type OrchestratorMcpWorkerDoneInput = typeof OrchestratorMcpWorkerDoneInput.Type;
+
+export const OrchestratorMcpWorkerDoneResult = Schema.Struct({
+  taskId: NodeId,
+  recorded: Schema.Boolean,
+});
+export type OrchestratorMcpWorkerDoneResult = typeof OrchestratorMcpWorkerDoneResult.Type;
+
+/** Sent by a terminal worker's idle hook (`t3 orch hook`), not by the model. */
+export const OrchestratorMcpWorkerIdleInput = Schema.Struct({
+  inputText: Schema.optional(
+    Schema.String.check(Schema.isMaxLength(20_000)).annotate({
+      description: "The input the CLI's finished turn answered, when its hook reports it.",
+    }),
+  ),
+});
+export type OrchestratorMcpWorkerIdleInput = typeof OrchestratorMcpWorkerIdleInput.Type;
+
+/** Answer to worker_idle. */
+export const OrchestratorMcpWorkerIdleResult = Schema.Struct({
+  /** Whether an Amu turn was open in the worker's terminal and has now ended. */
+  ended: Schema.Boolean,
+});
+export type OrchestratorMcpWorkerIdleResult = typeof OrchestratorMcpWorkerIdleResult.Type;
+
+const OrchestratorMcpMailboxText = Schema.String.check(Schema.isNonEmpty()).check(
+  Schema.isMaxLength(20_000),
+);
+
+export const OrchestratorMcpMailboxMessageId = Schema.String.check(Schema.isNonEmpty()).check(
+  Schema.isMaxLength(200),
+);
+
+export const OrchestratorMcpAgentSendInput = Schema.Struct({
+  to: Schema.optional(ThreadId).annotate({
+    description:
+      "Coordinator: the thread of one of your workers. Worker: omit it; workers can only write to their coordinator.",
+  }),
+  text: OrchestratorMcpMailboxText,
+  clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
+});
+export type OrchestratorMcpAgentSendInput = typeof OrchestratorMcpAgentSendInput.Type;
+
+export const OrchestratorMcpAgentSendResult = Schema.Struct({
+  messageId: OrchestratorMcpMailboxMessageId,
+  /** answered_waiting_ask: a blocked agent_ask took it directly; queued: the recipient is notified when idle. */
+  delivery: Schema.Literals(["answered_waiting_ask", "queued"]),
+});
+export type OrchestratorMcpAgentSendResult = typeof OrchestratorMcpAgentSendResult.Type;
+
+export const OrchestratorMcpAgentAskInput = Schema.Struct({
+  to: Schema.optional(ThreadId).annotate({
+    description:
+      "Coordinator: one of your workers' threads. Worker: omit it to ask your coordinator.",
+  }),
+  question: OrchestratorMcpMailboxText,
+  waitSeconds: Schema.optional(
+    Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 3_600 })).annotate({
+      description:
+        "How long to wait for the answer, 0 to 3600 seconds (default 600). Without an answer in time, the answer arrives later as a notification; check the mailbox then.",
+    }),
+  ),
+  clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
+});
+export type OrchestratorMcpAgentAskInput = typeof OrchestratorMcpAgentAskInput.Type;
+
+export const OrchestratorMcpAgentAskResult = Schema.Struct({
+  messageId: OrchestratorMcpMailboxMessageId,
+  status: Schema.Literals(["answered", "waiting"]),
+  answer: Schema.NullOr(Schema.String),
+});
+export type OrchestratorMcpAgentAskResult = typeof OrchestratorMcpAgentAskResult.Type;
+
+export const OrchestratorMcpAgentReplyInput = Schema.Struct({
+  messageId: OrchestratorMcpMailboxMessageId.annotate({
+    description: "The id of the question you answer, from mailbox_check.",
+  }),
+  text: OrchestratorMcpMailboxText,
+  clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
+});
+export type OrchestratorMcpAgentReplyInput = typeof OrchestratorMcpAgentReplyInput.Type;
+
+export const OrchestratorMcpMailboxCheckInput = Schema.Struct({
+  peek: Schema.optional(Schema.Boolean).annotate({
+    description:
+      "true: only count unread mail and leave it unread (for hooks). Read the mail itself with a normal mailbox_check.",
+  }),
+  clientRequestId: Schema.optional(OrchestratorMcpClientRequestId).annotate({
+    description: "A retry with the same id returns the same messages instead of an empty list.",
+  }),
+});
+export type OrchestratorMcpMailboxCheckInput = typeof OrchestratorMcpMailboxCheckInput.Type;
+
+export const OrchestratorMcpMailboxMessage = Schema.Struct({
+  messageId: OrchestratorMcpMailboxMessageId,
+  fromThreadId: ThreadId,
+  kind: Schema.Literals(["note", "question", "answer"]),
+  /** For an answer, the question it answers. */
+  replyTo: Schema.NullOr(OrchestratorMcpMailboxMessageId),
+  text: Schema.String,
+  sentAt: Schema.String,
+});
+export type OrchestratorMcpMailboxMessage = typeof OrchestratorMcpMailboxMessage.Type;
+
+export const OrchestratorMcpMailboxCheckResult = Schema.Struct({
+  messages: Schema.Array(OrchestratorMcpMailboxMessage),
+  /** More unread mail is waiting; call mailbox_check again after handling these. */
+  hasMore: Schema.Boolean,
+  /** peek only: how many messages are unread. */
+  unread: Schema.optional(Schema.Int),
+});
+export type OrchestratorMcpMailboxCheckResult = typeof OrchestratorMcpMailboxCheckResult.Type;
 
 export const OrchestratorMcpTaskStatusInput = Schema.Struct({
   taskId: NodeId,

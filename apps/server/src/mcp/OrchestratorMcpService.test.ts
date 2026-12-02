@@ -16,9 +16,14 @@ import {
   type ServerProvider,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
+import * as Fiber from "effect/Fiber";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import * as TestClock from "effect/testing/TestClock";
+import * as Duration from "effect/Duration";
 
 import {
   DispatchModeLimit,
@@ -35,6 +40,10 @@ import { buildUnavailableProviderSnapshot } from "../provider/unavailableProvide
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
+import * as WorkerWorkspace from "../orchestration-mailbox/WorkerWorkspace.ts";
+import * as TerminalWorkerHost from "../orchestration-mailbox/TerminalWorkerHost.ts";
+import * as MailboxStore from "../orchestration-mailbox/MailboxStore.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
 import { idleThreadProjection, liveThreadShell } from "./McpToolAccess.testkit.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
@@ -1113,6 +1122,532 @@ describe("OrchestratorMcpService provider resolution", () => {
           Effect.provide(OrchestratorMcpService.layer.pipe(Layer.provide(layerDependencies))),
         );
       }),
+  );
+
+  it.effect("starts a worker in its own worktree, capped at auto mode", () =>
+    Effect.gen(function* () {
+      const dispatched = yield* Ref.make<ReadonlyArray<unknown>>([]);
+      const provisioned = yield* Ref.make<ReadonlyArray<unknown>>([]);
+      const workspace = {
+        worktreePath: "/worktrees/repo/amu-worker-0123456789ab",
+        branch: "amu-worker/0123456789ab",
+        baseCommit: "abc123",
+        sourceHadUncommittedChanges: true,
+      };
+      const task = {
+        id: taskId,
+        threadId: parentThreadId,
+        runId: parentRunId,
+        parentNodeId,
+        origin: "app_owned",
+        createdBy: "agent",
+        driver: ProviderDriverKind.make("codex"),
+        providerInstanceId: codexInstanceId,
+        providerThreadId: null,
+        childThreadId,
+        nativeTaskRef: null,
+        prompt: "worker brief",
+        title: null,
+        model: "gpt-5.4",
+        worker: { workspace },
+        status: "running",
+        result: null,
+        startedAt: null,
+        completedAt: null,
+      };
+      let started = false;
+      const layerDependencies = Layer.mergeAll(
+        NodeServices.layer,
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          getThreadRecords: (threadId) =>
+            Effect.succeed(
+              threadId === parentThreadId
+                ? parentProjection(started ? [task] : [])
+                : childProjection,
+            ),
+          dispatch: (command) =>
+            Ref.update(dispatched, (commands) => [...commands, command]).pipe(
+              Effect.andThen(
+                Effect.sync(() => {
+                  started = true;
+                }),
+              ),
+              Effect.as({
+                sequence: 1,
+                storedEvents: [
+                  {
+                    sequence: 1,
+                    commandId: null,
+                    event: { type: "subagent.updated", payload: task },
+                  },
+                ],
+              } as never),
+            ),
+        }),
+        providerRegistryLayer([
+          providerSnapshot({
+            instanceId: codexInstanceId,
+            driver: ProviderDriverKind.make("codex"),
+            model: "gpt-5.4",
+          }),
+        ]),
+        adapterRegistryLayer([codexInstanceId]),
+        Layer.mock(ProjectService.ProjectService)({
+          getById: () =>
+            Effect.succeed(Option.some({ id: projectId, workspaceRoot: "/repo" } as never)),
+        }),
+        Layer.mock(SecretRequests.SecretRequests)({}),
+        Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+        Layer.succeed(
+          WorkerWorkspace.WorkerWorkspaceProvisioner,
+          WorkerWorkspace.WorkerWorkspaceProvisioner.of({
+            provision: (input) =>
+              Ref.update(provisioned, (calls) => [...calls, input]).pipe(
+                Effect.as({ workspace, created: true }),
+              ),
+            release: () => Effect.succeed(false),
+          }),
+        ),
+      );
+
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const result = yield* service.workerStart(scope, {
+          task: "Implement the parser.",
+          clientRequestId: "worker-start-1",
+        });
+        assert.deepEqual(result.worker, { workspace, report: null });
+
+        const [provision] = (yield* Ref.get(provisioned)) as ReadonlyArray<{
+          readonly projectRoot: string;
+          readonly sourceCwd: string;
+        }>;
+        assert.equal(provision?.projectRoot, "/repo");
+        assert.equal(provision?.sourceCwd, "/repo");
+
+        const [command] = (yield* Ref.get(dispatched)) as ReadonlyArray<{
+          readonly type: string;
+          readonly runtimeMode: string;
+          readonly task: string;
+          readonly completionWake: string;
+          readonly worker: { readonly workspace: unknown; readonly maxConcurrentWorkers: number };
+        }>;
+        assert.equal(command?.type, "delegated_task.request");
+        // The parent runs full-access; its worker must not.
+        assert.equal(command?.runtimeMode, "auto");
+        assert.equal(command?.completionWake, "always");
+        assert.deepEqual(command?.worker, {
+          workspace,
+          maxConcurrentWorkers: OrchestratorMcpService.DEFAULT_MAX_CONCURRENT_WORKERS,
+        });
+        assert.include(command?.task, "worker_done");
+        assert.include(command?.task, workspace.worktreePath);
+        assert.include(command?.task, "uncommitted changes");
+        assert.include(command?.task, "Implement the parser.");
+      }).pipe(Effect.provide(OrchestratorMcpService.layer.pipe(Layer.provide(layerDependencies))));
+    }),
+  );
+
+  it.effect("records worker_done only for the calling worker's own running task", () =>
+    Effect.gen(function* () {
+      const dispatched = yield* Ref.make<ReadonlyArray<unknown>>([]);
+      const workerTask = (status: string) => ({
+        id: taskId,
+        threadId: parentThreadId,
+        runId: parentRunId,
+        parentNodeId,
+        origin: "app_owned",
+        childThreadId,
+        worker: { workspace: null },
+        status,
+        updatedAt: DateTime.makeUnsafe("2026-12-02T10:00:00Z"),
+      });
+      let subagents: ReadonlyArray<unknown> = [workerTask("running")];
+      const layerDependencies = Layer.mergeAll(
+        NodeServices.layer,
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          getThreadShell: (threadId) =>
+            Effect.succeed(
+              (threadId === childThreadId
+                ? {
+                    id: childThreadId,
+                    lineage: { parentThreadId, relationshipToParent: "subagent" },
+                  }
+                : null) as never,
+            ),
+          getThreadRecords: () => Effect.succeed(parentProjection(subagents)),
+          dispatch: (command) =>
+            Ref.update(dispatched, (commands) => [...commands, command]).pipe(
+              Effect.as({ sequence: 1, storedEvents: [] } as never),
+            ),
+        }),
+        providerRegistryLayer([]),
+        adapterRegistryLayer([]),
+        Layer.mock(ProjectService.ProjectService)({}),
+        Layer.mock(SecretRequests.SecretRequests)({}),
+        Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+      );
+      const workerScope: McpInvocationScope = {
+        ...scope,
+        thread: { ...scope.thread!, threadId: childThreadId },
+        capabilities: new Set(["worker-mailbox"]),
+      };
+
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const report = {
+          outcome: "succeeded" as const,
+          summary: "  Added the parser. Tests pass. Docs remain.  ",
+          filesModified: ["src/parser.ts"],
+        };
+        assert.deepEqual(yield* service.workerDone(workerScope, report), {
+          taskId,
+          recorded: true,
+        });
+        const [command] = (yield* Ref.get(dispatched)) as ReadonlyArray<{
+          readonly type: string;
+          readonly parentThreadId: string;
+          readonly taskId: string;
+          readonly workerThreadId: string;
+          readonly report: { readonly summary: string; readonly commits: ReadonlyArray<string> };
+        }>;
+        assert.equal(command?.type, "delegated_task.worker-report");
+        assert.equal(command?.parentThreadId, parentThreadId);
+        assert.equal(command?.taskId, taskId);
+        assert.equal(command?.workerThreadId, childThreadId);
+        assert.equal(command?.report.summary, "Added the parser. Tests pass. Docs remain.");
+        assert.deepEqual(command?.report.commits, []);
+
+        // A coordinator credential cannot report as a worker.
+        const notWorker = yield* service.workerDone(scope, report).pipe(Effect.flip);
+        assert.equal(notWorker.code, "capability_denied");
+
+        // Once the task has ended there is nothing left to report.
+        subagents = [workerTask("completed")];
+        const ended = yield* service.workerDone(workerScope, report).pipe(Effect.flip);
+        assert.equal(ended.code, "invalid_request");
+        assert.equal((yield* Ref.get(dispatched)).length, 1);
+      }).pipe(Effect.provide(OrchestratorMcpService.layer.pipe(Layer.provide(layerDependencies))));
+    }),
+  );
+
+  it.effect("worker_idle ends only the calling worker's own terminal turn", () =>
+    Effect.gen(function* () {
+      const signalled = yield* Ref.make<ReadonlyArray<string>>([]);
+      const layerDependencies = Layer.mergeAll(
+        NodeServices.layer,
+        Layer.mock(ThreadManagementService.ThreadManagementService)({}),
+        providerRegistryLayer([]),
+        adapterRegistryLayer([]),
+        Layer.mock(ProjectService.ProjectService)({}),
+        Layer.mock(SecretRequests.SecretRequests)({}),
+        Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+        Layer.mock(TerminalWorkerHost.TerminalWorkerHost)({
+          signalIdle: (threadId) =>
+            Ref.update(signalled, (calls) => [...calls, threadId]).pipe(Effect.as(true)),
+        }),
+      );
+      const workerScope: McpInvocationScope = {
+        ...scope,
+        thread: { ...scope.thread!, threadId: childThreadId },
+        capabilities: new Set(["worker-mailbox"]),
+      };
+
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        assert.deepEqual(yield* service.workerIdle(workerScope), { ended: true });
+        assert.deepEqual(yield* Ref.get(signalled), [childThreadId]);
+        // A coordinator credential has no worker terminal to end.
+        const notWorker = yield* service.workerIdle(scope).pipe(Effect.flip);
+        assert.equal(notWorker.code, "capability_denied");
+        assert.equal((yield* Ref.get(signalled)).length, 1);
+      }).pipe(Effect.provide(OrchestratorMcpService.layer.pipe(Layer.provide(layerDependencies))));
+    }),
+  );
+
+  it.effect("connects a coordinator and its worker through the mailbox", () =>
+    Effect.gen(function* () {
+      const dispatched = yield* Ref.make<
+        ReadonlyArray<{
+          readonly threadId: string;
+          readonly messageId: string;
+          readonly creationSource: string;
+          readonly notification?: unknown;
+        }>
+      >([]);
+      const questionWoken = yield* Deferred.make<string>();
+      let askInFlight = false;
+      // Pointer turns the recipient has not started yet.
+      const queuedRuns: Array<{ userMessageId: string; status: string }> = [];
+      const otherThreadId = ThreadId.make("thread:mcp-providers-stranger");
+      const workerTask = {
+        id: taskId,
+        threadId: parentThreadId,
+        runId: parentRunId,
+        parentNodeId,
+        origin: "app_owned",
+        childThreadId,
+        worker: { workspace: null },
+        status: "running",
+        updatedAt: DateTime.makeUnsafe("2026-12-02T10:00:00Z"),
+      };
+      const layerDependencies = Layer.mergeAll(
+        NodeServices.layer,
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          getThreadShell: (threadId) =>
+            Effect.succeed(
+              (threadId === childThreadId
+                ? {
+                    id: childThreadId,
+                    lineage: { parentThreadId, relationshipToParent: "subagent" },
+                  }
+                : null) as never,
+            ),
+          getThreadRecords: () =>
+            Effect.succeed({
+              thread: { id: parentThreadId },
+              runs: queuedRuns,
+              contextTransfers: [],
+              subagents: [workerTask],
+            } as never),
+          dispatch: (command) =>
+            Effect.gen(function* () {
+              const message = command as unknown as {
+                readonly type: string;
+                readonly threadId: string;
+                readonly messageId: string;
+                readonly creationSource: string;
+                readonly notification?: unknown;
+              };
+              assert.equal(message.type, "message.dispatch");
+              queuedRuns.push({ userMessageId: message.messageId, status: "queued" });
+              yield* Ref.update(dispatched, (all) => [...all, message]);
+              if (askInFlight && message.threadId === parentThreadId) {
+                yield* Deferred.succeed(questionWoken, message.threadId);
+              }
+              return { sequence: 1, storedEvents: [] } as never;
+            }),
+        }),
+        providerRegistryLayer([]),
+        adapterRegistryLayer([]),
+        Layer.mock(ProjectService.ProjectService)({}),
+        Layer.mock(SecretRequests.SecretRequests)({}),
+        Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+        MailboxStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
+      );
+      const workerScope: McpInvocationScope = {
+        ...scope,
+        requestNamespace: "provider-session:mcp-providers-worker",
+        thread: { ...scope.thread!, threadId: childThreadId },
+        capabilities: new Set(["worker-mailbox"]),
+      };
+      const startPointerTurns = () => {
+        for (const run of queuedRuns) run.status = "completed";
+      };
+
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+
+        // A worker's note wakes its coordinator once; more mail rides the same pointer.
+        yield* service.agentSend(workerScope, { text: "Parser done; starting tests." });
+        yield* service.agentSend(workerScope, { text: "Tests are slow." });
+        const wakes = yield* Ref.get(dispatched);
+        assert.deepEqual(
+          wakes.map((wake) => wake.threadId),
+          [parentThreadId],
+        );
+
+        // Reading is idempotent per clientRequestId, then the box is empty.
+        const first = yield* service.mailboxCheck(scope, { clientRequestId: "check-1" });
+        assert.deepEqual(
+          first.messages.map((message) => [message.kind, message.fromThreadId, message.text]),
+          [
+            ["note", childThreadId, "Parser done; starting tests."],
+            ["note", childThreadId, "Tests are slow."],
+          ],
+        );
+        assert.deepEqual(yield* service.mailboxCheck(scope, { clientRequestId: "check-1" }), first);
+        assert.deepEqual((yield* service.mailboxCheck(scope, {})).messages, []);
+        startPointerTurns();
+
+        // Only lineage connects threads: no strangers, and workers write only upward.
+        const stranger = yield* service
+          .agentSend(scope, { to: otherThreadId, text: "hello" })
+          .pipe(Effect.flip);
+        assert.equal(stranger.code, "capability_denied");
+        const sideways = yield* service
+          .agentSend(workerScope, { to: otherThreadId, text: "hello" })
+          .pipe(Effect.flip);
+        assert.equal(sideways.code, "capability_denied");
+
+        // A blocked ask receives the coordinator's reply in the same call.
+        askInFlight = true;
+        const asking = yield* service
+          .agentAsk(workerScope, { question: "Keep the old API?", clientRequestId: "ask-1" })
+          .pipe(Effect.forkChild);
+        assert.equal(yield* Deferred.await(questionWoken), parentThreadId);
+        const [question] = (yield* service.mailboxCheck(scope, {})).messages;
+        assert.equal(question?.kind, "question");
+        const reply = yield* service.agentReply(scope, {
+          messageId: question!.messageId,
+          text: "Yes, keep it.",
+        });
+        assert.equal(reply.delivery, "answered_waiting_ask");
+        assert.deepEqual(yield* Fiber.join(asking), {
+          messageId: question!.messageId,
+          status: "answered",
+          answer: "Yes, keep it.",
+        });
+        // The answer was handed over directly, so it does not linger unread.
+        assert.deepEqual((yield* service.mailboxCheck(workerScope, {})).messages, []);
+        startPointerTurns();
+
+        // Without a waiting ask, the answer wakes the worker and a retry finds it.
+        const quick = yield* service.agentAsk(workerScope, {
+          question: "Which branch?",
+          waitSeconds: 0,
+          clientRequestId: "ask-2",
+        });
+        assert.equal(quick.status, "waiting");
+        const late = yield* service.agentReply(scope, {
+          messageId: quick.messageId,
+          text: "main",
+        });
+        assert.equal(late.delivery, "queued");
+        // A worker is woken through the tracked follow-up path, not a bare notification.
+        const workerWake = (yield* Ref.get(dispatched)).at(-1);
+        assert.equal(workerWake?.threadId, childThreadId);
+        assert.equal(workerWake?.creationSource, "mcp");
+        assert.isUndefined(workerWake?.notification);
+        assert.deepEqual(
+          yield* service.agentAsk(workerScope, {
+            question: "Which branch?",
+            waitSeconds: 0,
+            clientRequestId: "ask-2",
+          }),
+          { messageId: quick.messageId, status: "answered", answer: "main" },
+        );
+
+        // Only the thread a question was sent to can answer it.
+        const forged = yield* service
+          .agentReply(workerScope, { messageId: quick.messageId, text: "x" })
+          .pipe(Effect.flip);
+        assert.equal(forged.code, "invalid_request");
+
+        // One clientRequestId reused for another question never returns the first answer.
+        startPointerTurns();
+        const third = yield* service.agentAsk(workerScope, {
+          question: "And the tests?",
+          waitSeconds: 0,
+          clientRequestId: "ask-3",
+        });
+        const sameKey = yield* service.agentReply(scope, {
+          messageId: third.messageId,
+          text: "Run them all.",
+          clientRequestId: "reply-shared",
+        });
+        assert.equal(sameKey.delivery, "queued");
+        const reused = yield* service
+          .agentSend(workerScope, { text: "first", clientRequestId: "send-shared" })
+          .pipe(
+            Effect.andThen(
+              service.agentSend(workerScope, { text: "second", clientRequestId: "send-shared" }),
+            ),
+            Effect.flip,
+          );
+        assert.equal(reused.code, "invalid_request");
+
+        // An empty check stays empty on retry, even after new mail arrives.
+        yield* service.mailboxCheck(scope, {});
+        assert.deepEqual(yield* service.mailboxCheck(scope, { clientRequestId: "empty-1" }), {
+          messages: [],
+          hasMore: false,
+        });
+        startPointerTurns();
+        yield* service.agentSend(workerScope, { text: "late news" });
+        assert.deepEqual(yield* service.mailboxCheck(scope, { clientRequestId: "empty-1" }), {
+          messages: [],
+          hasMore: false,
+        });
+        assert.equal((yield* service.mailboxCheck(scope, {})).messages[0]?.text, "late news");
+      }).pipe(Effect.provide(OrchestratorMcpService.layer.pipe(Layer.provide(layerDependencies))));
+    }),
+  );
+
+  it.effect("retries a mailbox wake that failed to dispatch", () =>
+    Effect.gen(function* () {
+      let attempts = 0;
+      const delivered = yield* Ref.make<ReadonlyArray<string>>([]);
+      const layerDependencies = Layer.mergeAll(
+        NodeServices.layer,
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          getThreadShell: (threadId) =>
+            Effect.succeed(
+              (threadId === childThreadId
+                ? {
+                    id: childThreadId,
+                    lineage: { parentThreadId, relationshipToParent: "subagent" },
+                  }
+                : {
+                    id: threadId,
+                    lineage: { parentThreadId: null, relationshipToParent: null },
+                  }) as never,
+            ),
+          getThreadRecords: () =>
+            Effect.succeed({
+              thread: { id: parentThreadId },
+              runs: [],
+              contextTransfers: [],
+              subagents: [
+                {
+                  id: taskId,
+                  origin: "app_owned",
+                  childThreadId,
+                  worker: { workspace: null },
+                  status: "running",
+                },
+              ],
+            } as never),
+          dispatch: ((command: unknown) =>
+            Effect.suspend(() => {
+              attempts += 1;
+              // The first dispatch fails the way a restarting provider would.
+              if (attempts === 1) return Effect.fail({ _tag: "ProviderRestarting" });
+              const message = command as { readonly commandId: string };
+              return Ref.update(delivered, (all) => [...all, message.commandId]).pipe(
+                Effect.as({ sequence: 1, storedEvents: [] }),
+              );
+            })) as never,
+        }),
+        providerRegistryLayer([]),
+        adapterRegistryLayer([]),
+        Layer.mock(ProjectService.ProjectService)({}),
+        Layer.mock(SecretRequests.SecretRequests)({}),
+        Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+        MailboxStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
+      );
+      const workerScope: McpInvocationScope = {
+        ...scope,
+        requestNamespace: "provider-session:mcp-providers-worker",
+        thread: { ...scope.thread!, threadId: childThreadId },
+        capabilities: new Set(["worker-mailbox"]),
+      };
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        // The note is stored even though its wake could not be queued.
+        assert.equal(
+          (yield* service.agentSend(workerScope, { text: "Blocked on review." })).delivery,
+          "queued",
+        );
+        assert.deepEqual(yield* Ref.get(delivered), []);
+        yield* TestClock.adjust(Duration.seconds(61));
+        const [commandId] = yield* Ref.get(delivered);
+        assert.include(commandId, "command:mailbox-wake:");
+        // Already covered: later passes do not wake again for the same mail.
+        yield* TestClock.adjust(Duration.seconds(61));
+        assert.equal((yield* Ref.get(delivered)).length, 1);
+      }).pipe(Effect.provide(OrchestratorMcpService.layer.pipe(Layer.provide(layerDependencies))));
+    }),
   );
 
   it.effect("resolves a driverKind target to a capable Antigravity instance", () =>

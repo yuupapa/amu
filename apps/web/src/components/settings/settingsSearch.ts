@@ -22,6 +22,7 @@ export type SettingsPath =
   | "/settings/providers"
   | "/settings/integrations"
   | "/settings/scheduled-tasks"
+  | "/settings/orchestration"
   | "/settings/source-control"
   | "/settings/storage"
   | "/settings/connections"
@@ -100,6 +101,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/providers": "Providers",
   "/settings/integrations": "Integrations",
   "/settings/scheduled-tasks": "Scheduled Tasks",
+  "/settings/orchestration": "Orchestration",
   "/settings/source-control": "Source Control",
   "/settings/storage": "Storage",
   "/settings/connections": "Connections",
@@ -139,6 +141,48 @@ const KEYBINDING_SEARCH_ITEMS = STATIC_KEYBINDING_COMMANDS.toSorted((left, right
  * that may not be mounted point at their nearest stable section instead.
  */
 export const SETTINGS_SEARCH_ITEMS = [
+  {
+    id: "orchestration-worker-model",
+    title: "Default worker CLI",
+    to: "/settings/orchestration",
+    searchTerms: ["worker bot agent cli model codex claude orchestration coordinator worker_start"],
+  },
+  {
+    id: "orchestration-role-models",
+    title: "CLI per role",
+    to: "/settings/orchestration",
+    searchTerms: ["worker role reviewer implementer cli model orchestration"],
+  },
+  {
+    id: "orchestration-launch-mode",
+    title: "Worker launch mode",
+    to: "/settings/orchestration",
+    searchTerms: ["worker terminal app chat launch mode orchestration"],
+  },
+  {
+    id: "orchestration-max-workers",
+    title: "Workers at once",
+    to: "/settings/orchestration",
+    searchTerms: ["worker limit concurrent parallel maximum orchestration"],
+  },
+  {
+    id: "orchestration-nested-workers",
+    title: "Workers may start workers",
+    to: "/settings/orchestration",
+    searchTerms: ["nested worker sub worker orchestration"],
+  },
+  {
+    id: "orchestration-close-terminals",
+    title: "Close finished worker terminals",
+    to: "/settings/orchestration",
+    searchTerms: ["worker terminal close finished orchestration"],
+  },
+  {
+    id: "orchestration-install-skill",
+    title: "Install orchestration skill",
+    to: "/settings/orchestration",
+    searchTerms: ["skill SKILL.md claude codex agents orchestration install"],
+  },
   {
     id: "storage-worktree-keep-when",
     targetId: "storage-worktrees",
@@ -1007,6 +1051,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/storage": "project-defaults",
   "/settings/connections": "connections",
   "/settings/scheduled-tasks": null,
+  "/settings/orchestration": "environment-defaults",
   "/settings/archived": "project-defaults",
 };
 
