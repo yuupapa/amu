@@ -245,31 +245,37 @@ export function makeAmuReleaseUpdater(
     if (ready === null) throw userFacing("No downloaded update is ready to install.");
     if (installedAppPath === null) throw userFacing("Amu is not running from an app bundle.");
     const scriptPath = NodePath.join(options.updatesDir, "install-update.sh");
+    const logPath = NodePath.join(options.updatesDir, "install.log");
     fs.writeFileSync(scriptPath, AMU_INSTALL_SCRIPT, { mode: 0o700 });
-    const child = NodeChildProcess.spawn("/bin/bash", [scriptPath], {
-      detached: true,
-      stdio: "ignore",
-      env: {
-        ...amuInstallEnvironment({
-          appPid: process.pid,
-          appBundlePath: installedAppPath,
-          stagingDir: ready.stagingDir,
-          stagedAppPath: ready.stagedAppPath,
-          updatesDir: options.updatesDir,
-          logPath: NodePath.join(options.updatesDir, "install.log"),
-          version: ready.manifest.version,
-          oldVersion: options.appVersion,
-          port: options.port,
-          stateDir: options.stateDir,
-        }),
-        // Test hooks: how to reopen Amu and how long to wait for it.
-        ...(process.env.AMU_INSTALL_OPEN ? { AMU_OPEN: process.env.AMU_INSTALL_OPEN } : {}),
-        ...(process.env.AMU_INSTALL_HEALTH_TIMEOUT
-          ? { AMU_HEALTH_TIMEOUT: process.env.AMU_INSTALL_HEALTH_TIMEOUT }
-          : {}),
-      },
-    });
-    child.unref();
+    const logFd = fs.openSync(logPath, "a");
+    try {
+      const child = NodeChildProcess.spawn("/bin/bash", [scriptPath], {
+        detached: true,
+        stdio: ["ignore", logFd, logFd],
+        env: {
+          ...amuInstallEnvironment({
+            appPid: process.pid,
+            appBundlePath: installedAppPath,
+            stagingDir: ready.stagingDir,
+            stagedAppPath: ready.stagedAppPath,
+            updatesDir: options.updatesDir,
+            logPath,
+            version: ready.manifest.version,
+            oldVersion: options.appVersion,
+            port: options.port,
+            stateDir: options.stateDir,
+          }),
+          // Test hooks: how to reopen Amu and how long to wait for it.
+          ...(process.env.AMU_INSTALL_OPEN ? { AMU_OPEN: process.env.AMU_INSTALL_OPEN } : {}),
+          ...(process.env.AMU_INSTALL_HEALTH_TIMEOUT
+            ? { AMU_HEALTH_TIMEOUT: process.env.AMU_INSTALL_HEALTH_TIMEOUT }
+            : {}),
+        },
+      });
+      child.unref();
+    } finally {
+      fs.closeSync(logFd);
+    }
     options.quitApp();
   };
 

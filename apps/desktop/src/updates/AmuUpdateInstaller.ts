@@ -1,3 +1,6 @@
+// @effect-diagnostics nodeBuiltinImport:off - Resolves the default HOME for the detached installer env.
+import * as NodeOS from "node:os";
+
 // The installer runs as a detached shell process after Amu quits, because a
 // running app cannot replace itself. It swaps the installed Amu.app for the
 // staged one as a whole bundle, never touching a file inside either, so both
@@ -23,6 +26,8 @@
 export const AMU_INSTALL_SCRIPT = `#!/bin/bash
 set -u
 PATH=/usr/bin:/bin:/usr/sbin:/sbin
+HOME="\${HOME:-\$(eval echo ~)}"
+export HOME
 log() { printf '%s %s\\n' "$(date '+%Y-%m-%dT%H:%M:%S')" "$*" >> "$AMU_LOG"; }
 
 case "$AMU_APP" in /*.app) ;; *) log "refusing app path: $AMU_APP"; exit 2 ;; esac
@@ -280,7 +285,7 @@ if [ -f "$JOURNAL" ]; then
   launch
   exit 1
 fi
-if ! wait_port_free 60; then log "port $AMU_PORT is still in use; update skipped"; launch; exit 1; fi
+if ! wait_port_free 60; then log "port \${AMU_PORT:-} is still in use; update skipped"; launch; exit 1; fi
 
 # Leftovers of an earlier, finished run. Amu was just running, so the
 # installed bundle works. A leftover that cannot be removed would block a rename.
@@ -355,10 +360,14 @@ export interface AmuInstallInput {
   readonly port: string | undefined;
   /** The server's state folder, where the backend writes server-runtime.json. */
   readonly stateDir?: string | undefined;
+  /** User home directory (for ~/Library/LaunchAgents and codesign/open). */
+  readonly homeDir?: string | undefined;
 }
 
 export function amuInstallEnvironment(input: AmuInstallInput): Record<string, string> {
   return {
+    HOME: input.homeDir ?? process.env.HOME ?? NodeOS.homedir(),
+    ...(process.env.TMPDIR ? { TMPDIR: process.env.TMPDIR } : {}),
     AMU_PID: String(input.appPid),
     AMU_APP: input.appBundlePath,
     AMU_STAGING: input.stagingDir,

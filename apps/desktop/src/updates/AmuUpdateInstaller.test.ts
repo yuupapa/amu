@@ -471,6 +471,42 @@ describe.skipIf(!isMac)("Amu update installer", () => {
     expect(result.status).toBe(2);
     expect(buildAt(app)).toBe("old");
   });
+
+  it("resolves the default watchdog plist under HOME when AMU_WATCH_PLIST is unset", () => {
+    const fakeHome = NodePath.join(root, "fake-home");
+    NodeFS.mkdirSync(fakeHome, { recursive: true });
+    const scriptPath = writeScript();
+    const quitPid = NodeChildProcess.spawnSync("/usr/bin/true").pid ?? 999_999;
+    const env = {
+      ...amuInstallEnvironment({
+        appPid: quitPid,
+        appBundlePath: app,
+        stagingDir: staging,
+        stagedAppPath: stagedApp,
+        updatesDir: updates,
+        logPath: NodePath.join(updates, "install.log"),
+        version: "0.0.45",
+        oldVersion: "0.0.44",
+        port: undefined,
+        homeDir: fakeHome,
+      }),
+      AMU_LAUNCHCTL: launchctl,
+      AMU_CODESIGN: "/usr/bin/true",
+      AMU_OPEN: writeLauncher(),
+      AMU_HEALTH_TIMEOUT: "10",
+    };
+    const result = NodeChildProcess.spawnSync("/bin/bash", [scriptPath], {
+      env,
+      timeout: 30_000,
+    });
+
+    expect(result.status).toBe(0);
+    expect(buildAt(app)).toBe("new");
+    expect(
+      launchctlCalls().some((line) => line.includes(`${fakeHome}/Library/LaunchAgents/`)),
+    ).toBe(true);
+    expect(read(NodePath.join(updates, "install.log"))).toContain("Amu 0.0.45 is running");
+  });
 });
 
 describe("appBundleFromExecutable", () => {
