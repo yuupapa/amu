@@ -17,14 +17,12 @@ import {
 } from "./AmuUpdateFeed.ts";
 
 const manifest: AmuUpdateManifest = {
-  schema: 1,
+  schema: 2,
   version: "0.0.45",
   platform: "darwin",
   arch: "arm64",
-  electronVersion: "44.4.2",
-  payload: { url: "https://example.test/p.zip", sha256: "a".repeat(64), size: 10 },
-  asarIntegrityHash: "b".repeat(64),
-  replace: ["app.asar", "app.asar.unpacked"],
+  bundleIdentifier: "local.amu.desktop",
+  archive: { url: "https://example.test/Amu.zip", sha256: "a".repeat(64), size: 10 },
 };
 
 describe("isNewerAmuVersion", () => {
@@ -44,39 +42,52 @@ describe("isNewerAmuVersion", () => {
 });
 
 describe("amuUpdateIncompatibility", () => {
-  it("accepts the same Electron and CPU", () => {
+  it("accepts the same CPU and app", () => {
     expect(
-      amuUpdateIncompatibility(manifest, { electronVersion: "44.4.2", arch: "arm64" }),
+      amuUpdateIncompatibility(manifest, { arch: "arm64", bundleIdentifier: "local.amu.desktop" }),
     ).toBeNull();
   });
 
-  it("asks for a full replacement when Electron changed", () => {
+  it("accepts a new Electron, since the whole app is replaced", () => {
     expect(
-      amuUpdateIncompatibility(manifest, { electronVersion: "44.5.0", arch: "arm64" }),
-    ).toContain("replace Amu.app");
-  });
-
-  it("refuses a manifest that lists a file twice", () => {
-    expect(
-      amuUpdateIncompatibility(
-        { ...manifest, replace: ["app.asar", "app.asar"] },
-        { electronVersion: "44.4.2", arch: "arm64" },
-      ),
-    ).toContain("twice");
+      amuUpdateIncompatibility(manifest, { arch: "arm64", bundleIdentifier: null }),
+    ).toBeNull();
   });
 
   it("refuses another CPU", () => {
     expect(
-      amuUpdateIncompatibility(manifest, { electronVersion: "44.4.2", arch: "x64" }),
+      amuUpdateIncompatibility(manifest, { arch: "x64", bundleIdentifier: "local.amu.desktop" }),
     ).toContain("arm64");
+  });
+
+  it("refuses another app", () => {
+    expect(
+      amuUpdateIncompatibility(manifest, { arch: "arm64", bundleIdentifier: "com.example.other" }),
+    ).toContain("different app");
   });
 });
 
 describe("decodeAmuUpdateManifest", () => {
-  effectIt.effect("rejects a manifest that would replace anything but the app code", () =>
+  effectIt.effect("reads a whole-app manifest", () =>
+    Effect.gen(function* () {
+      const decoded = yield* decodeAmuUpdateManifest(manifest);
+      expect(decoded.archive.url).toBe(manifest.archive.url);
+    }),
+  );
+
+  effectIt.effect("rejects the old in-place manifest, which broke the signature", () =>
     Effect.gen(function* () {
       const exit = yield* Effect.exit(
-        decodeAmuUpdateManifest({ ...manifest, replace: ["app.asar", "amu-local.json"] }),
+        decodeAmuUpdateManifest({
+          schema: 1,
+          version: "0.0.45",
+          platform: "darwin",
+          arch: "arm64",
+          electronVersion: "44.4.2",
+          payload: { url: "https://example.test/p.zip", sha256: "a".repeat(64), size: 10 },
+          asarIntegrityHash: "b".repeat(64),
+          replace: ["app.asar"],
+        }),
       );
       expect(Exit.isFailure(exit)).toBe(true);
     }),
@@ -94,7 +105,10 @@ describe("decodeAmuUpdateManifest", () => {
   effectIt.effect("rejects a malformed hash", () =>
     Effect.gen(function* () {
       const exit = yield* Effect.exit(
-        decodeAmuUpdateManifest({ ...manifest, asarIntegrityHash: "../../etc" }),
+        decodeAmuUpdateManifest({
+          ...manifest,
+          archive: { ...manifest.archive, sha256: "../../etc" },
+        }),
       );
       expect(Exit.isFailure(exit)).toBe(true);
     }),
@@ -115,6 +129,6 @@ it("matches the rollback text the web notice looks for", () => {
 
 it("reads the newest release of yuupapa/amu", () => {
   expect(defaultAmuUpdateManifestUrl("arm64")).toBe(
-    "https://github.com/yuupapa/amu/releases/latest/download/amu-update-darwin-arm64.json",
+    "https://github.com/yuupapa/amu/releases/latest/download/amu-app-darwin-arm64.json",
   );
 });

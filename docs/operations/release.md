@@ -461,11 +461,13 @@ blockmaps, with a 60 MB maximum for a representative sidecar-to-sidecar update.
 
 ## Amu releases (yuupapa/amu)
 
-Mac releases currently require `--full-install-only`: replace the app with the verified full archive. The published Mac feed stays on the previous version so older clients cannot perform a signature-breaking partial update. Windows updates continue normally. Do not re-enable partial updates until both update and rollback preserve valid bundle signatures.
+Mac の更新は、署名済みの Amu.app を丸ごと入れ替えます（0.0.82 から）。リリースには `Amu-<版>-mac-arm64.zip` と、その zip を指すマニフェスト `amu-app-darwin-arm64.json`（schema 2）を付けます。アプリはこの zip を取り、ハッシュ・版・バンドル ID・`codesign --verify --deep --strict` を確かめてから、インストール先の隣にコピーして 2 回の名前の変更で入れ替えます。バンドルの中のファイルは書き換えないので、新旧どちらのアプリも署名が有効なままです。インストールだけが持つ Resources のファイル（amu-local.json など）は新しいアプリにコピーし、外側のバンドルだけ ad hoc で署名し直します。
+
+0.0.81 までの Amu は `amu-update-darwin-arm64.json`（schema 1、バンドル内のファイルを差し替える方式で署名が壊れる）を読みます。このフィードは 0.0.71 のまま固定し、スクリプトが毎回前のリリースから引き継ぎます。0.0.72〜0.0.81 の Mac は、一度だけ ZIP で手動で入れ替えると、以後はアプリ内の「更新」で上がります。
 
 Amu は上の Release ワークフローを使いません。Mac で `node scripts/amu-release.mjs --notes-file <notes.md> --publish` を実行します。
 
-1. スクリプトが Mac 版をビルドし、更新用の zip とマニフェストを付けた下書きのリリースを作ります。
+1. スクリプトが Mac 版をビルドし、アプリの zip と更新用マニフェスト（新旧 2 つ）を付けた下書きのリリースを作ります。
 2. 続けて `.github/workflows/amu-windows-release.yml` を起動します。このワークフローは同じコミットから Windows x64 のインストーラーをビルドし、`Amu-<版>-x64.exe`、その `.blockmap`、`latest.yml` を下書きに追加してからリリースを公開します。
 3. 公開されるまで、Mac と Windows のどちらの Amu にも新しい版は届きません。Windows の更新は electron-updater が `latest.yml` を読むので、インストーラーより先にリリースが公開されると、Windows の Amu が更新の確認に失敗します。
 

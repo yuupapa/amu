@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalFetch:off globalTimers:off - Streams the update zip and starts the detached installer behind electron-updater's promise-shaped interface.
+// @effect-diagnostics nodeBuiltinImport:off globalFetch:off globalTimers:off - Streams the app zip, checks its signature and starts the detached installer behind electron-updater's promise-shaped interface.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -35,7 +35,7 @@ import {
 // Stands in for electron-updater on Amu.app (design: AmuUpdateFeed.ts). It
 // speaks the same events, so DesktopUpdates and the sidebar update button
 // work unchanged: check → "update-available", download → "update-downloaded",
-// quitAndInstall → the detached installer swaps app.asar and reopens Amu.
+// quitAndInstall → the detached installer swaps the whole Amu.app and reopens it.
 
 const FETCH_TIMEOUT_MS = 30_000;
 const DOWNLOAD_IDLE_TIMEOUT_MS = 60_000;
@@ -44,7 +44,7 @@ const execFile = NodeUtil.promisify(NodeChildProcess.execFile);
 type Listener = (...args: Array<unknown>) => void;
 
 // Electron's fs reads any "*.asar" path as a folder inside the archive. The
-// staged app.asar is a plain file to this code, so use the unpatched fs.
+// staged bundle holds a plain app.asar file, so use the unpatched fs.
 const fs: typeof NodeFS = (() => {
   if (!process.versions.electron) return NodeFS;
   try {
@@ -65,23 +65,23 @@ const detailFor = (cause: unknown, fallback: string) =>
 interface Prepared {
   readonly manifest: AmuUpdateManifest;
   readonly stagingDir: string;
-  readonly asarIntegrityHash: string;
+  readonly stagedAppPath: string;
 }
 
-/** SHA-256 of the asar header string; Electron's ElectronAsarIntegrity value. */
-export async function asarHeaderHash(asarPath: string): Promise<string> {
-  const handle = await NodeFSP.open(asarPath, "r");
+const PLIST_BUDDY = "/usr/libexec/PlistBuddy";
+
+async function plistValue(plistPath: string, key: string): Promise<string | null> {
   try {
-    const head = Buffer.alloc(16);
-    await handle.read(head, 0, 16, 0);
-    const length = head.readUInt32LE(12);
-    if (length <= 0 || length > 256 * 1024 * 1024) throw new Error("app.asar has no valid header.");
-    const header = Buffer.alloc(length);
-    await handle.read(header, 0, length, 16);
-    return NodeCrypto.createHash("sha256").update(header.toString("utf8")).digest("hex");
-  } finally {
-    await handle.close();
+    const { stdout } = await execFile(PLIST_BUDDY, ["-c", `Print :${key}`, plistPath]);
+    return stdout.trim();
+  } catch {
+    return null;
   }
+}
+
+/** CFBundleIdentifier of an app bundle, or null when it cannot be read. */
+export async function bundleIdentifier(appBundlePath: string): Promise<string | null> {
+  return plistValue(NodePath.join(appBundlePath, "Contents/Info.plist"), "CFBundleIdentifier");
 }
 
 /** Runs `use` with a signal that aborts when no progress was reported for `idleMs`. */
@@ -112,12 +112,13 @@ export interface AmuReleaseUpdaterOptions {
   readonly updatesDir: string;
   readonly appVersion: string;
   readonly arch: string;
-  readonly electronVersion: string;
   readonly executablePath: string;
   readonly port: string | undefined;
   /** The server's state folder, so the installer can find the new backend's port. */
   readonly stateDir?: string | undefined;
   readonly quitApp: () => void;
+  /** Test hook: the codesign binary. */
+  readonly codesign?: string;
 }
 
 export function makeAmuReleaseUpdater(
@@ -127,6 +128,8 @@ export function makeAmuReleaseUpdater(
   const emit = (eventName: string, ...args: Array<unknown>) => {
     for (const listener of listeners.get(eventName) ?? []) listener(...args);
   };
+  const codesign = options.codesign ?? "/usr/bin/codesign";
+  const installedAppPath = appBundleFromExecutable(options.executablePath);
   let available: AmuUpdateManifest | null = null;
   let prepared: Prepared | null = null;
 
@@ -159,7 +162,7 @@ export function makeAmuReleaseUpdater(
     }
     const incompatibility = amuUpdateIncompatibility(manifest, {
       arch: options.arch,
-      electronVersion: options.electronVersion,
+      bundleIdentifier: installedAppPath === null ? null : await bundleIdentifier(installedAppPath),
     });
     if (incompatibility !== null) throw userFacing(incompatibility);
     available = manifest;
@@ -170,7 +173,7 @@ export function makeAmuReleaseUpdater(
     const manifest = available;
     if (manifest === null) throw userFacing("No update is available to download.");
     const versionDir = NodePath.join(options.updatesDir, manifest.version);
-    const zipPath = NodePath.join(versionDir, "payload.zip");
+    const zipPath = NodePath.join(versionDir, "app.zip");
     const stagingDir = NodePath.join(versionDir, "staging");
     await NodeFSP.rm(versionDir, { recursive: true, force: true });
     await NodeFSP.mkdir(versionDir, { recursive: true });
@@ -181,7 +184,7 @@ export function makeAmuReleaseUpdater(
     // A stalled connection aborts after a minute without data; disk errors
     // (a full disk) reject the pipeline instead of escaping as events.
     await withIdleTimeout(DOWNLOAD_IDLE_TIMEOUT_MS, async (signal, progress) => {
-      const response = await fetch(manifest.payload.url, { signal, redirect: "follow" });
+      const response = await fetch(manifest.archive.url, { signal, redirect: "follow" });
       if (!response.ok || response.body === null) {
         throw userFacing(`The update download answered ${response.status}.`);
       }
@@ -189,12 +192,12 @@ export function makeAmuReleaseUpdater(
         transform(chunk: Buffer, _encoding, callback) {
           progress();
           received += chunk.byteLength;
-          if (received > manifest.payload.size) {
+          if (received > manifest.archive.size) {
             callback(userFacing("The downloaded update is damaged. Try again."));
             return;
           }
           hash.update(chunk);
-          const percent = Math.min(100, Math.floor((received / manifest.payload.size) * 100));
+          const percent = Math.min(100, Math.floor((received / manifest.archive.size) * 100));
           if (percent !== lastPercent) {
             lastPercent = percent;
             emit("download-progress", { percent });
@@ -209,29 +212,38 @@ export function makeAmuReleaseUpdater(
         { signal },
       );
     });
-    if (received !== manifest.payload.size || hash.digest("hex") !== manifest.payload.sha256) {
+    if (received !== manifest.archive.size || hash.digest("hex") !== manifest.archive.sha256) {
       throw userFacing("The downloaded update is damaged. Try again.");
     }
 
     await NodeFSP.mkdir(stagingDir, { recursive: true });
     await execFile("/usr/bin/ditto", ["-x", "-k", zipPath, stagingDir]);
-    for (const item of manifest.replace) {
-      await NodeFSP.access(NodePath.join(stagingDir, item));
-    }
-    const asarIntegrityHash = await asarHeaderHash(NodePath.join(stagingDir, "app.asar"));
-    if (asarIntegrityHash !== manifest.asarIntegrityHash) {
+    await NodeFSP.rm(zipPath, { force: true });
+    const apps = (await NodeFSP.readdir(stagingDir)).filter((name) => name.endsWith(".app"));
+    if (apps.length !== 1) throw userFacing("The downloaded update does not match its release.");
+    const stagedAppPath = NodePath.join(stagingDir, apps[0]!);
+    const infoPlist = NodePath.join(stagedAppPath, "Contents/Info.plist");
+    if (
+      (await plistValue(infoPlist, "CFBundleIdentifier")) !== manifest.bundleIdentifier ||
+      (await plistValue(infoPlist, "CFBundleShortVersionString")) !== manifest.version
+    ) {
       throw userFacing("The downloaded update does not match its release.");
     }
-    await NodeFSP.rm(zipPath, { force: true });
-    prepared = { manifest, stagingDir, asarIntegrityHash };
+    const invalidSignature = () =>
+      userFacing("The downloaded Amu's signature is not valid, so it was not installed.");
+    // The installer brings over this install's own files after Amu quits,
+    // signs the outer bundle again and checks it once more.
+    await execFile(codesign, ["--verify", "--deep", "--strict", stagedAppPath]).catch(() => {
+      throw invalidSignature();
+    });
+    prepared = { manifest, stagingDir, stagedAppPath };
     emit("update-downloaded", { version: manifest.version, releaseNotes: manifest.releaseNotes });
   };
 
   const install = () => {
     const ready = prepared;
     if (ready === null) throw userFacing("No downloaded update is ready to install.");
-    const appBundlePath = appBundleFromExecutable(options.executablePath);
-    if (appBundlePath === null) throw userFacing("Amu is not running from an app bundle.");
+    if (installedAppPath === null) throw userFacing("Amu is not running from an app bundle.");
     const scriptPath = NodePath.join(options.updatesDir, "install-update.sh");
     fs.writeFileSync(scriptPath, AMU_INSTALL_SCRIPT, { mode: 0o700 });
     const child = NodeChildProcess.spawn("/bin/bash", [scriptPath], {
@@ -240,14 +252,13 @@ export function makeAmuReleaseUpdater(
       env: {
         ...amuInstallEnvironment({
           appPid: process.pid,
-          appBundlePath,
+          appBundlePath: installedAppPath,
           stagingDir: ready.stagingDir,
+          stagedAppPath: ready.stagedAppPath,
           updatesDir: options.updatesDir,
           logPath: NodePath.join(options.updatesDir, "install.log"),
           version: ready.manifest.version,
           oldVersion: options.appVersion,
-          asarIntegrityHash: ready.asarIntegrityHash,
-          replace: ready.manifest.replace,
           port: options.port,
           stateDir: options.stateDir,
         }),
@@ -350,7 +361,6 @@ export const layer = Layer.effect(
           updatesDir,
           appVersion: environment.appVersion,
           arch: environment.processArch,
-          electronVersion: process.versions.electron ?? "",
           executablePath: process.execPath,
           port: process.env.T3CODE_PORT,
           stateDir: environment.stateDir,

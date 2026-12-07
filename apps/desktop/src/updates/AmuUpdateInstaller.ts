@@ -1,16 +1,23 @@
-import { AMU_REPLACEABLE_RESOURCES } from "./AmuUpdateFeed.ts";
-
 // The installer runs as a detached shell process after Amu quits, because a
-// running app cannot replace its own app.asar. It copies the staged files and
-// an edited Info.plist into the bundle under temporary names, then swaps them
-// in by renames inside the bundle, so no file is ever half copied and the
-// swap itself takes milliseconds. It opens Amu again; when the new Amu does
-// not come up, it renames the old files back and opens the old one.
+// running app cannot replace itself. It swaps the installed Amu.app for the
+// staged one as a whole bundle, never touching a file inside either, so both
+// keep their valid signatures. The new bundle is first copied next to the
+// installed one (same folder, so the swap is two renames that cannot leave
+// half a bundle). Files only this install has in Contents/Resources
+// (amu-local.json, tooling/) are copied into it as they are now, after Amu
+// quit, and only then is the outer bundle signed again ad hoc and checked:
+//
+//   Amu.app → .amu-old-Amu.app,  .amu-new-Amu.app → Amu.app
+//
+// It opens Amu again; when the new Amu does not come up, it renames the old
+// bundle back and opens it.
 //
 // A journal outside the bundle records how far the swap got, and a watchdog
-// job in launchd (loaded from the updates folder, gone after a restart) runs
-// this same script with AMU_MODE=recover if the installer dies on the way: it
-// restores the old files or finishes the health check the installer began.
+// job in launchd runs this same script with AMU_MODE=recover if the installer
+// dies on the way: it restores the old bundle or finishes the health check the
+// installer began. The job sits in ~/Library/LaunchAgents with RunAtLoad
+// while the swap is open, so a restart between the two renames still finds
+// it at the next login; it removes itself when the update is done.
 // Inputs come only through AMU_* environment variables.
 
 export const AMU_INSTALL_SCRIPT = `#!/bin/bash
@@ -19,25 +26,21 @@ PATH=/usr/bin:/bin:/usr/sbin:/sbin
 log() { printf '%s %s\\n' "$(date '+%Y-%m-%dT%H:%M:%S')" "$*" >> "$AMU_LOG"; }
 
 case "$AMU_APP" in /*.app) ;; *) log "refusing app path: $AMU_APP"; exit 2 ;; esac
-SEEN=" "
-for item in $AMU_REPLACE; do
-  case "$item" in ${AMU_REPLACEABLE_RESOURCES.join("|")}) ;; *) log "refusing item: $item"; exit 2 ;; esac
-  case "$SEEN" in *" $item "*) log "refusing duplicate item: $item"; exit 2 ;; esac
-  SEEN="$SEEN$item "
-done
-case "$AMU_ASAR_HASH" in *[!0-9a-f]*|"") log "refusing asar hash"; exit 2 ;; esac
+case "$AMU_STAGING" in /*) ;; *) log "refusing staging path: $AMU_STAGING"; exit 2 ;; esac
+case "$AMU_STAGED_APP" in "$AMU_STAGING"/*.app) ;; *) log "refusing staged app: $AMU_STAGED_APP"; exit 2 ;; esac
 case "$AMU_VERSION" in *[!0-9.]*|"") log "refusing version: $AMU_VERSION"; exit 2 ;; esac
 MODE="\${AMU_MODE:-install}"
 case "$MODE" in install|recover) ;; *) log "refusing mode: $MODE"; exit 2 ;; esac
 
+PARENT="$(dirname "$AMU_APP")"
+NAME="$(basename "$AMU_APP")"
+NEW="$PARENT/.amu-new-$NAME"
+OLD="$PARENT/.amu-old-$NAME"
+FAILED="$PARENT/.amu-failed-$NAME"
 CONTENTS="$AMU_APP/Contents"
-RES="$CONTENTS/Resources"
-PLIST="$CONTENTS/Info.plist"
-SAVED_PLIST="$CONTENTS/.amu-old-Info.plist"
-NEW_PLIST="$CONTENTS/.amu-new-Info.plist"
-PB=/usr/libexec/PlistBuddy
 OPEN="\${AMU_OPEN:-/usr/bin/open}"
 LAUNCHCTL="\${AMU_LAUNCHCTL:-/bin/launchctl}"
+CODESIGN="\${AMU_CODESIGN:-/usr/bin/codesign}"
 HEALTH_TIMEOUT="\${AMU_HEALTH_TIMEOUT:-180}"
 WATCH_INTERVAL="\${AMU_WATCH_INTERVAL:-15}"
 APP_REAL="$(cd "$AMU_APP" 2>/dev/null && pwd -P)"
@@ -46,7 +49,7 @@ JOURNAL="$AMU_UPDATES/install-journal"
 # One job per bundle and updates folder, so updating one Amu never unloads
 # the watchdog of another on the same Mac.
 WATCH_LABEL="com.yuupapa.amu.update-watchdog.$(md5 -q -s "$AMU_APP|$AMU_UPDATES" | cut -c1-12)"
-WATCH_PLIST="$AMU_UPDATES/update-watchdog.plist"
+WATCH_PLIST="\${AMU_WATCH_PLIST:-$HOME/Library/LaunchAgents/$WATCH_LABEL.plist}"
 WATCH_DOMAIN="gui/$(id -u)"
 
 # A process belongs to Amu when its executable lives in this bundle. The
@@ -113,17 +116,15 @@ stop_app() {
 }
 boot_time() { sysctl -n kern.boottime 2>/dev/null | sed -n 's/^[^0-9]*\\([0-9][0-9]*\\).*/\\1/p'; }
 
-# The journal: which phase the swap is in, who is running it, and which
-# parts the old Amu did not have. Written whole, then renamed into place.
-# The command line is stored as ps shows it, so the owner check compares
-# like with like however the script path was spelled.
+# The journal: which phase the swap is in and who is running it. Written
+# whole, then renamed into place. The command line is stored as ps shows it,
+# so the owner check compares like with like however the script path was spelled.
 write_journal() {
   local command
   command="$(own_command)"
   # Without it a recovery could not tell this process is alive.
   [ -n "$command" ] || return 1
-  printf 'phase=%s\\npid=%s\\nboot=%s\\ncommand=%s\\nabsent=%s\\n' "$1" "$$" "$(boot_time)" \
-    "$command" "$WAS_ABSENT" > "$JOURNAL.tmp" &&
+  printf 'phase=%s\\npid=%s\\nboot=%s\\ncommand=%s\\n' "$1" "$$" "$(boot_time)" "$command" > "$JOURNAL.tmp" &&
     mv -f "$JOURNAL.tmp" "$JOURNAL"
 }
 own_command() { ps -p "$$" -o command= 2>/dev/null; }
@@ -146,18 +147,20 @@ journal_field() { sed -n "s/^$1=//p" "$JOURNAL" 2>/dev/null | head -n 1; }
 
 xml() { printf '%s' "$1" | sed -e 's/&/\\&amp;/g' -e 's/</\\&lt;/g' -e 's/>/\\&gt;/g'; }
 # Loads a launchd job that runs this script with AMU_MODE=recover every few
-# seconds. It is loaded from the updates folder, so a restart drops it.
+# seconds, and again at the next login if the Mac restarts mid-update.
 start_watchdog() {
   local name
   "$LAUNCHCTL" bootout "$WATCH_DOMAIN/$WATCH_LABEL" >/dev/null 2>&1
+  mkdir -p "$(dirname "$WATCH_PLIST")" || { log "could not create the folder for the update watchdog"; return 1; }
   {
     printf '<?xml version="1.0" encoding="UTF-8"?>\\n<plist version="1.0"><dict>\\n'
     printf '<key>Label</key><string>%s</string>\\n' "$WATCH_LABEL"
     printf '<key>ProgramArguments</key><array><string>/bin/bash</string><string>%s</string></array>\\n' "$(xml "$SCRIPT")"
     printf '<key>StartInterval</key><integer>%s</integer>\\n' "$WATCH_INTERVAL"
+    printf '<key>RunAtLoad</key><true/>\\n'
     printf '<key>EnvironmentVariables</key><dict>\\n'
     printf '<key>AMU_MODE</key><string>recover</string>\\n'
-    for name in AMU_PID AMU_APP AMU_STAGING AMU_UPDATES AMU_LOG AMU_VERSION AMU_OLD_VERSION AMU_ASAR_HASH AMU_REPLACE AMU_PORT AMU_STATE_DIR AMU_OPEN AMU_HEALTH_TIMEOUT; do
+    for name in AMU_PID AMU_APP AMU_STAGING AMU_STAGED_APP AMU_UPDATES AMU_LOG AMU_VERSION AMU_OLD_VERSION AMU_PORT AMU_STATE_DIR AMU_OPEN AMU_CODESIGN AMU_HEALTH_TIMEOUT AMU_WATCH_PLIST HOME; do
       [ -n "\${!name:-}" ] || continue
       printf '<key>%s</key><string>%s</string>\\n' "$name" "$(xml "\${!name}")"
     done
@@ -172,29 +175,20 @@ stop_watchdog() {
   "$LAUNCHCTL" bootout "$WATCH_DOMAIN/$WATCH_LABEL" >/dev/null 2>&1
 }
 
-# Puts back whatever the files on disk say was swapped, so it works both
+# Puts back whatever the bundles on disk say was swapped, so it works both
 # right after a failed check and for a recovery after the installer died.
 restore() {
-  local item status=0 absent
-  absent=" \${WAS_ABSENT:-} "
-  for item in $AMU_REPLACE; do
-    if [ -e "$RES/.amu-old-$item" ]; then
-      # Rename the new file away first, so the old one never lands inside a
-      # leftover folder; deleting comes last and may fail harmlessly.
-      if [ -e "$RES/$item" ] && ! mv "$RES/$item" "$RES/.amu-failed-$item"; then
-        status=1
-        continue
-      fi
-      mv "$RES/.amu-old-$item" "$RES/$item" || status=1
-    else
-      case "$absent" in
-        *" $item "*) if [ -e "$RES/$item" ]; then mv "$RES/$item" "$RES/.amu-failed-$item" || status=1; fi ;;
-      esac
+  local status=0
+  if [ -e "$OLD" ]; then
+    # Rename the new bundle away first, so the old one never lands inside a
+    # leftover folder; deleting comes last and may fail harmlessly.
+    if [ -e "$AMU_APP" ] && ! mv "$AMU_APP" "$FAILED"; then
+      return 1
     fi
-  done
-  for item in $AMU_REPLACE; do rm -rf "$RES/.amu-new-$item" "$RES/.amu-failed-$item"; done
-  rm -f "$NEW_PLIST"
-  if [ -e "$SAVED_PLIST" ]; then mv -f "$SAVED_PLIST" "$PLIST" || status=1; fi
+    mv "$OLD" "$AMU_APP" || status=1
+  fi
+  [ -e "$AMU_APP" ] || status=1
+  rm -rf "$NEW" "$FAILED"
   return "$status"
 }
 fail() {
@@ -209,8 +203,8 @@ fail() {
   wait_port_free 60
   if ! restore; then
     # The journal and the watchdog stay, so the restore is tried again; Amu
-    # is not opened on a half-restored bundle.
-    log "RESTORE INCOMPLETE: the watchdog will retry; check $RES for .amu-old-* files"
+    # is not opened on a half-restored install.
+    log "RESTORE INCOMPLETE: the watchdog will retry; the previous Amu is at $OLD"
     exit 1
   fi
   rm -f "$JOURNAL"
@@ -222,7 +216,7 @@ fail() {
 }
 
 # 3. Healthy once the new Amu runs and its own backend holds its port and
-# answers there. Then keep the previous files as one backup outside the bundle.
+# answers there. Then keep the previous bundle as one backup.
 verify_and_finish() {
   local i=0
   until healthy; do
@@ -231,18 +225,17 @@ verify_and_finish() {
     sleep 1
   done
   log "Amu $AMU_VERSION is running"
-  rm -f "$JOURNAL" "$AMU_UPDATES/last-failure.txt" "$SAVED_PLIST"
+  rm -f "$JOURNAL" "$AMU_UPDATES/last-failure.txt"
   rm -rf "$AMU_STAGING"
   ls -d "$AMU_UPDATES"/backup-* 2>/dev/null | while IFS= read -r old; do rm -rf "$old"; done
-  BACKUP="$AMU_UPDATES/backup-$AMU_OLD_VERSION"
-  mkdir -p "$BACKUP"
-  for item in $AMU_REPLACE; do
-    [ -e "$RES/.amu-old-$item" ] || continue
-    if ! mv "$RES/.amu-old-$item" "$BACKUP/$item"; then
-      rm -rf "$BACKUP/$item"
-      log "kept the previous $item inside the app; the next update removes it"
+  if [ -e "$OLD" ]; then
+    BACKUP="$AMU_UPDATES/backup-$AMU_OLD_VERSION"
+    mkdir -p "$BACKUP"
+    if ! mv "$OLD" "$BACKUP/$NAME"; then
+      rm -rf "$BACKUP" "$OLD"
+      log "could not keep the previous Amu as a backup; removed it"
     fi
-  done
+  fi
   stop_watchdog
   exit 0
 }
@@ -251,10 +244,6 @@ if [ "$MODE" = recover ]; then
   [ -f "$JOURNAL" ] || { stop_watchdog; exit 0; }
   PHASE="$(journal_field phase)"
   journal_owner_alive && exit 0
-  WAS_ABSENT=""
-  for item in $(journal_field absent); do
-    case " $AMU_REPLACE " in *" $item "*) WAS_ABSENT="$WAS_ABSENT $item" ;; esac
-  done
   log "the installer stopped during the $PHASE phase; finishing the update for it"
   case "$PHASE" in
     verify)
@@ -268,20 +257,17 @@ if [ "$MODE" = recover ]; then
       fi
       verify_and_finish
       ;;
-    *) fail "the installer stopped while swapping files" ;;
+    *) fail "the installer stopped while swapping the app" ;;
   esac
 fi
 
 log "installing Amu $AMU_VERSION over $AMU_OLD_VERSION"
 if ! wait_pid_exit "$AMU_PID" 120; then log "Amu did not quit; update skipped"; exit 1; fi
-# An unfinished earlier update comes first: its journal and the old files it
+# An unfinished earlier update comes first: its journal and the old bundle it
 # would restore must survive. Make sure its watchdog is there (a restart
 # drops it), without unloading one that may be restoring right now.
 if [ -f "$JOURNAL" ]; then
   log "update skipped: an earlier update is unfinished ($(journal_field phase) phase)"
-  # Reload the earlier job file as it was: it holds that update's parts and
-  # versions, which this update's may not match. The watchdog opens Amu once
-  # it has finished, so Amu is not opened here on a bundle it may be restoring.
   if "$LAUNCHCTL" print "$WATCH_DOMAIN/$WATCH_LABEL" >/dev/null 2>&1; then
     exit 1
   fi
@@ -290,65 +276,63 @@ if [ -f "$JOURNAL" ]; then
     exit 1
   fi
   # Nobody can finish it: open Amu as it is, so it is not left closed.
-  log "the earlier update's watchdog could not be started; restore by hand from $RES/.amu-old-*"
+  log "the earlier update's watchdog could not be started; the previous Amu may be at $OLD"
   launch
   exit 1
 fi
 if ! wait_port_free 60; then log "port $AMU_PORT is still in use; update skipped"; launch; exit 1; fi
 
-# Leftovers of an earlier, finished run. Amu was just running, so the live
-# files work. A leftover that cannot be removed would swallow the live folder
-# on rename.
+# Leftovers of an earlier, finished run. Amu was just running, so the
+# installed bundle works. A leftover that cannot be removed would block a rename.
 stop_watchdog
 rm -f "$JOURNAL.tmp"
-WAS_ABSENT=""
-for item in $AMU_REPLACE; do
-  # Only the app code must already be there; a part new in this version is added.
-  [ "$item" != "app.asar" ] || [ -e "$RES/$item" ] || { log "update skipped: $item is missing"; launch; exit 1; }
-  [ -e "$RES/$item" ] || WAS_ABSENT="$WAS_ABSENT $item"
-  rm -rf "$RES/.amu-new-$item" "$RES/.amu-failed-$item" "$RES/.amu-old-$item"
-  if [ -e "$RES/.amu-new-$item" ] || [ -e "$RES/.amu-failed-$item" ] || [ -e "$RES/.amu-old-$item" ]; then
-    log "update skipped: could not clear an earlier attempt for $item"; launch; exit 1
-  fi
-done
-rm -f "$SAVED_PLIST" "$NEW_PLIST"
-
-# 1. Copy the new files and the edited Info.plist next to the live ones.
-# Nothing live changes yet.
+[ -d "$AMU_APP" ] || { log "update skipped: $AMU_APP is missing"; exit 1; }
 skip() {
   log "update skipped: $1"
-  for item in $AMU_REPLACE; do rm -rf "$RES/.amu-new-$item"; done
-  rm -f "$SAVED_PLIST" "$NEW_PLIST"
+  rm -rf "$NEW"
   launch
   exit 1
 }
-for item in $AMU_REPLACE; do
-  ditto "$AMU_STAGING/$item" "$RES/.amu-new-$item" || skip "could not copy the new $item"
-done
-cp -p "$PLIST" "$SAVED_PLIST" || skip "could not save Info.plist"
-cp -p "$PLIST" "$NEW_PLIST" || skip "could not copy Info.plist"
-if "$PB" -c "Print :ElectronAsarIntegrity" "$NEW_PLIST" >/dev/null 2>&1; then
-  "$PB" -c "Set :ElectronAsarIntegrity:Resources/app.asar:hash $AMU_ASAR_HASH" "$NEW_PLIST" || skip "could not update the asar hash"
+rm -rf "$NEW" "$FAILED" "$OLD"
+if [ -e "$NEW" ] || [ -e "$FAILED" ] || [ -e "$OLD" ]; then
+  skip "could not clear an earlier attempt next to $AMU_APP"
 fi
-"$PB" -c "Set :CFBundleShortVersionString $AMU_VERSION" "$NEW_PLIST" || skip "could not update the version"
-"$PB" -c "Set :CFBundleVersion $AMU_VERSION" "$NEW_PLIST" || skip "could not update the version"
+[ -d "$AMU_STAGED_APP" ] || skip "the downloaded Amu is missing"
 
-# 2. Swap by renames inside the bundle, which cannot leave half a file. From
-# here the journal and the watchdog can finish the job if this process dies.
+# 1. Copy the new bundle next to the installed one, bring over the files only
+# this install has, sign it again if any came over, and check its signature
+# there. Nothing live changes yet.
+ditto "$AMU_STAGED_APP" "$NEW" || skip "could not copy the new Amu next to the installed one"
+xattr -dr com.apple.quarantine "$NEW" 2>/dev/null
+"$CODESIGN" --verify --deep --strict "$NEW" >> "$AMU_LOG" 2>&1 || skip "the new Amu's signature is not valid"
+# A listing that fails must not pass for an install with nothing of its own.
+LOCAL_FILES="$(ls -A "$CONTENTS/Resources")" || skip "could not list the installed Amu's files"
+CARRIED=0
+while IFS= read -r name; do
+  [ -n "$name" ] || continue
+  case "$name" in .*) continue ;; esac
+  [ -e "$NEW/Contents/Resources/$name" ] && continue
+  ditto "$CONTENTS/Resources/$name" "$NEW/Contents/Resources/$name" || skip "could not keep $name"
+  log "keeping $name from the installed Amu"
+  CARRIED=1
+done <<< "$LOCAL_FILES"
+if [ "$CARRIED" = 1 ]; then
+  # Only the outer bundle's seal changes; the helpers inside keep theirs.
+  "$CODESIGN" --force --sign - --preserve-metadata=identifier,entitlements,flags,runtime "$NEW" >> "$AMU_LOG" 2>&1 ||
+    skip "could not sign the new Amu with this install's files"
+  "$CODESIGN" --verify --deep --strict "$NEW" >> "$AMU_LOG" 2>&1 || skip "the new Amu's signature is not valid"
+fi
+
+# 2. Swap by two renames in the same folder. From here the journal and the
+# watchdog can finish the job if this process dies.
 write_journal swap || skip "could not write the update journal"
 if ! start_watchdog; then
   rm -f "$JOURNAL"
   stop_watchdog
   skip "could not start the update watchdog"
 fi
-for item in $AMU_REPLACE; do
-  if [ -e "$RES/$item" ]; then
-    mv "$RES/$item" "$RES/.amu-old-$item" || fail "could not move $item aside"
-  fi
-  mv "$RES/.amu-new-$item" "$RES/$item" || fail "could not move the new $item in"
-done
-mv -f "$NEW_PLIST" "$PLIST" || fail "could not put the new Info.plist in place"
-for item in $AMU_REPLACE; do xattr -dr com.apple.quarantine "$RES/$item" 2>/dev/null; done
+mv "$AMU_APP" "$OLD" || fail "could not move the installed Amu aside"
+mv "$NEW" "$AMU_APP" || fail "could not move the new Amu in"
 write_journal verify || log "could not record the swap as done; a recovery would restore the old Amu"
 
 touch "$LAUNCH_MARK"
@@ -360,13 +344,14 @@ verify_and_finish
 export interface AmuInstallInput {
   readonly appPid: number;
   readonly appBundlePath: string;
+  /** Folder the download was unpacked into; removed once the new Amu runs. */
   readonly stagingDir: string;
+  /** The new Amu.app inside stagingDir. */
+  readonly stagedAppPath: string;
   readonly updatesDir: string;
   readonly logPath: string;
   readonly version: string;
   readonly oldVersion: string;
-  readonly asarIntegrityHash: string;
-  readonly replace: ReadonlyArray<(typeof AMU_REPLACEABLE_RESOURCES)[number]>;
   readonly port: string | undefined;
   /** The server's state folder, where the backend writes server-runtime.json. */
   readonly stateDir?: string | undefined;
@@ -377,12 +362,11 @@ export function amuInstallEnvironment(input: AmuInstallInput): Record<string, st
     AMU_PID: String(input.appPid),
     AMU_APP: input.appBundlePath,
     AMU_STAGING: input.stagingDir,
+    AMU_STAGED_APP: input.stagedAppPath,
     AMU_UPDATES: input.updatesDir,
     AMU_LOG: input.logPath,
     AMU_VERSION: input.version,
     AMU_OLD_VERSION: input.oldVersion,
-    AMU_ASAR_HASH: input.asarIntegrityHash,
-    AMU_REPLACE: input.replace.join(" "),
     ...(input.port ? { AMU_PORT: input.port } : {}),
     ...(input.stateDir ? { AMU_STATE_DIR: input.stateDir } : {}),
   };

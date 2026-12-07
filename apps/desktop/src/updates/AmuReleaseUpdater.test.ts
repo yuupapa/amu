@@ -12,22 +12,36 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import { afterEach, beforeEach, describe, expect, it } from "@effect/vitest";
 
-import { asarHeaderHash, makeAmuReleaseUpdater } from "./AmuReleaseUpdater.ts";
+import { makeAmuReleaseUpdater } from "./AmuReleaseUpdater.ts";
 
 const isMac = HostProcess.Platform.defaultValue() === "darwin";
 
-/** The smallest asar Electron would read: size pickle, header pickle, one byte of data. */
-function writeAsar(path: string) {
-  const json = Buffer.from('{"files":{"a.txt":{"size":1,"offset":"0"}}}');
-  const padded = Math.ceil(json.length / 4) * 4;
-  const header = Buffer.alloc(8 + padded);
-  header.writeUInt32LE(4 + padded, 0);
-  header.writeUInt32LE(json.length, 4);
-  json.copy(header, 8);
-  const size = Buffer.alloc(8);
-  size.writeUInt32LE(4, 0);
-  size.writeUInt32LE(header.length, 4);
-  NodeFS.writeFileSync(path, Buffer.concat([size, header, Buffer.from("x")]));
+/** A tiny Amu.app, signed ad hoc like the real one. */
+function writeApp(
+  path: string,
+  options: { version: string; identifier?: string; sign?: boolean; extra?: string },
+) {
+  const contents = NodePath.join(path, "Contents");
+  NodeFS.mkdirSync(NodePath.join(contents, "MacOS"), { recursive: true });
+  NodeFS.mkdirSync(NodePath.join(contents, "Resources"), { recursive: true });
+  NodeFS.writeFileSync(NodePath.join(contents, "MacOS/Amu"), "#!/bin/sh\nsleep 1\n", {
+    mode: 0o755,
+  });
+  NodeFS.writeFileSync(NodePath.join(contents, "Resources/app.txt"), options.version);
+  NodeFS.writeFileSync(
+    NodePath.join(contents, "Info.plist"),
+    `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>${options.identifier ?? "local.amu.desktop"}</string>
+<key>CFBundleExecutable</key><string>Amu</string>
+<key>CFBundleShortVersionString</key><string>${options.version}</string>
+</dict></plist>`,
+  );
+  if (options.sign !== false) {
+    NodeChildProcess.execFileSync("/usr/bin/codesign", ["--force", "--sign", "-", path]);
+  }
+  // Written after signing, so the seal no longer matches.
+  if (options.extra) NodeFS.writeFileSync(NodePath.join(contents, "Resources", options.extra), "x");
 }
 
 let root: string;
@@ -38,6 +52,12 @@ let files: Map<string, Buffer>;
 beforeEach(async () => {
   root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "amu-updater-"));
   files = new Map();
+  if (isMac) {
+    const installed = NodePath.join(root, "installed/Amu.app");
+    writeApp(installed, { version: "0.0.44" });
+    // Kept by the install, never shipped by a build.
+    NodeFS.writeFileSync(NodePath.join(installed, "Contents/Resources/amu-local.json"), "{}");
+  }
   server = NodeHttp.createServer((request, response) => {
     const body = files.get(request.url ?? "");
     if (body === undefined) {
@@ -56,32 +76,46 @@ afterEach(async () => {
   NodeFS.rmSync(root, { recursive: true, force: true });
 });
 
-async function publish(options: { version: string; corruptZip?: boolean }) {
-  const payloadDir = NodePath.join(root, "payload");
-  NodeFS.mkdirSync(NodePath.join(payloadDir, "app.asar.unpacked"), { recursive: true });
-  writeAsar(NodePath.join(payloadDir, "app.asar"));
-  NodeFS.writeFileSync(NodePath.join(payloadDir, "app.asar.unpacked/native.node"), "native");
-  const zipPath = NodePath.join(root, "payload.zip");
-  NodeChildProcess.execFileSync("/usr/bin/ditto", ["-c", "-k", payloadDir, zipPath]);
+interface PublishOptions {
+  readonly version: string;
+  readonly appVersion?: string;
+  readonly corruptZip?: boolean;
+  readonly tampered?: boolean;
+}
+
+function publish(options: PublishOptions) {
+  const appDir = NodePath.join(root, "release");
+  NodeFS.rmSync(appDir, { recursive: true, force: true });
+  writeApp(NodePath.join(appDir, "Amu.app"), {
+    version: options.appVersion ?? options.version,
+    ...(options.tampered ? { extra: "injected.txt" } : {}),
+  });
+  const zipPath = NodePath.join(root, "Amu.zip");
+  NodeFS.rmSync(zipPath, { force: true });
+  NodeChildProcess.execFileSync("/usr/bin/ditto", [
+    "-c",
+    "-k",
+    "--keepParent",
+    NodePath.join(appDir, "Amu.app"),
+    zipPath,
+  ]);
   const zip = NodeFS.readFileSync(zipPath);
-  files.set("/payload.zip", options.corruptZip ? Buffer.concat([zip, Buffer.from("!")]) : zip);
+  files.set("/Amu.zip", options.corruptZip ? Buffer.concat([zip, Buffer.from("!")]) : zip);
   files.set(
     "/manifest.json",
     Buffer.from(
       JSON.stringify({
-        schema: 1,
+        schema: 2,
         version: options.version,
         releaseNotes: "- New things",
         platform: "darwin",
         arch: "arm64",
-        electronVersion: "44.4.2",
-        payload: {
-          url: `${baseUrl}/payload.zip`,
+        bundleIdentifier: "local.amu.desktop",
+        archive: {
+          url: `${baseUrl}/Amu.zip`,
           sha256: NodeCrypto.createHash("sha256").update(zip).digest("hex"),
           size: zip.length,
         },
-        asarIntegrityHash: await asarHeaderHash(NodePath.join(payloadDir, "app.asar")),
-        replace: ["app.asar", "app.asar.unpacked"],
       }),
     ),
   );
@@ -95,8 +129,7 @@ const makeUpdater = Effect.gen(function* () {
     updatesDir: NodePath.join(root, "updates"),
     appVersion: "0.0.44",
     arch: "arm64",
-    electronVersion: "44.4.2",
-    executablePath: "/Applications/Amu.app/Contents/MacOS/Amu",
+    executablePath: NodePath.join(root, "installed/Amu.app/Contents/MacOS/Amu"),
     port: undefined,
     quitApp: () => undefined,
   });
@@ -107,8 +140,7 @@ const makeUpdater = Effect.gen(function* () {
   return { updater, events };
 });
 
-const publishing = (options: { version: string; corruptZip?: boolean }) =>
-  Effect.promise(() => publish(options));
+const publishing = (options: PublishOptions) => Effect.sync(() => publish(options));
 
 describe.skipIf(!isMac)("makeAmuReleaseUpdater", () => {
   it.effect("reports no update when no release has a manifest yet", () =>
@@ -149,11 +181,42 @@ describe.skipIf(!isMac)("makeAmuReleaseUpdater", () => {
           { version: "0.0.45", releaseNotes: "- New things" },
         ]);
         expect(events.some(([name]) => name === "download-progress")).toBe(true);
-        const staging = NodePath.join(root, "updates/0.0.45/staging");
-        expect(NodeFS.existsSync(NodePath.join(staging, "app.asar"))).toBe(true);
+        const staged = NodePath.join(root, "updates/0.0.45/staging/Amu.app");
         expect(
-          NodeFS.readFileSync(NodePath.join(staging, "app.asar.unpacked/native.node"), "utf8"),
-        ).toBe("native");
+          NodeFS.readFileSync(NodePath.join(staged, "Contents/Resources/app.txt"), "utf8"),
+        ).toBe("0.0.45");
+        NodeChildProcess.execFileSync("/usr/bin/codesign", [
+          "--verify",
+          "--deep",
+          "--strict",
+          staged,
+        ]);
+      }),
+    ),
+  );
+
+  it.effect("refuses an app whose signature does not match its files", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* publishing({ version: "0.0.45", tampered: true });
+        const { updater, events } = yield* makeUpdater;
+        yield* updater.checkForUpdates;
+        const exit = yield* Effect.exit(updater.downloadUpdate);
+        expect(Exit.isFailure(exit)).toBe(true);
+        expect(JSON.stringify(exit)).toContain("signature");
+        expect(events.some(([name]) => name === "update-downloaded")).toBe(false);
+      }),
+    ),
+  );
+
+  it.effect("refuses an archive whose app is another version", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* publishing({ version: "0.0.45", appVersion: "0.0.46" });
+        const { updater } = yield* makeUpdater;
+        yield* updater.checkForUpdates;
+        const exit = yield* Effect.exit(updater.downloadUpdate);
+        expect(Exit.isFailure(exit)).toBe(true);
       }),
     ),
   );

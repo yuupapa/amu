@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Builds an Amu release for Apple Silicon Macs and, with --publish, puts it on
-// GitHub (yuupapa/amu). The installed Amu checks the release's manifest and
-// swaps in the app code from the update zip (apps/desktop/src/updates).
+// GitHub (yuupapa/amu). The installed Amu checks the release's manifest,
+// downloads the whole signed Amu.app and swaps it in as one bundle
+// (apps/desktop/src/updates).
 //
 //   node scripts/amu-release.mjs --notes-file notes.md            # build only
 //   node scripts/amu-release.mjs --notes-file notes.md --publish  # build and publish
@@ -21,12 +22,6 @@ const ARCH = "arm64";
 const root = NodePath.resolve(import.meta.dirname, "..");
 const args = process.argv.slice(2);
 const publish = args.includes("--publish");
-const fullInstallOnly = args.includes("--full-install-only");
-if (publish && !fullInstallOnly) {
-  throw new Error(
-    "Mac partial updates invalidate the app signature. Use --full-install-only until the installer preserves a valid signature.",
-  );
-}
 const notesIndex = args.indexOf("--notes-file");
 const notesFile = notesIndex >= 0 ? args[notesIndex + 1] : undefined;
 if (!notesFile) throw new Error("Pass --notes-file with the release notes (Markdown list).");
@@ -71,15 +66,6 @@ const plist = (path, key) =>
 const sha256 = (path) =>
   NodeCrypto.createHash("sha256").update(NodeFS.readFileSync(path)).digest("hex");
 
-function asarHeaderHash(path) {
-  const fd = NodeFS.openSync(path, "r");
-  const head = Buffer.alloc(16);
-  NodeFS.readSync(fd, head, 0, 16, 0);
-  const header = Buffer.alloc(head.readUInt32LE(12));
-  NodeFS.readSync(fd, header, 0, header.length, 16);
-  return NodeCrypto.createHash("sha256").update(header.toString("utf8")).digest("hex");
-}
-
 // The resource monitor needs Rust 1.95 or newer (sysinfo 0.39.3). Check before
 // the long build; cargo runs from the repo root, so ask rustc from there too.
 const rustc = NodeChildProcess.execFileSync("rustc", ["--version"], { cwd: root })
@@ -111,14 +97,13 @@ run("node", [
 const builtZip = NodePath.join(out, "build", `T3-Code-${version}-${ARCH}.zip`);
 run("/usr/bin/ditto", ["-x", "-k", builtZip, NodePath.join(out, "app")]);
 const app = NodePath.join(out, "app", "Amu.app");
-const resources = NodePath.join(app, "Contents/Resources");
 const builtVersion = plist(
   NodePath.join(app, "Contents/Info.plist"),
   ":CFBundleShortVersionString",
 );
 if (builtVersion !== version) throw new Error(`Built ${builtVersion}, expected ${version}.`);
 // Amu's identity (withAmuMacIdentity in build-desktop-artifact.ts). A new
-// install keeps this Info.plist for good, since updates replace only Resources.
+// update replaces the whole app, so a new Info.plist arrives with each version.
 const info = JSON.parse(
   NodeChildProcess.execFileSync("/usr/bin/plutil", [
     "-convert",
@@ -162,42 +147,29 @@ run("/usr/bin/codesign", [
 ]);
 run("/usr/bin/codesign", ["--verify", "--deep", "--strict", app]);
 
-// The update zip: the app code and the parts that ship with it (the list in
-// apps/desktop/src/updates/AmuUpdateFeed.ts). The installed bundle keeps the
-// rest, amu-local.json included.
-const REPLACEABLE = ["app.asar", "app.asar.unpacked", "node_modules", "resource-monitor"];
-const replace = REPLACEABLE.filter((item) => NodeFS.existsSync(NodePath.join(resources, item)));
-const payloadDir = NodePath.join(out, "payload");
-NodeFS.mkdirSync(payloadDir);
-for (const item of replace) {
-  run("/usr/bin/ditto", [NodePath.join(resources, item), NodePath.join(payloadDir, item)]);
-}
-const payloadName = `amu-update-${version}-darwin-${ARCH}.zip`;
-const payloadPath = NodePath.join(out, payloadName);
-run("/usr/bin/ditto", ["-c", "-k", payloadDir, payloadPath]);
+// The whole signed app, both for a new install and for the in-app update:
+// the updater swaps the installed Amu.app for this one as a whole, so its
+// signature stays valid (apps/desktop/src/updates/AmuUpdateFeed.ts).
+const appZipName = `Amu-${version}-mac-${ARCH}.zip`;
+const appZipPath = NodePath.join(out, appZipName);
+run("/usr/bin/ditto", ["-c", "-k", "--keepParent", app, appZipPath]);
 
-const manifestName = `amu-update-darwin-${ARCH}.json`;
+const manifestName = `amu-app-darwin-${ARCH}.json`;
 const manifest = {
-  schema: 1,
+  schema: 2,
   version,
   releaseNotes,
   releasePageUrl: `https://github.com/${REPOSITORY}/releases/tag/${tag}`,
   platform: "darwin",
   arch: ARCH,
-  electronVersion,
-  payload: {
-    url: `https://github.com/${REPOSITORY}/releases/download/${tag}/${payloadName}`,
-    sha256: sha256(payloadPath),
-    size: NodeFS.statSync(payloadPath).size,
+  bundleIdentifier: info.CFBundleIdentifier,
+  archive: {
+    url: `https://github.com/${REPOSITORY}/releases/download/${tag}/${appZipName}`,
+    sha256: sha256(appZipPath),
+    size: NodeFS.statSync(appZipPath).size,
   },
-  asarIntegrityHash: asarHeaderHash(NodePath.join(resources, "app.asar")),
-  replace,
 };
 NodeFS.writeFileSync(NodePath.join(out, manifestName), `${JSON.stringify(manifest, null, 2)}\n`);
-
-// The whole app, for a new install.
-const appZipName = `Amu-${version}-mac-${ARCH}.zip`;
-run("/usr/bin/ditto", ["-c", "-k", "--keepParent", app, NodePath.join(out, appZipName)]);
 
 console.log(`\nAmu ${version} (Electron ${electronVersion}) is in ${out}`);
 if (!publish) process.exit(0);
@@ -218,26 +190,31 @@ run("gh", [
   `Amu ${version}`,
   "--notes-file",
   notesFile,
-  ...(fullInstallOnly ? [] : [NodePath.join(out, manifestName), payloadPath]),
-  NodePath.join(out, appZipName),
+  NodePath.join(out, manifestName),
+  appZipPath,
 ]);
-if (fullInstallOnly) {
-  NodeFS.mkdirSync(NodePath.join(out, "previous-feed"), { recursive: true });
-  const previousManifest = NodePath.join(out, "previous-feed", manifestName);
-  run("gh", [
-    "release",
-    "download",
-    "--repo",
-    REPOSITORY,
-    "--pattern",
-    manifestName,
-    "--output",
-    previousManifest,
-  ]);
-  const previous = JSON.parse(NodeFS.readFileSync(previousManifest, "utf8"));
-  if (previous.version === version) throw new Error("Expected the previous Mac update feed.");
-  run("gh", ["release", "upload", tag, "--repo", REPOSITORY, previousManifest]);
+// Amus up to 0.0.81 read amu-update-darwin-<arch>.json and swap files inside
+// the bundle, which breaks its signature. Each release carries that feed over
+// unchanged from the previous release (frozen at 0.0.71), so they never take
+// a partial update; they move to whole-app updates by one manual install.
+const legacyManifestName = `amu-update-darwin-${ARCH}.json`;
+NodeFS.mkdirSync(NodePath.join(out, "legacy-feed"), { recursive: true });
+const legacyManifest = NodePath.join(out, "legacy-feed", legacyManifestName);
+run("gh", [
+  "release",
+  "download",
+  "--repo",
+  REPOSITORY,
+  "--pattern",
+  legacyManifestName,
+  "--output",
+  legacyManifest,
+]);
+const legacy = JSON.parse(NodeFS.readFileSync(legacyManifest, "utf8"));
+if (legacy.schema !== 1 || legacy.version !== "0.0.71") {
+  throw new Error(`Expected the legacy Mac feed frozen at 0.0.71, found ${legacy.version}.`);
 }
+run("gh", ["release", "upload", tag, "--repo", REPOSITORY, legacyManifest]);
 run("gh", [
   "workflow",
   "run",

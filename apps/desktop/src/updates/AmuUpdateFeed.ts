@@ -4,17 +4,22 @@ import * as Schema from "effect/Schema";
 
 // Amu's own update feed. Amu.app is signed ad hoc, so macOS's built-in
 // updater (Squirrel.Mac) cannot install it. Each GitHub release instead
-// carries a manifest and a zip with the app's code (app.asar and its unpacked
-// files). The installer swaps those into the installed Amu.app and keeps the
-// rest of the bundle, including Resources/amu-local.json.
+// carries a manifest and the whole signed Amu.app as a zip. The installer
+// swaps the installed Amu.app for the new one as a whole, so the bundle's
+// signature stays valid (design: AmuUpdateInstaller.ts).
+//
+// Releases up to 0.0.71 swapped files inside the bundle (schema 1, in
+// amu-update-darwin-<arch>.json), which broke the signature. That feed stays
+// frozen at 0.0.71 so older Amus never take a partial update again; this
+// feed has its own file name, so they never read it.
 
 export const AMU_UPDATE_REPOSITORY = "yuupapa/amu";
 
-export const amuUpdateManifestName = (arch: string) => `amu-update-darwin-${arch}.json`;
+export const amuAppManifestName = (arch: string) => `amu-app-darwin-${arch}.json`;
 
 /** GitHub serves the newest non-prerelease release under releases/latest. */
 export const defaultAmuUpdateManifestUrl = (arch: string) =>
-  `https://github.com/${AMU_UPDATE_REPOSITORY}/releases/latest/download/${amuUpdateManifestName(arch)}`;
+  `https://github.com/${AMU_UPDATE_REPOSITORY}/releases/latest/download/${amuAppManifestName(arch)}`;
 
 /**
  * Reported once by the first check after the installer put the old version
@@ -23,38 +28,25 @@ export const defaultAmuUpdateManifestUrl = (arch: string) =>
 export const AMU_ROLLED_BACK_MESSAGE =
   "The new version of Amu did not start, so Amu went back to this version.";
 
-/**
- * Files under Contents/Resources an update may replace. Nothing else is
- * touched; amu-local.json and the CLIs in tooling/ in particular stay.
- * Besides the app code, the bundled packages and the resource monitor ship
- * with each build, so an update brings them along when its manifest lists them.
- */
-export const AMU_REPLACEABLE_RESOURCES = [
-  "app.asar",
-  "app.asar.unpacked",
-  "node_modules",
-  "resource-monitor",
-] as const;
-
 const Sha256Hex = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/));
 /** Plain x.y.z only; the installer refuses anything else after Amu has quit. */
 const ReleaseVersion = Schema.String.check(Schema.isPattern(/^\d+\.\d+\.\d+$/));
 
 export const AmuUpdateManifest = Schema.Struct({
-  schema: Schema.Literal(1),
+  schema: Schema.Literal(2),
   version: ReleaseVersion,
   releaseNotes: Schema.optional(Schema.String),
   releasePageUrl: Schema.optional(Schema.String),
   platform: Schema.Literal("darwin"),
   arch: Schema.String,
-  electronVersion: Schema.String,
-  payload: Schema.Struct({
+  /** CFBundleIdentifier of the Amu.app inside the archive. */
+  bundleIdentifier: Schema.String,
+  /** A zip (ditto --keepParent) holding exactly one signed Amu.app. */
+  archive: Schema.Struct({
     url: Schema.String,
     sha256: Sha256Hex,
     size: Schema.Number,
   }),
-  asarIntegrityHash: Sha256Hex,
-  replace: Schema.Array(Schema.Literals(AMU_REPLACEABLE_RESOURCES)),
 });
 export type AmuUpdateManifest = typeof AmuUpdateManifest.Type;
 
@@ -79,25 +71,18 @@ export function isNewerAmuVersion(candidate: string, current: string): boolean {
 }
 
 /**
- * Why this install cannot take the update in place, or null when it can.
- * The swap keeps the installed Electron, so the new code must target the same
- * Electron and CPU.
+ * Why this install cannot take the update, or null when it can. The whole
+ * app is replaced, so only the CPU and the app's identity must match.
  */
 export function amuUpdateIncompatibility(
   manifest: AmuUpdateManifest,
-  runtime: { readonly electronVersion: string; readonly arch: string },
+  runtime: { readonly arch: string; readonly bundleIdentifier: string | null },
 ): string | null {
   if (manifest.arch !== runtime.arch) {
     return `Amu ${manifest.version} is built for ${manifest.arch}, but this Mac runs ${runtime.arch}.`;
   }
-  if (manifest.electronVersion !== runtime.electronVersion) {
-    return `Amu ${manifest.version} needs Electron ${manifest.electronVersion} (this Amu has ${runtime.electronVersion}). Download it from the release page and replace Amu.app.`;
-  }
-  if (new Set(manifest.replace).size !== manifest.replace.length) {
-    return `Amu ${manifest.version} lists the same file twice.`;
-  }
-  if (!manifest.replace.includes("app.asar")) {
-    return `Amu ${manifest.version} has no app code to install.`;
+  if (runtime.bundleIdentifier !== null && manifest.bundleIdentifier !== runtime.bundleIdentifier) {
+    return `Amu ${manifest.version} is a different app (${manifest.bundleIdentifier}). Download it from the release page.`;
   }
   return null;
 }
