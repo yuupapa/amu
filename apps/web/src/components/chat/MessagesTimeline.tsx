@@ -1,4 +1,5 @@
 import { ThreadFindTimelineContext } from "./ThreadFindProvider";
+import { getCssZoom, unzoomedBoundingClientRect } from "../../lib/cssZoom";
 import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/markdownPipeline";
 import { MarkdownFindContext, useFindRevealRef } from "./markdownFindContext";
 import { ComputerUseAppIcon } from "~/components/Icons";
@@ -1000,12 +1001,12 @@ const ConversationTimeline = memo(function ConversationTimeline({
         const row = rowIndex === undefined ? undefined : state.elementAtIndex(rowIndex);
         const element = list.getScrollableNode();
         if (!row || !element) return;
+        const zoom = getCssZoom(element);
         const offset = Math.max(
           0,
           Math.min(
             element.scrollTop +
-              row.getBoundingClientRect().top -
-              element.getBoundingClientRect().top +
+              (row.getBoundingClientRect().top - element.getBoundingClientRect().top) / zoom +
               position.offsetWithinRow,
             element.scrollHeight - element.clientHeight,
           ),
@@ -1189,7 +1190,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
         rememberTimelinePosition(listIdentityKey, {
           ...position,
           // DOM geometry includes the header and the virtualizer's layout adjustment.
-          offsetWithinRow: element.getBoundingClientRect().top - row.getBoundingClientRect().top,
+          offsetWithinRow:
+            (element.getBoundingClientRect().top - row.getBoundingClientRect().top) /
+            getCssZoom(element),
           scrollOffset: element.scrollTop,
           atEnd: isAtEnd,
           disclosures: {
@@ -1269,12 +1272,13 @@ const ConversationTimeline = memo(function ConversationTimeline({
     }
 
     const measure = () => {
-      const viewportWidth = timelineViewportElement.getBoundingClientRect().width;
+      const viewportWidth = unzoomedBoundingClientRect(timelineViewportElement).width;
       // Without a mounted row, treat the column as full width so the strip stays inert.
-      const contentWidth =
-        timelineViewportElement
-          .querySelector<HTMLElement>("[data-timeline-root]")
-          ?.getBoundingClientRect().width ?? viewportWidth;
+      const contentRoot =
+        timelineViewportElement.querySelector<HTMLElement>("[data-timeline-root]");
+      const contentWidth = contentRoot
+        ? unzoomedBoundingClientRect(contentRoot).width
+        : viewportWidth;
       const nextHasPersistentGutter = resolveTimelineMinimapHasPersistentGutter(
         viewportWidth,
         contentWidth,

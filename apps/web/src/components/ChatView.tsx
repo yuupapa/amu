@@ -1,4 +1,5 @@
 import { ThreadFind, ThreadFindCanvas, type ThreadFindControls } from "./chat/ThreadFindProvider";
+import { unzoomedBoundingClientRect } from "../lib/cssZoom";
 import { THREAD_FIND_BAR_RESERVED_HEIGHT } from "./chat/ThreadFindBar";
 import { usageLimitRecoveryBannerItem } from "./chat/UsageLimitRecoveryBanner";
 import {
@@ -6561,7 +6562,8 @@ export default function ChatView(props: ChatViewProps) {
   useEffect(() => {
     const controller = createPageScrollController({
       getContainer: () => legendListRef.current?.getScrollableNode() ?? null,
-      getScrollPaddingBottomPx: () => composerOverlayElement?.getBoundingClientRect().height ?? 0,
+      getScrollPaddingBottomPx: () =>
+        composerOverlayElement ? unzoomedBoundingClientRect(composerOverlayElement).height : 0,
       onScrollStart: handlePageScrollStart,
     });
     pageScrollControllerRef.current = controller;
@@ -7115,13 +7117,13 @@ export default function ChatView(props: ChatViewProps) {
         composerOverlayElement && mainSurface && button
           ? resolveScrollToEndClearance({
               overlayHeight: nextHeight,
-              mainSurfaceTop: mainSurface.getBoundingClientRect().top,
-              button: button.getBoundingClientRect(),
+              mainSurfaceTop: unzoomedBoundingClientRect(mainSurface).top,
+              button: unzoomedBoundingClientRect(button),
               attachments: Array.from(
                 composerOverlayElement.querySelectorAll<HTMLElement>(
                   '[data-composer-banner-surface="attached"]',
                 ),
-                (element) => element.getBoundingClientRect(),
+                (element) => unzoomedBoundingClientRect(element),
               ),
             })
           : nextHeight;
@@ -7143,14 +7145,14 @@ export default function ChatView(props: ChatViewProps) {
   useLayoutEffect(() => {
     if (!composerOverlayElement) return;
     composerTimelineInsetRef.current = 0;
-    publishComposerOverlayHeight(composerOverlayElement.getBoundingClientRect().height);
+    publishComposerOverlayHeight(unzoomedBoundingClientRect(composerOverlayElement).height);
   }, [activeThreadKey, composerOverlayElement, publishComposerOverlayHeight]);
 
   useLayoutEffect(() => {
     if (!composerOverlayElement) return;
 
     const updateHeight = () => {
-      publishComposerOverlayHeight(composerOverlayElement.getBoundingClientRect().height);
+      publishComposerOverlayHeight(unzoomedBoundingClientRect(composerOverlayElement).height);
     };
 
     updateHeight();
@@ -7163,7 +7165,7 @@ export default function ChatView(props: ChatViewProps) {
     composerMountedRef.current = composerMounted;
     if (!composerOverlayElement) return;
     composerTimelineInsetRef.current = 0;
-    publishComposerOverlayHeight(composerOverlayElement.getBoundingClientRect().height);
+    publishComposerOverlayHeight(unzoomedBoundingClientRect(composerOverlayElement).height);
   }, [composerMounted, composerOverlayElement, publishComposerOverlayHeight]);
   const openPanelPullRequestUrl = useOpenPanelPullRequestUrl(activeThreadRef);
   const activeThreadReferenceCopyTarget = useMemo(

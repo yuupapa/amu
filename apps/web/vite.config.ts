@@ -156,6 +156,66 @@ const configuredAllowedHosts = (process.env.T3CODE_DEV_ALLOWED_HOSTS ?? "")
   .filter((entry) => entry.length > 0);
 const allowedHosts = [".ts.net", ...configuredAllowedHosts];
 
+/**
+ * In Chromium 128+ (CSS Zoom Level 1), `element.getBoundingClientRect()` returns
+ * viewport-scaled pixels while `ResizeObserver` `borderBoxSize`, `scrollTop`, and
+ * `transform: translateY()` stay in unzoomed CSS layout pixels. When a narrow
+ * split pane scales down via CSS `zoom`, `@legendapp/list`'s layout-effect and
+ * shrink measurements record `height * zoom` and position the next row on top of
+ * the previous one. Dividing by `element.currentCSSZoom` keeps all measurements
+ * in layout pixels.
+ */
+function legendListCssZoomPlugin(): Plugin {
+  const helper = `
+function __amuUnzoomedRect(el) {
+  if (!el || typeof el.getBoundingClientRect !== "function") return undefined;
+  const r = el.getBoundingClientRect();
+  const z = typeof el.currentCSSZoom === "number" && el.currentCSSZoom > 0 ? el.currentCSSZoom : 1;
+  if (z === 1) return r;
+  return { left: r.left / z, top: r.top / z, right: r.right / z, bottom: r.bottom / z, width: r.width / z, height: r.height / z, x: r.x / z, y: r.y / z };
+}
+`;
+  const replacements: ReadonlyArray<readonly [string, string]> = [
+    [
+      "const rect = element.getBoundingClientRect();\n      setContainerLayoutBaseline(element, rect);",
+      "const rect = __amuUnzoomedRect(element);\n      setContainerLayoutBaseline(element, rect);",
+    ],
+    [
+      "if (measureInLayoutEffect) {\n      const rect = element.getBoundingClientRect();",
+      "if (measureInLayoutEffect) {\n      const rect = __amuUnzoomedRect(element);",
+    ],
+    [
+      ": (_a4 = target == null ? void 0 : target.getBoundingClientRect()) != null ? _a4 : entry.contentRect;",
+      ": (_a4 = target == null ? void 0 : __amuUnzoomedRect(target)) != null ? _a4 : entry.contentRect;",
+    ],
+    [
+      "const rect = (_a4 = element == null ? void 0 : element.getBoundingClientRect) == null ? void 0 : _a4.call(element);",
+      "const rect = __amuUnzoomedRect(element);",
+    ],
+    [
+      "function getLayoutRectangle(element, isWindowScroll, horizontal) {\n  const rect = element.getBoundingClientRect();",
+      "function getLayoutRectangle(element, isWindowScroll, horizontal) {\n  const rect = __amuUnzoomedRect(element);",
+    ],
+  ];
+  return {
+    name: "amu-legend-list-css-zoom",
+    enforce: "pre",
+    transform(code, id) {
+      if (!/[\\/]@legendapp[\\/]list[\\/]react\.(?:m?js)$/.test(id)) return null;
+      let next = code;
+      let matched = 0;
+      for (const [target, replacement] of replacements) {
+        if (next.includes(target)) {
+          next = next.replaceAll(target, replacement);
+          matched += 1;
+        }
+      }
+      if (matched === 0) return null;
+      return { code: `${helper}\n${next}`, map: null };
+    },
+  };
+}
+
 export default defineConfig(() => {
   return {
     assetsInclude: ["**/*.wasm"],
@@ -173,6 +233,7 @@ export default defineConfig(() => {
       // Route components load as split chunks so settings, pull-request, and
       // usage code stay out of the cold-start payload; the router prefetches
       // them on navigation intent (see getRouter's defaultPreload).
+      legendListCssZoomPlugin(),
       tanstackRouter({ autoCodeSplitting: true }),
       react(),
       babel({

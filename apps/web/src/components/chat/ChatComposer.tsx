@@ -1,6 +1,7 @@
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
 import { useComposerTypingGuard } from "./useComposerTypingGuard";
 import { DESKTOP_PASTE_AS_TEXT_EVENT } from "../../lib/desktopPasteAsText";
+import { unzoomedBoundingClientRect } from "../../lib/cssZoom";
 import { runtimeModeConfig, runtimeModeOptions as runtimeModes } from "./runtimeModeConfig";
 import { isLocalEnvironmentDisabled } from "../../localEnvironment";
 import { usePrimaryEnvironmentId } from "../../state/environments";
@@ -586,7 +587,7 @@ function useComposerRestingTransition(
       // destination height here turns that feedback into one update instead
       // of a ChatView re-render on every animation frame.
       const overlay = element.closest<HTMLElement>('[data-chat-composer-overlay="true"]');
-      const overlayRect = overlay?.getBoundingClientRect();
+      const overlayRect = overlay ? unzoomedBoundingClientRect(overlay) : undefined;
       const overlayHeight = overlayRect?.height ?? null;
       if (overlayHeight !== null) {
         onOverlayHeightChange(overlayHeight);
@@ -917,7 +918,7 @@ function useComposerRestingTransition(
     previousRestingRef.current = isResting;
     if (animationRef.current) return;
     const overlay = elementRef.current?.closest<HTMLElement>('[data-chat-composer-overlay="true"]');
-    if (overlay) onOverlayHeightChange(overlay.getBoundingClientRect().height);
+    if (overlay) onOverlayHeightChange(unzoomedBoundingClientRect(overlay).height);
   }, [isResting, onOverlayHeightChange]);
 
   useLayoutEffect(() => {
