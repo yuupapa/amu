@@ -16,7 +16,9 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as Fiber from "effect/Fiber";
 import type { AcpError } from "effect-acp/errors";
 
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
@@ -54,6 +56,7 @@ import { makeAntigravityAdapterV2 } from "../../orchestration-v2/Adapters/Antigr
 import { makeAcpNativeLoggerFactory } from "@t3tools/provider-acp/server/nativeLogging";
 import { ProviderDriverError } from "../Errors.ts";
 import { makeAntigravityProvider } from "../AntigravityProvider.ts";
+import { makeAntigravityUsageProbe } from "../antigravityUsageLimits.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
 import {
@@ -335,14 +338,134 @@ export const AntigravityDriver: ProviderDriver<
           yield* runtime.drainEvents;
         }).pipe(Effect.scoped);
 
+      // The agy CLI ignores T3's browser helper during ACP `authenticate`, so Google sign-in runs
+      // its remote-friendly `--login`, which stores the sign-in where the ACP process reads it.
+      const codeLogin = Effect.fn("AntigravityDriver.codeLogin")(
+        function* (input: {
+          readonly onAuthorizationUrl: (url: string) => Effect.Effect<void, AcpError>;
+        }) {
+          if (auth.authMethod !== "oauth-personal") return undefined;
+          const executable = yield* installation
+            .acquire(settings.binaryPath, processEnvironment)
+            .pipe(
+              Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+              Effect.mapError(
+                (cause) =>
+                  new ProviderSetupError({
+                    instanceId,
+                    operation: "resolve",
+                    detail: cause.detail,
+                    cause,
+                  }),
+              ),
+            );
+          if (executable.harnessPath !== null) return undefined;
+          const cwd = yield* fileSystem
+            .makeTempDirectoryScoped({ prefix: "t3-antigravity-login-" })
+            .pipe(
+              Effect.mapError(
+                () =>
+                  new ProviderSetupError({
+                    instanceId,
+                    operation: "start",
+                    detail: "Could not create an Antigravity setup workspace.",
+                  }),
+              ),
+            );
+          const profile = yield* prepareAntigravityProfile({
+            profileDirectory,
+            baseEnv: processEnvironment,
+            auth,
+          }).pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.provideService(Path.Path, path),
+            Effect.provideService(Crypto.Crypto, crypto),
+            Effect.mapError(
+              (cause) =>
+                new ProviderSetupError({
+                  instanceId,
+                  operation: "start",
+                  detail: cause.message,
+                  cause,
+                }),
+            ),
+          );
+          const spawn = buildAntigravityAcpSpawnInput({
+            installation: executable,
+            profile,
+            cwd,
+            baseEnv: processEnvironment,
+            auth,
+          });
+          const failed = (detail: string, cause?: unknown) =>
+            new ProviderSetupError({ instanceId, operation: "start", detail, cause });
+          const { DISPLAY: _display, WAYLAND_DISPLAY: _wayland, ...env } = spawn.env ?? {};
+          const child = yield* spawner
+            .spawn(
+              ChildProcess.make(spawn.command, [...spawn.args, "--login"], {
+                cwd,
+                env,
+                extendEnv: false,
+                shell: false,
+              }),
+            )
+            .pipe(
+              Effect.mapError((cause) => failed("Could not start Antigravity sign-in.", cause)),
+            );
+          const code = yield* Deferred.make<string>();
+          yield* Stream.fromEffect(Deferred.await(code)).pipe(
+            Stream.map((response) => `${response}\n`),
+            Stream.encodeText,
+            Stream.run(child.stdin),
+            Effect.ignore,
+            Effect.forkScoped,
+          );
+          const output = yield* child.stdout.pipe(
+            Stream.decodeText(),
+            Stream.splitLines,
+            Stream.map((line) => line.trim()),
+            Stream.runForEach((line) =>
+              line.startsWith("https://accounts.google.com/")
+                ? input.onAuthorizationUrl(line)
+                : Effect.void,
+            ),
+            Effect.forkScoped,
+          );
+          yield* Stream.runDrain(child.stderr).pipe(Effect.ignore, Effect.forkScoped);
+          return {
+            submit: (response: string) => Deferred.succeed(code, response).pipe(Effect.asVoid),
+            completed: Effect.gen(function* () {
+              yield* Fiber.join(output).pipe(
+                Effect.mapError((cause) =>
+                  failed("Antigravity returned an invalid Google sign-in link.", cause),
+                ),
+              );
+              const exitCode = yield* child.exitCode.pipe(
+                Effect.mapError((cause) => failed("Antigravity sign-in did not complete.", cause)),
+              );
+              if (Number(exitCode) !== 0) {
+                return yield* failed(
+                  "Antigravity rejected that sign-in response. Try signing in again.",
+                );
+              }
+            }),
+          };
+        },
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      );
+
       const authFlow: AntigravityAuth = yield* makeAntigravityAuth({
         instanceId,
         makeRuntime: makeDisposableRuntime,
-        onAuthenticated: publishCatalog,
+        onAuthenticated: (started, runtime) =>
+          Effect.suspend(() => provider.onSignedIn).pipe(
+            Effect.andThen(publishCatalog(started, runtime)),
+          ),
         onSignedOut: Effect.suspend(() =>
           provider.onSignedOut.pipe(Effect.andThen(provider.snapshot.refresh.pipe(Effect.ignore))),
         ),
         usesBrowser: antigravityAuthUsesBrowser(auth.authMethod),
+        codeLogin,
       });
 
       // Kick the TTL-gated manifest refresh alongside the health check, as
@@ -391,9 +514,21 @@ export const AntigravityDriver: ProviderDriver<
         };
       });
 
+      const usage = yield* makeAntigravityUsageProbe({
+        profileDirectory,
+        authMethod: auth.authMethod,
+        environment: processEnvironment,
+        executable: installation.acquire(settings.binaryPath, processEnvironment),
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      );
       const provider = yield* makeAntigravityProvider(settings, {
         stampIdentity: classifyModels,
         probe,
+        probeUsage: usage.probe,
+        clearUsage: usage.clear,
         auth: { type: auth.authMethod, label: antigravityAuthLabel(auth.authMethod) },
         supportsTextGeneration: isAntigravityTextGenerationAvailable(profileDirectory).pipe(
           Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -418,6 +553,12 @@ export const AntigravityDriver: ProviderDriver<
         makeRuntime,
         withProcess: authFlow.withProcess,
         defaultModel,
+        supportsNativeGoals: provider.snapshot.getSnapshot.pipe(
+          Effect.map(
+            (snapshot) =>
+              snapshot.slashCommands?.some((command) => command.name === "goal") === true,
+          ),
+        ),
         onSessionStarted: provider.onSessionStarted,
         onSessionEvent: (event) => {
           if (event._tag === "ConfigOptionsUpdated") {

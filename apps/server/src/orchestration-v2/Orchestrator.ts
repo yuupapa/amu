@@ -56,6 +56,7 @@ import {
   type ProviderSessionId,
   RunId,
   RuntimeMode,
+  parseGoalCommand,
   ThreadLinkedPullRequest,
   ThreadId,
   type TurnItemId,
@@ -4579,6 +4580,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             payload: projection.thread,
           });
           return;
+        }
+      }
+
+      const requestedGoal = parseGoalCommand(command);
+      if (requestedGoal !== null && requestedGoal.type !== "set") {
+        const targetInstanceId = (command.modelSelection ?? projection.thread.modelSelection)
+          .instanceId;
+        const targetAdapter = yield* providerAdapters
+          .get(targetInstanceId)
+          .pipe(mapDispatchError(command));
+        if (targetAdapter.driver === "antigravity") {
+          const capabilities = yield* targetAdapter
+            .getCapabilities()
+            .pipe(mapDispatchError(command));
+          if (capabilities.turns.supportsNativeGoals === true) {
+            return yield* new OrchestratorDispatchError({
+              commandId: command.commandId,
+              commandType: command.type,
+              cause:
+                "Antigravity accepts /goal followed by an objective. Interrupt the running turn, then ask Antigravity to stop the current goal.",
+            });
+          }
         }
       }
 
