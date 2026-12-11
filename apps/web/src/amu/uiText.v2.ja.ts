@@ -856,4 +856,57 @@ export const japaneseUiTextV2: Readonly<Record<string, string>> = {
   "Active gh account": "gh で使用中のアカウント",
   "Use active login": "使用中のログインを使う",
   "Saved for {0}.": "{0} 用に保存しました。",
+  // サイドチャット (side chats beside the main thread; SideChatPane, useSideChat, RightPanelTabs)
+  "Side chat": "サイドチャット",
+  "Side chats": "サイドチャット一覧",
+  "Side chats · {0} running": "サイドチャット一覧・{0} 件実行中",
+  "Ask in side chat": "サイドチャットで聞く",
+  "Selection actions": "選択範囲の操作",
+  "Ask a side question while this thread keeps working.":
+    "このスレッドの作業を止めずに、別の質問ができます。",
+  "Ask a side question in a new side chat": "新しいサイドチャットで別の質問をする",
+  "Same as /side": "/side と同じ",
+  "Side chats start after the first message.":
+    "サイドチャットは最初のメッセージを送ってから使えます。",
+  "Available after the first message.": "最初のメッセージを送ってから使えます。",
+  "Available once the thread's worktree is set up.":
+    "スレッドのワークツリーの準備ができてから使えます。",
+  "Side chats cannot start side chats.": "サイドチャットからサイドチャットは開けません。",
+  "Subagent threads cannot start side chats.":
+    "サブエージェントのスレッドからはサイドチャットを開けません。",
+  "Side chats are not ready yet. Try again in a moment.":
+    "サイドチャットの準備がまだです。少し待ってからもう一度お試しください。",
+  "Update this environment's T3 Code server to use side chats.":
+    "サイドチャットを使うには、この環境の T3 Code サーバーを更新してください。",
+  "Side chats are not available here.": "ここではサイドチャットを使えません。",
+  "Side chat not started": "サイドチャットを開けませんでした",
+  "Side chats take text only": "サイドチャットに送れるのは文章だけです",
+  "Remove the attachments and context, then send it again.":
+    "添付とコンテキストを外してから、もう一度送ってください。",
+  "Side chat needs input": "サイドチャットが入力を待っています",
+  "Side chat needs approval": "サイドチャットが承認を待っています",
+  "{0} side chats need you": "{0} 件のサイドチャットが返事を待っています",
+  "Context from": "会話の元",
+  "Bring back": "本スレッドに戻す",
+  "Brought back": "本スレッドに戻しました",
+  "The main thread gets this side chat with your next message there.":
+    "本スレッドで次にメッセージを送ると、このサイドチャットの内容も一緒に届きます。",
+  "Could not bring back the side chat": "サイドチャットを本スレッドに戻せませんでした",
+  "Adds this side chat to the main thread's next message.":
+    "このサイドチャットの内容を、本スレッドの次のメッセージに添えます。",
+  "Available when the main thread is idle.": "本スレッドが止まっているときに使えます。",
+  "Available after a finished reply.": "返答が終わってから使えます。",
+  "Delete side chat": "サイドチャットを削除",
+  'Delete side chat "{0}"?': "サイドチャット「{0}」を削除しますか？",
+  "This permanently clears its conversation history.": "会話の履歴は完全に消えます。",
+  "Could not delete the side chat": "サイドチャットを削除できませんでした",
+  "Close side chat": "サイドチャットを閉じる",
+  "This side chat was deleted.": "このサイドチャットは削除されました。",
+  "Could not start a side chat.": "サイドチャットを開けませんでした。",
+  "The side chat was created, but it did not reach this client.":
+    "サイドチャットは作られましたが、この画面に届きませんでした。",
+  "The side chat is no longer available.": "このサイドチャットはもうありません。",
+  "Could not set the side chat's permission mode.":
+    "サイドチャットの権限モードを設定できませんでした。",
+  "Could not send the side chat message.": "サイドチャットにメッセージを送れませんでした。",
 };
