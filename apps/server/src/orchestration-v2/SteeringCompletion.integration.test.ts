@@ -422,6 +422,7 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
   const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
   const started: ProviderAdapter.ProviderAdapterV2TurnInput[] = [];
   const steered: string[] = [];
+  const interrupted: Array<ThreadId | null> = [];
   const capabilities = {
     ...CodexProviderCapabilitiesV2,
     turns: {
@@ -501,7 +502,10 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
             Effect.sync(() => {
               steered.push(turn.message.text);
             }),
-          interruptTurn: () => Effect.void,
+          interruptTurn: (input) =>
+            Effect.sync(() => {
+              interrupted.push(input.providerThread.appThreadId);
+            }),
           respondToRuntimeRequest: () => Effect.void,
           readThreadSnapshot: () => Effect.die("unused"),
           rollbackThread: () => Effect.die("unused"),
@@ -557,7 +561,7 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
     yield* Fiber.join(running);
     return threadId;
   });
-  return { events, started, steered, layer, startFirstTurn };
+  return { events, started, steered, interrupted, layer, startFirstTurn };
 });
 
 it.effect("steers a changed turn-scoped selection into a provider that cannot restart", () =>
@@ -701,4 +705,75 @@ it.effect("starts a steer that missed the turn on the saved next-turn selection"
       }).pipe(Effect.provide(layer));
     }),
   ),
+);
+
+it.effect(
+  "a side chat opened during the parent's turn leaves it running and gets its activity",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { started, steered, interrupted, layer, startFirstTurn } =
+          yield* nextTurnSelectionHarness("side-chat-beside-running-parent");
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const parentId = yield* startFirstTurn;
+          const parentRunId = started[0]!.runId;
+          const sideChatId = ThreadId.make("thread:side-chat-beside-running-parent-child");
+          const assertParentStillRunning = Effect.gen(function* () {
+            const parent = yield* orchestrator.getThreadProjection(parentId);
+            assert.deepEqual(
+              parent.runs.map((run) => [run.id, run.status]),
+              [[parentRunId, "running"]],
+            );
+            assert.lengthOf(parent.attempts, 1);
+            assert.deepEqual(interrupted, []);
+            assert.deepEqual(steered, []);
+          });
+
+          yield* orchestrator.dispatch({
+            type: "thread.fork",
+            commandId: CommandId.make("side-chat"),
+            sourceThreadId: parentId,
+            targetThreadId: sideChatId,
+            sourcePoint: { type: "latest_stable" },
+            sideChat: true,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* worker.drain();
+          yield* assertParentStillRunning;
+
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("question"),
+            threadId: sideChatId,
+            messageId: MessageId.make("message:question"),
+            text: "What is the main thread doing?",
+            attachments: [],
+            modelSelection: runSelection,
+            dispatchMode: { type: "start_immediately" },
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* worker.drain();
+
+          assert.lengthOf(started, 2);
+          const question = started[1]!;
+          assert.equal(question.providerThread.appThreadId, sideChatId);
+          assert.isTrue(
+            question.message.text.startsWith("You are in a side chat beside the main thread."),
+          );
+          const header = "Main thread activity since this side chat's starting point:";
+          assert.include(question.message.text, header);
+          assert.isAbove(
+            question.message.text.indexOf("- User: first"),
+            question.message.text.indexOf(header),
+          );
+          assert.include(question.message.text, `t3_thread_read on thread ${parentId}`);
+          assert.isTrue(question.message.text.endsWith("What is the main thread doing?"));
+          yield* assertParentStillRunning;
+        }).pipe(Effect.provide(layer));
+      }),
+    ),
 );
