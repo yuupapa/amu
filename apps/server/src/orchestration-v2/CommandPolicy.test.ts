@@ -480,6 +480,7 @@ layer("CommandPolicyV2", (it) => {
         hasStrongNativeSource: true,
         sourceRunStatus: "completed",
         fromSpecificTurn: true,
+        sourceBusy: false,
       });
 
       assert.equal(result, "native_fork");
@@ -499,6 +500,7 @@ layer("CommandPolicyV2", (it) => {
         hasStrongNativeSource: true,
         sourceRunStatus: "completed",
         fromSpecificTurn: true,
+        sourceBusy: false,
       });
 
       assert.equal(result, "portable_context");
@@ -518,6 +520,7 @@ layer("CommandPolicyV2", (it) => {
         hasStrongNativeSource: true,
         sourceRunStatus: "completed",
         fromSpecificTurn: true,
+        sourceBusy: false,
       });
 
       assert.equal(result, "portable_context");
@@ -548,6 +551,7 @@ layer("CommandPolicyV2", (it) => {
           hasStrongNativeSource: true,
           sourceRunStatus: "completed",
           fromSpecificTurn: true,
+          sourceBusy: false,
         })
         .pipe(Effect.flip);
 
@@ -626,6 +630,27 @@ layer("CommandPolicyV2", (it) => {
 
       assert.instanceOf(error, CommandPolicy.CommandPolicyCapabilityUnsupportedError);
       assert.equal(error.capability, "queued_messages");
+    }),
+  );
+
+  it.effect("forks a busy source through portable context", () =>
+    Effect.gen(function* () {
+      const policy = yield* CommandPolicy.CommandPolicyV2;
+      const decide = (sourceBusy: boolean) =>
+        policy.decideForkExecution({
+          commandId,
+          threadId,
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          capabilities: CodexProviderCapabilitiesV2,
+          sameProvider: true,
+          hasStrongNativeSource: true,
+          sourceRunStatus: "completed",
+          fromSpecificTurn: true,
+          sourceBusy,
+        });
+
+      assert.equal(yield* decide(false), "native_fork");
+      assert.equal(yield* decide(true), "portable_context");
     }),
   );
 });

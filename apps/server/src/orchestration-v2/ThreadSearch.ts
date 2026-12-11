@@ -101,6 +101,8 @@ export const make = Effect.gen(function* () {
         WHERE threads.deleted_at IS NULL
           AND threads.archived_at IS NULL
           AND projects.deleted_at IS NULL
+          -- Side chats live inside their parent's view, so their matches would open a hidden thread.
+          AND json_extract(threads.payload_json, '$.lineage.sideChat') IS NOT 1
           AND messages.streaming = 0
           AND messages.role IN ('user', 'assistant')
           AND json_extract(messages.payload_json, '$.text') LIKE ${pattern} ESCAPE '!'

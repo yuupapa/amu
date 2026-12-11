@@ -61,6 +61,25 @@ export function latestExecutedRun(
 }
 
 /**
+ * Work started now would run in the project checkout, not the worktree the thread asked for. A
+ * failed or interrupted setup leaves the request standing until a worktree exists or later work
+ * has run past it.
+ */
+export function orchestrationV2WorktreePending(
+  worktreePath: string | null,
+  runs: ReadonlyArray<OrchestrationV2Run>,
+): boolean {
+  const latest = latestExecutedRun(runs);
+  return (
+    worktreePath === null &&
+    (latest?.status === "preparing" ||
+      latest?.status === "failed" ||
+      latest?.status === "interrupted") &&
+    latest.workspacePreparation?.type === "worktree"
+  );
+}
+
+/**
  * Whether started `run` ran after `other`. Ordinals follow submission, but a
  * run can start ahead of a held queue (a restart continuation, or a message
  * sent while the queue is held), so a queued run resumed later can have a

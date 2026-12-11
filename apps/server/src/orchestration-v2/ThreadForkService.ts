@@ -56,12 +56,14 @@ export function forkableSourceRunStatusError(
 export interface ThreadForkServiceV2Shape {
   readonly plan: (input: {
     readonly sourceProjection: Pick<OrchestrationV2ThreadProjection, "thread">;
-    readonly sourceRun: OrchestrationV2Run;
+    /** Null only for a side chat whose parent has no stable run yet. */
+    readonly sourceRun: OrchestrationV2Run | null;
     readonly sourceProviderThread: OrchestrationV2ProviderThread | undefined;
     readonly canonicalSourcePoint: OrchestrationV2ContextSourcePoint;
     readonly transferId: ContextTransferId;
     readonly targetThreadId: ThreadId;
     readonly title?: string;
+    readonly sideChat?: boolean;
     readonly createdBy: OrchestrationV2Actor;
     readonly creationSource: OrchestrationV2CreationSource;
     readonly createdAt: DateTime.Utc;
@@ -78,11 +80,25 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
   ThreadForkServiceV2.of({
     plan: (input) =>
       Effect.gen(function* () {
-        if (!isForkableSourceRunStatus(input.sourceRun.status)) {
+        const { sourceRun } = input;
+        const sourceLineage = input.sourceProjection.thread.lineage;
+        if (
+          input.sideChat &&
+          (sourceLineage.sideChat || sourceLineage.relationshipToParent === "subagent")
+        ) {
           return yield* new ThreadForkPlanError({
             sourceThreadId: input.sourceProjection.thread.id,
             targetThreadId: input.targetThreadId,
-            cause: forkableSourceRunStatusError(input.sourceRun),
+            cause: sourceLineage.sideChat
+              ? "A side chat cannot start another side chat."
+              : "A subagent cannot start a side chat.",
+          });
+        }
+        if (sourceRun !== null && !isForkableSourceRunStatus(sourceRun.status)) {
+          return yield* new ThreadForkPlanError({
+            sourceThreadId: input.sourceProjection.thread.id,
+            targetThreadId: input.targetThreadId,
+            cause: forkableSourceRunStatusError(sourceRun),
           });
         }
         const targetThread: OrchestrationV2AppThread = {
@@ -96,12 +112,12 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
             parentThreadId: input.sourceProjection.thread.id,
             relationshipToParent: "fork",
             rootThreadId: input.sourceProjection.thread.lineage.rootThreadId,
+            ...(input.sideChat ? { sideChat: true } : {}),
           },
-          forkedFrom: {
-            type: "run",
-            threadId: input.sourceProjection.thread.id,
-            runId: input.sourceRun.id,
-          },
+          forkedFrom:
+            sourceRun === null
+              ? null
+              : { type: "run", threadId: input.sourceProjection.thread.id, runId: sourceRun.id },
           createdAt: input.createdAt,
           updatedAt: input.createdAt,
           archivedAt: null,
@@ -119,7 +135,8 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
           targetThreadId: input.targetThreadId,
           sourcePoint: input.canonicalSourcePoint,
           basePoint: null,
-          sourceProviderInstanceId: input.sourceRun.providerInstanceId,
+          sourceProviderInstanceId:
+            sourceRun?.providerInstanceId ?? input.sourceProjection.thread.providerInstanceId,
           targetProviderInstanceId: null,
           targetRunId: null,
           status: "pending",
