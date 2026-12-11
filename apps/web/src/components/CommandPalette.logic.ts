@@ -303,6 +303,7 @@ export type BuildThreadActionItemsThread = Pick<
   | "createdAt"
   | "environmentId"
   | "id"
+  | "lineage"
   | "modelSelection"
   | "projectId"
   | "runtime"
@@ -331,7 +332,10 @@ export function buildThreadActionItems<TThread extends BuildThreadActionItemsThr
   limit?: number;
 }): CommandPaletteActionItem[] {
   const sortedThreads = sortThreads(
-    input.threads.filter((thread) => thread.archivedAt === null),
+    // Side chats open from their parent's panel, never as a page of their own.
+    input.threads.filter(
+      (thread) => thread.archivedAt === null && thread.lineage.sideChat !== true,
+    ),
     input.sortOrder,
   );
   const visibleThreads =

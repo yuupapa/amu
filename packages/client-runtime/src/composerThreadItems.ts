@@ -8,6 +8,7 @@ export interface ComposerThreadCandidate {
   readonly title: string;
   readonly updatedAt: string;
   readonly archivedAt: string | null;
+  readonly lineage?: { readonly sideChat?: boolean | undefined } | undefined;
 }
 
 export interface ComposerThreadItem {
@@ -37,6 +38,8 @@ export function matchComposerThreadItems(input: {
         shell.environmentId === input.environmentId &&
         shell.id !== input.excludeThreadId &&
         shell.archivedAt === null &&
+        // Side chats stay out of thread pickers, like the sidebar.
+        shell.lineage?.sideChat !== true &&
         shell.title.toLowerCase().includes(query),
     )
     .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))

@@ -1,6 +1,7 @@
 import {
   EnvironmentId,
   ProjectId,
+  RuntimeRequestId,
   ThreadId,
   type OrchestrationV2ShellSnapshot,
 } from "@t3tools/contracts";
@@ -48,6 +49,51 @@ function makeHarness(environmentIds: ReadonlyArray<EnvironmentId> = [environment
 }
 
 describe("v2 thread shell lists", () => {
+  it("lists a parent's side chats and raises their questions and approvals to it", () => {
+    const { registry, threads, snapshotAtom } = makeHarness();
+    const root = v2ThreadShell;
+    const sideChat = {
+      ...root,
+      id: ThreadId.make("side-chat"),
+      lineage: {
+        ...root.lineage,
+        parentThreadId: root.id,
+        relationshipToParent: "fork" as const,
+        sideChat: true,
+      },
+    };
+    const request = { id: RuntimeRequestId.make("ask"), createdAt: root.createdAt };
+    const parentRef = { environmentId, threadId: root.id };
+    const inputs = threads.childThreadInputsAtom(parentRef);
+    const sideChats = threads.sideChatsAtom(parentRef);
+    const disposeInputs = registry.mount(inputs);
+    const disposeSideChats = registry.mount(sideChats);
+    const disposeNavigation = registry.mount(threads.navigationThreadShellsAtom);
+    const setSideChat = (next: typeof sideChat & Record<string, unknown>) =>
+      registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: [root, next] });
+
+    setSideChat(sideChat);
+    expect(registry.get(sideChats).map((thread) => thread.id)).toEqual([sideChat.id]);
+    expect(registry.get(inputs)).toEqual([]);
+    expect(registry.get(threads.navigationThreadShellsAtom).map((thread) => thread.id)).toEqual([
+      root.id,
+    ]);
+
+    setSideChat({ ...sideChat, pendingRuntimeRequest: { ...request, kind: "user_input" } });
+    expect(registry.get(inputs).map((thread) => thread.id)).toEqual([sideChat.id]);
+    expect(registry.get(sideChats)[0]?.hasPendingUserInput).toBe(true);
+
+    setSideChat({ ...sideChat, pendingRuntimeRequest: { ...request, kind: "command" } });
+    expect(registry.get(inputs).map((thread) => thread.hasPendingApprovals)).toEqual([true]);
+
+    setSideChat({ ...sideChat, archivedAt: root.createdAt });
+    expect(registry.get(sideChats)).toEqual([]);
+    disposeNavigation();
+    disposeSideChats();
+    disposeInputs();
+    registry.dispose();
+  });
+
   it("preserves ordered reference arrays when a middle thread changes", () => {
     const { registry, threads, snapshotAtom } = makeHarness();
     const snapshot = {

@@ -1278,12 +1278,16 @@ function OpenCommandPaletteDialog(props: {
             threads.filter(
               (thread) =>
                 thread.archivedAt === null &&
+                thread.lineage.sideChat !== true &&
                 groupedProjectKeys.has(`${thread.environmentId}:${thread.projectId}`),
             ),
             clientSettings.sidebarThreadSortOrder,
           )[0] ?? null)
         : getLatestThreadForProject(
-            threads.filter((thread) => thread.environmentId === project.environmentId),
+            threads.filter(
+              (thread) =>
+                thread.environmentId === project.environmentId && thread.lineage.sideChat !== true,
+            ),
             project.id,
             clientSettings.sidebarThreadSortOrder,
           );

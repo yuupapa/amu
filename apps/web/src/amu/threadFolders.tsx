@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import type { ScopedProjectRef } from "@t3tools/contracts";
+import { isListedThreadLineage, type ScopedProjectRef } from "@t3tools/contracts";
 
 import { Button } from "../components/ui/button";
 import {
@@ -189,7 +189,7 @@ export function useListedThreadShells(refs: ReadonlyArray<ScopedProjectRef>) {
     () =>
       threads.filter(
         (thread) =>
-          thread.lineage.relationshipToParent !== "subagent" &&
+          isListedThreadLineage(thread.lineage) &&
           keys.has(`${thread.environmentId}:${listedProjectIdOf(thread)}`),
       ),
     [keys, listedProjectIdOf, threads],

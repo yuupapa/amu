@@ -27,6 +27,7 @@ import {
   type EditQueuedRunInput,
   type InterruptThreadTurnInput,
   type MarkThreadUnreadInput,
+  type ForkSideChatInput,
   type ForkThreadFromRunInput,
   type MergeThreadBackInput,
   type PromoteQueuedRunInput,
@@ -60,6 +61,7 @@ import {
   deleteThread,
   editQueuedRun,
   interruptThreadTurn,
+  forkSideChat,
   forkThreadFromRun,
   markThreadUnread,
   mergeThreadBack,
@@ -108,6 +110,7 @@ export type {
   EditQueuedRunInput,
   InterruptThreadTurnInput,
   MarkThreadUnreadInput,
+  ForkSideChatInput,
   ForkThreadFromRunInput,
   MergeThreadBackInput,
   PromoteQueuedRunInput,
@@ -320,6 +323,15 @@ export function createThreadEnvironmentAtoms<R, E>(
     forkFromRun: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:fork-from-run",
       execute: (input: ForkThreadFromRunInput) => forkThreadFromRun(input),
+      scheduler,
+      concurrency: {
+        mode: "serial",
+        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.sourceThreadId]),
+      },
+    }),
+    forkSideChat: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:fork-side-chat",
+      execute: (input: ForkSideChatInput) => forkSideChat(input),
       scheduler,
       concurrency: {
         mode: "serial",

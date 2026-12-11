@@ -22,7 +22,7 @@ import {
   getSidebarThreadIdsToPrewarm,
   hasUnseenCompletion,
   isContextMenuPointerDown,
-  isSidebarSubagentThread,
+  isSidebarHiddenThread,
   isSidebarThreadWorking,
   isTrailingDoubleClick,
   orderItemsByPreferredIds,
@@ -446,7 +446,7 @@ describe("sidebar thread lineage helpers", () => {
     ).toEqual([parentId, fork.id]);
   });
 
-  it("identifies subagent threads so the sidebar can hide them", () => {
+  it("identifies subagent and side chat threads so the sidebar can hide them", () => {
     const parentId = ThreadId.make("thread-parent");
     const subagent = makeThreadFixture({
       lineage: {
@@ -455,9 +455,26 @@ describe("sidebar thread lineage helpers", () => {
         relationshipToParent: "subagent",
       },
     });
+    const sideChat = makeThreadFixture({
+      lineage: {
+        rootThreadId: parentId,
+        parentThreadId: parentId,
+        relationshipToParent: "fork",
+        sideChat: true,
+      },
+    });
+    const fork = makeThreadFixture({
+      lineage: {
+        rootThreadId: parentId,
+        parentThreadId: parentId,
+        relationshipToParent: "fork",
+      },
+    });
 
-    expect(isSidebarSubagentThread(subagent)).toBe(true);
-    expect(isSidebarSubagentThread(makeThreadFixture())).toBe(false);
+    expect(isSidebarHiddenThread(subagent)).toBe(true);
+    expect(isSidebarHiddenThread(sideChat)).toBe(true);
+    expect(isSidebarHiddenThread(fork)).toBe(false);
+    expect(isSidebarHiddenThread(makeThreadFixture())).toBe(false);
   });
 
   it("resolves the parent thread for fork sidebar affordances", () => {

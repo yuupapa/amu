@@ -55,6 +55,7 @@ import {
   type ResolvedKeybindingsConfig,
   type SidebarProjectGroupingMode,
   resolveEnvironmentMachineKind,
+  isListedThreadLineage,
   ThreadId,
 } from "@t3tools/contracts";
 import {
@@ -3681,8 +3682,8 @@ export default function LegacySidebar() {
   const threadsByProjectKey = useMemo(() => {
     const next = new Map<string, SidebarThreadSummary[]>();
     for (const thread of sidebarThreads) {
-      // Subagent threads belong to the parent's Agents view, as in the flat sidebar.
-      if (thread.lineage.relationshipToParent === "subagent") continue;
+      // Subagents and side chats belong to their parent's view, as in the flat sidebar.
+      if (!isListedThreadLineage(thread.lineage)) continue;
       const listedProjectId = listedProjectIdOf(thread);
       const physicalKey =
         projectPhysicalKeyByScopedRef.get(
@@ -3817,8 +3818,8 @@ export default function LegacySidebar() {
       id: project.projectKey,
     }));
     const sortableThreads = visibleThreads
-      // Subagent threads have no row here, so they do not move a project either.
-      .filter((thread) => thread.lineage.relationshipToParent !== "subagent")
+      // Subagents and side chats have no row here, so they do not move a project either.
+      .filter((thread) => isListedThreadLineage(thread.lineage))
       .map((thread) => {
         const listedProjectId = listedProjectIdOf(thread);
         const physicalKey =
