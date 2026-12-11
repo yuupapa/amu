@@ -139,6 +139,7 @@ import {
   MessageCircleIcon,
   MousePointerClickIcon,
   PaintbrushIcon,
+  MessagesSquareIcon,
   MinusIcon,
   Redo2Icon,
   Minimize2Icon,
@@ -342,10 +343,10 @@ interface TimelineRowSharedState {
   displayThreadKey?: string;
   onOpenTurnDiff: (runId: RunId, filePath?: string) => void;
   onOpenThread: (threadId: OrchestrationV2TurnItem["threadId"]) => void;
-  onForkFromRun: (input: {
-    readonly sourceThreadId: ThreadId;
-    readonly runId: RunId;
-  }) => Promise<void>;
+  /** Absent where forking would make no sense, such as an embedded side chat. */
+  onForkFromRun:
+    | ((input: { readonly sourceThreadId: ThreadId; readonly runId: RunId }) => Promise<void>)
+    | undefined;
   onRollbackCheckpoint: (input: {
     readonly checkpointId: string;
     readonly scopeId: string;
@@ -455,6 +456,8 @@ interface MessagesTimelineProps {
     citation: AssistantCitation,
     sourceAnchor: AssistantCitationSourceAnchor,
   ) => boolean;
+  /** Starts a side chat whose draft quotes the selection; absent where none can start. */
+  onAskAssistantTextInSideChat?: (citation: AssistantCitation) => void;
   isWorking: boolean;
   /** The live work belongs to a runless root turn (a provider-native subagent). */
   runlessWorkActive?: boolean;
@@ -483,11 +486,17 @@ interface MessagesTimelineProps {
   displayThreadKey?: string;
   onOpenTurnDiff: (runId: RunId, filePath?: string) => void;
   onOpenThread: (threadId: OrchestrationV2TurnItem["threadId"]) => void;
+  /** The thread this one is a subagent or side chat of. */
   parentThreadLink?: {
     readonly threadId: ThreadId;
     readonly title: string;
+    /** A side chat's inherited rows collapse into this link. */
+    readonly sideChat?: boolean;
+    /** False when the parent is the view around this one, as for an embedded side chat. */
+    readonly openable?: boolean;
   } | null;
-  onForkFromRun: (input: {
+  /** Absent where forking would make no sense, such as an embedded side chat. */
+  onForkFromRun?: (input: {
     readonly sourceThreadId: ThreadId;
     readonly runId: RunId;
   }) => Promise<void>;
@@ -569,6 +578,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   citationRequest = null,
   citationHistoryLoading = false,
   onCiteAssistantText,
+  onAskAssistantTextInSideChat,
   isWorking,
   runlessWorkActive = false,
   activeTurnInProgress,
@@ -1422,11 +1432,15 @@ const ConversationTimeline = memo(function ConversationTimeline({
         <div className="messages-timeline-row-frame">
           <div className="chat-content-lane pt-1 sm:pt-2">
             <TimelineSystemDivider
-              label="Subagent of"
+              label={parentThreadLink.sideChat ? "Context from" : "Subagent of"}
               detail={parentThreadLink.title}
-              icon={BotIcon}
-              actionLabel="Open parent thread"
-              onAction={() => onOpenThread(parentThreadLink.threadId)}
+              icon={parentThreadLink.sideChat ? MessagesSquareIcon : BotIcon}
+              {...(parentThreadLink.openable === false
+                ? {}
+                : {
+                    actionLabel: "Open parent thread",
+                    onAction: () => onOpenThread(parentThreadLink.threadId),
+                  })}
             />
           </div>
         </div>
@@ -1574,11 +1588,14 @@ const ConversationTimeline = memo(function ConversationTimeline({
             className="relative h-full min-h-0"
             data-assistant-citation-viewport="true"
           >
-            {onCiteAssistantText && citationThreadRef ? (
+            {(onCiteAssistantText || onAskAssistantTextInSideChat) && citationThreadRef ? (
               <AssistantSelectionToolbar
                 viewport={timelineViewportElement}
                 threadRef={citationThreadRef}
-                onCite={onCiteAssistantText}
+                {...(onCiteAssistantText ? { onCite: onCiteAssistantText } : {})}
+                {...(onAskAssistantTextInSideChat
+                  ? { onAskInSideChat: onAskAssistantTextInSideChat }
+                  : {})}
               />
             ) : null}
             <LegendList<MessagesTimelineRow>
@@ -2822,7 +2839,8 @@ function AssistantForkButton({
     capabilities: support.providerSession?.capabilities,
   });
 
-  if (!canFork || projectedItem.item.runId === null) return null;
+  const onForkFromRun = ctx.onForkFromRun;
+  if (!onForkFromRun || !canFork || projectedItem.item.runId === null) return null;
   const runId = projectedItem.item.runId;
 
   return (
@@ -2836,9 +2854,9 @@ function AssistantForkButton({
             disabled={busy}
             onClick={() => {
               setBusy(true);
-              void ctx
-                .onForkFromRun({ sourceThreadId: projectedItem.sourceThreadId, runId })
-                .finally(() => setBusy(false));
+              void onForkFromRun({ sourceThreadId: projectedItem.sourceThreadId, runId }).finally(
+                () => setBusy(false),
+              );
             }}
             aria-label="Fork from this response"
           />

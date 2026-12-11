@@ -12,6 +12,7 @@ import {
   type EnvironmentCatalogState,
   enabledEnvironmentIds,
 } from "@t3tools/client-runtime/state/connections";
+import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -82,3 +83,13 @@ export const allEnvironmentProjectSnapshotsReadyAtom =
     shellStateValueAtom: environmentShell.stateValueAtom,
     requiresPrimaryEnvironment: !isHostedStaticApp(),
   });
+
+// Whether the environment's shell has a snapshot, as its own atom so readers re-render only
+// when that flips, not on every thread update.
+const shellHasSnapshotAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get) => Option.isSome(get(environmentShell.stateValueAtom(environmentId)).snapshot)),
+);
+
+export function useEnvironmentShellHasSnapshot(environmentId: EnvironmentId): boolean {
+  return useAtomValue(shellHasSnapshotAtom(environmentId));
+}
