@@ -17,6 +17,7 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as TestClock from "effect/testing/TestClock";
 
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import { ClaudeProviderCapabilitiesV2 } from "./Adapters/ClaudeAdapterV2.ts";
@@ -602,6 +603,57 @@ it.effect("closing a side chat deletes it only while unused; a deleted parent ta
       ThreadId.make("side-chat-close-orphan"),
     ).pipe(Effect.flip);
     assert.include(String(orphan.cause), "was deleted");
+  }).pipe(Effect.provide(forkCases[0]!.layer)),
+);
+
+it.effect("archiving a parent archives its side chats; unarchiving brings back only those", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const parentId = ThreadId.make("side-chat-archive-parent");
+    const follower = ThreadId.make("side-chat-archive-follower");
+    const archivedFirst = ThreadId.make("side-chat-archive-archived-first");
+    yield* createParent(parentId);
+    yield* writeParentRun({
+      threadId: parentId,
+      runId: RunId.make("side-chat-archive-parent-run"),
+      ordinal: 1,
+      status: "completed",
+      text: "Parent work",
+      stable: true,
+    });
+    yield* forkSideChat("side-chat-archive-fork-follower", parentId, follower);
+    yield* forkSideChat("side-chat-archive-fork-archived-first", parentId, archivedFirst);
+    const archive = (commandId: string, threadId: ThreadId) =>
+      orchestrator.dispatch({
+        type: "thread.archive",
+        commandId: CommandId.make(commandId),
+        threadId,
+      });
+    const archivedAt = (threadId: ThreadId) =>
+      orchestrator
+        .getThreadProjection(threadId)
+        .pipe(Effect.map(({ thread }) => thread.archivedAt));
+
+    // Archiving a side chat on its own leaves its parent alone.
+    yield* archive("side-chat-archive-only-child", archivedFirst);
+    const childArchivedAt = yield* archivedAt(archivedFirst);
+    assert.isNotNull(childArchivedAt);
+    assert.isNull(yield* archivedAt(parentId));
+    yield* TestClock.adjust("1 second");
+
+    yield* archive("side-chat-archive-parent", parentId);
+    assert.isNotNull(yield* archivedAt(parentId));
+    assert.isNotNull(yield* archivedAt(follower));
+    assert.deepEqual(yield* archivedAt(archivedFirst), childArchivedAt);
+
+    yield* orchestrator.dispatch({
+      type: "thread.unarchive",
+      commandId: CommandId.make("side-chat-archive-unarchive-parent"),
+      threadId: parentId,
+    });
+    assert.isNull(yield* archivedAt(parentId));
+    assert.isNull(yield* archivedAt(follower));
+    assert.deepEqual(yield* archivedAt(archivedFirst), childArchivedAt);
   }).pipe(Effect.provide(forkCases[0]!.layer)),
 );
 
