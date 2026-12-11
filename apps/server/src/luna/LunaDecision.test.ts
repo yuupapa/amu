@@ -8,6 +8,7 @@ import {
   LUNA_TICKET_TTL_MS,
   LunaDecisionBroker,
 } from "./LunaDecision.ts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import type { AutoChoice } from "@t3tools/shared/lunaAuto";
 import catalog from "./lunaJudgeCatalog.json" with { type: "json" };
 import * as NodeFSP from "node:fs/promises";
@@ -248,15 +249,62 @@ describe.skipIf(installedCodex.status !== 0)(
           },
         );
         expect(events.stderr).not.toMatch(
-          /Error loading config|failed to parse model_catalog_json/,
+          /Error loading config|failed to parse model_catalog_json|unknown configuration field/,
         );
-        expect(events.lines).toContainEqual(expect.objectContaining({ type: "turn.started" }));
+        // Codex 0.176+ stops after loading the config when there are no credentials.
+        if (!/Error: Not logged in\b/.test(events.stderr))
+          expect(events.lines).toContainEqual(expect.objectContaining({ type: "turn.started" }));
         expect(
           events.lines.filter((e) => (e as { item?: { type?: string } }).item?.type === "error"),
         ).toEqual([]);
       } finally {
         await NodeFSP.rm(directory, { recursive: true, force: true });
       }
+    });
+  },
+);
+
+describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+  "post-update check with a stand-in CLI",
+  () => {
+    const withFakeCli = async (script: string) => {
+      const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "amu-luna-fake-"));
+      const binary = NodePath.join(directory, "codex");
+      await NodeFSP.writeFile(binary, `#!/bin/sh\ncat >/dev/null\n${script}\n`, { mode: 0o755 });
+      try {
+        return await checkJudgeCli(binary, process.env);
+      } finally {
+        await NodeFSP.rm(directory, { recursive: true, force: true });
+      }
+    };
+    it("passes when the CLI stops only because no one is logged in (Codex 0.176+)", async () => {
+      expect(
+        await withFakeCli(
+          "echo 'Error: Not logged in. Run `codex login` or set CODEX_API_KEY.' >&2; exit 1",
+        ),
+      ).toEqual({ ok: true });
+    });
+    it("passes when the CLI reaches turn.started", async () => {
+      expect(
+        await withFakeCli(`echo '{"type":"thread.started"}'; echo '{"type":"turn.started"}'`),
+      ).toEqual({ ok: true });
+    });
+    it("fails when the CLI warns about the config before the login stop", async () => {
+      expect(
+        await withFakeCli(
+          `echo '{"type":"item.completed","item":{"type":"error","message":"x"}}'; echo 'Error: Not logged in.' >&2; exit 1`,
+        ),
+      ).toMatchObject({ ok: false });
+    });
+    it("fails when the CLI rejects a config key", async () => {
+      expect(
+        await withFakeCli(
+          "echo 'Error: unknown configuration field `x` for -c/--config.' >&2; exit 1",
+        ),
+      ).toEqual({ ok: false, reason: "CLIがLunaの設定を受け付けませんでした。" });
+    });
+    it("fails when the CLI exits for another reason", async () => {
+      expect(await withFakeCli("echo 'boom' >&2; exit 2")).toMatchObject({ ok: false });
     });
   },
 );

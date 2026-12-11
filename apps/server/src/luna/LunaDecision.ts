@@ -774,9 +774,12 @@ export class LunaDecisionBroker {
 
 export type JudgeCliCheck = { ok: true } | { ok: false; reason: string };
 
+const NOT_LOGGED_IN = /Error: Not logged in\b/;
+
 /**
  * Starts the installed CLI with the exact judge arguments, an empty CODEX_HOME and no credentials,
- * and stops it at `turn.started`. No model is called. Fails when the CLI rejects the config or warns.
+ * and stops it at `turn.started`, or accepts the CLI's own "Not logged in" stop (Codex 0.176+),
+ * which comes after config loading. No model is called. Fails when the CLI rejects the config or warns.
  */
 export async function checkJudgeCli(
   binary: string,
@@ -860,14 +863,15 @@ export async function checkJudgeCli(
             return done(warning ? { ok: false, reason: warning } : { ok: true });
         }
       });
-      child.once("close", (code) =>
-        done({
-          ok: false,
-          reason: /Error loading config|failed to parse/.test(stderr)
-            ? "CLIがLunaの設定を受け付けませんでした。"
-            : `CLIが判定の開始前に終了しました（終了コード ${code}）。`,
-        }),
-      );
+      child.once("close", (code) => {
+        if (/Error loading config|failed to parse|unknown configuration field/.test(stderr))
+          return done({ ok: false, reason: "CLIがLunaの設定を受け付けませんでした。" });
+        // Codex 0.176+ reads and validates the config, then stops before turn.started when no
+        // credentials exist. This check removes them on purpose, so that stop is a pass.
+        if (NOT_LOGGED_IN.test(stderr))
+          return done(warning ? { ok: false, reason: warning } : { ok: true });
+        done({ ok: false, reason: `CLIが判定の開始前に終了しました（終了コード ${code}）。` });
+      });
       child.stdin.on("error", () => {});
       child.stdin.end(JSON.stringify({ request: "check" }));
     });
