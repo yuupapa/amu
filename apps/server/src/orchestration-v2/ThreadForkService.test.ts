@@ -106,11 +106,15 @@ function makeSourceProjection(sourceRun: OrchestrationV2Run): OrchestrationV2Thr
   };
 }
 
-const planFork = (sourceRun: OrchestrationV2Run) =>
+const planFork = (
+  sourceRun: OrchestrationV2Run,
+  sourceProjection = makeSourceProjection(sourceRun),
+  options: { readonly sideChat?: boolean } = {},
+) =>
   Effect.gen(function* () {
     const service = yield* ThreadForkService.ThreadForkServiceV2;
     return yield* service.plan({
-      sourceProjection: makeSourceProjection(sourceRun),
+      sourceProjection,
       sourceRun,
       sourceProviderThread: undefined,
       canonicalSourcePoint: {
@@ -120,6 +124,7 @@ const planFork = (sourceRun: OrchestrationV2Run) =>
       transferId: ContextTransferId.make("context-transfer:fork-snoozed-source"),
       targetThreadId,
       title: "Awake fork",
+      ...options,
       createdBy: "user",
       creationSource: "mobile",
       createdAt: forkCreatedAt,
@@ -189,5 +194,98 @@ it.effect("rejects in-progress and rolled-back fork sources", () =>
       assert.equal(error.targetThreadId, targetThreadId);
       assert.equal(error.cause, ThreadForkService.forkableSourceRunStatusError(sourceRun));
     }
+  }),
+);
+
+it.effect("marks only requested forks as side chats and inherits parent permissions", () =>
+  Effect.gen(function* () {
+    const sourceRun = makeSourceRun("completed");
+    const sideChat = yield* planFork(sourceRun, makeSourceProjection(sourceRun), {
+      sideChat: true,
+    });
+    assert.isTrue(sideChat.targetThread.lineage.sideChat);
+    assert.equal(sideChat.targetThread.runtimeMode, "full-access");
+    for (const runtimeMode of [
+      "approval-required",
+      "auto-accept-edits",
+      "auto",
+      "full-access",
+    ] as const) {
+      const source = makeSourceProjection(sourceRun);
+      const inherited = yield* planFork(
+        sourceRun,
+        {
+          ...source,
+          thread: { ...source.thread, runtimeMode },
+        },
+        { sideChat: true },
+      );
+      assert.equal(inherited.targetThread.runtimeMode, runtimeMode);
+    }
+
+    const sideChatSource = makeSourceProjection(sourceRun);
+    const sideChatProjection = {
+      ...sideChatSource,
+      thread: {
+        ...sideChatSource.thread,
+        lineage: { ...sideChatSource.thread.lineage, sideChat: true },
+      },
+    };
+    const forkOfSideChat = yield* planFork(sourceRun, sideChatProjection);
+    assert.isUndefined(forkOfSideChat.targetThread.lineage.sideChat);
+
+    const nested = yield* planFork(sourceRun, sideChatProjection, { sideChat: true }).pipe(
+      Effect.flip,
+    );
+    assert.equal(nested.cause, "A side chat cannot start another side chat.");
+
+    const subagentSource = makeSourceProjection(sourceRun);
+    const fromSubagent = yield* planFork(
+      sourceRun,
+      {
+        ...subagentSource,
+        thread: {
+          ...subagentSource.thread,
+          lineage: { ...subagentSource.thread.lineage, relationshipToParent: "subagent" },
+        },
+      },
+      { sideChat: true },
+    ).pipe(Effect.flip);
+    assert.equal(fromSubagent.cause, "A subagent cannot start a side chat.");
+  }),
+);
+
+it.effect("plans a side chat without a stable source run from the parent thread", () =>
+  Effect.gen(function* () {
+    const sourceRun = makeSourceRun("running");
+    const planned = yield* planFork(sourceRun, makeSourceProjection(sourceRun), {
+      sideChat: true,
+    }).pipe(
+      Effect.flatMap(() => Effect.die("a running source run is not forkable")),
+      Effect.catchTag("ThreadForkPlanError", () =>
+        Effect.gen(function* () {
+          const service = yield* ThreadForkService.ThreadForkServiceV2;
+          const source = makeSourceProjection(sourceRun);
+          return yield* service.plan({
+            sourceProjection: source,
+            sourceRun: null,
+            sourceProviderThread: undefined,
+            canonicalSourcePoint: { threadId: sourceThreadId },
+            transferId: ContextTransferId.make("context-transfer:side-chat-first-turn"),
+            targetThreadId,
+            sideChat: true,
+            createdBy: "user",
+            creationSource: "web",
+            createdAt: forkCreatedAt,
+          });
+        }).pipe(Effect.provide(ThreadForkService.layer)),
+      ),
+    );
+    assert.isNull(planned.targetThread.forkedFrom);
+    assert.isTrue(planned.targetThread.lineage.sideChat);
+    assert.equal(
+      planned.transfer.sourceProviderInstanceId,
+      makeSourceProjection(sourceRun).thread.providerInstanceId,
+    );
   }),
 );
