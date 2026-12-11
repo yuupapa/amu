@@ -293,6 +293,7 @@ const make = Effect.gen(function* () {
     input: PreparationInput,
     threadId: ThreadId,
     runId: RunId | null,
+    releaseWorkspace: Effect.Effect<void>,
   ) {
     const project = yield* projects.getById(input.projectId).pipe(
       Effect.mapError(mapError(input, "resolve-project", threadId)),
@@ -607,16 +608,20 @@ const make = Effect.gen(function* () {
       }
       yield* setupTracker.markUncancellable(threadId);
       yield* setupTracker.stageStatus(threadId, "agent", "running");
-      if (runId !== null) {
-        yield* threads
-          .dispatch({
-            type: "prepared-run.release",
-            commandId: CommandId.make(`${input.commandId}:release`),
-            threadId,
-            runId,
-          })
-          .pipe(Effect.mapError(mapError(input, "release-run", threadId)));
-      }
+      yield* Effect.gen(function* () {
+        if (runId !== null) {
+          yield* threads
+            .dispatch({
+              type: "prepared-run.release",
+              commandId: CommandId.make(`${input.commandId}:release`),
+              threadId,
+              runId,
+            })
+            .pipe(Effect.mapError(mapError(input, "release-run", threadId)));
+        }
+        // Past this point a cancel cannot remove the worktree, so side chats may share it.
+        yield* releaseWorkspace;
+      }).pipe(Effect.uninterruptible);
       yield* setupTracker.stageStatus(threadId, "agent", "done");
       yield* awaitAsyncSetup;
       yield* setupTracker.finish(threadId, "done");
@@ -726,7 +731,14 @@ const make = Effect.gen(function* () {
     threadId: ThreadId,
     runId: RunId | null,
   ) {
-    yield* prepareInBackground(input, threadId, runId).pipe(
+    // A held workspace refuses side chats, which would share a checkout a cancel removes.
+    yield* Effect.acquireUseRelease(
+      input.workspaceStrategy.type === "worktree"
+        ? setupTracker.holdWorkspace(threadId)
+        : Effect.succeed(Effect.void),
+      (release) => prepareInBackground(input, threadId, runId, release),
+      (release) => release,
+    ).pipe(
       Effect.onError((cause) =>
         failPreparedRun(
           input,

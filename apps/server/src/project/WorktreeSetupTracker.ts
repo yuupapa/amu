@@ -80,6 +80,9 @@ export class WorktreeSetupTracker extends Context.Service<
      * Returns false when nothing is running or the setup is past cancellation.
      */
     readonly cancel: (threadId: ThreadId) => Effect.Effect<boolean>;
+    /** Holds a newly allocated workspace through blocking preparation and any rollback. */
+    readonly holdWorkspace: (threadId: ThreadId) => Effect.Effect<Effect.Effect<void>>;
+    readonly workspaceIsHeld: (threadId: ThreadId) => Effect.Effect<boolean>;
     readonly get: (threadId: ThreadId) => Effect.Effect<WorktreeSetupSnapshot | null>;
     /** Emits the current snapshot (or null) first, then every change until unsubscribed. */
     readonly stream: (threadId: ThreadId) => Stream.Stream<WorktreeSetupSnapshot | null>;
@@ -119,6 +122,7 @@ function emptyStage(id: WorktreeSetupStageId): WorktreeSetupStage {
 
 export const make = Effect.gen(function* () {
   const setups = yield* Ref.make(new Map<ThreadId, TrackedSetup>());
+  const workspaceHolds = new Map<ThreadId, number>();
   const changes = yield* PubSub.unbounded<{
     readonly threadId: ThreadId;
     readonly snapshot: WorktreeSetupSnapshot | null;
@@ -316,6 +320,21 @@ export const make = Effect.gen(function* () {
       return true;
     });
 
+  const holdWorkspace = (threadId: ThreadId) =>
+    Effect.sync(() => {
+      workspaceHolds.set(threadId, (workspaceHolds.get(threadId) ?? 0) + 1);
+      let released = false;
+      return Effect.sync(() => {
+        if (released) return;
+        released = true;
+        const count = workspaceHolds.get(threadId) ?? 1;
+        if (count === 1) workspaceHolds.delete(threadId);
+        else workspaceHolds.set(threadId, count - 1);
+      });
+    });
+
+  const workspaceIsHeld = (threadId: ThreadId) => Effect.sync(() => workspaceHolds.has(threadId));
+
   const get: WorktreeSetupTracker["Service"]["get"] = (threadId) =>
     Ref.get(setups).pipe(Effect.map((current) => current.get(threadId)?.snapshot ?? null));
 
@@ -358,6 +377,8 @@ export const make = Effect.gen(function* () {
     finish,
     markUncancellable,
     cancel,
+    holdWorkspace,
+    workspaceIsHeld,
     get,
     stream,
   });

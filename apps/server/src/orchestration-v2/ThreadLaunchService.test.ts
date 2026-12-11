@@ -1424,6 +1424,59 @@ it.effect("retries a failed workspace preparation on the same run", () => {
   }).pipe(Effect.provide(harness.layer));
 });
 
+it.effect("refuses a side chat while a cancellable worktree setup holds the checkout", () => {
+  const entered = Deferred.makeUnsafe<void>();
+  const harness = makeHarness({
+    runSetup: () => Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never)),
+  });
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+    const launched = yield* launches.launch(
+      launchInput({
+        command: "command:launch:side-chat-held",
+        thread: "thread:launch:side-chat-held",
+        message: "Start",
+        workspace: { type: "worktree", baseRef: "main", branch: "feature/held" },
+      }),
+    );
+    yield* Deferred.await(entered);
+    const preparing = yield* threads.getThreadProjection(launched.threadId);
+    assert.equal(preparing.thread.worktreePath, "/repo-worktrees/feature");
+    assert.isTrue(yield* tracker.workspaceIsHeld(launched.threadId));
+
+    const refused = yield* threads
+      .dispatch({
+        type: "thread.fork",
+        commandId: CommandId.make("command:launch:side-chat-held:fork"),
+        sourceThreadId: launched.threadId,
+        targetThreadId: ThreadId.make("thread:launch:side-chat-held:side"),
+        sourcePoint: { type: "latest_stable" },
+        sideChat: true,
+        createdBy: "user",
+        creationSource: "web",
+      })
+      .pipe(Effect.flip);
+    assert.equal(refused._tag, "OrchestratorDispatchError");
+    assert.include(
+      String("cause" in refused ? refused.cause : refused),
+      "is still preparing its worktree",
+    );
+
+    // Cancelling removes the checkout, and the hold ends with the rollback.
+    assert.isTrue(yield* tracker.cancel(launched.threadId));
+    yield* waitUntil(() =>
+      threads
+        .getThreadProjection(launched.threadId)
+        .pipe(Effect.map((projection) => projection.thread.worktreePath === null)),
+    );
+    yield* waitUntil(() =>
+      tracker.workspaceIsHeld(launched.threadId).pipe(Effect.map((held) => !held)),
+    );
+  }).pipe(Effect.provide(harness.layer));
+});
+
 it.effect("a retry reuses a recorded worktree without undoing its branch rename", () => {
   let setupFailures = 1;
   const harness = makeHarness({
