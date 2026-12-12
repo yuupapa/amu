@@ -251,10 +251,12 @@ import { useStableCallback } from "../hooks/useStableCallback";
 import SideChatPane from "./chat/SideChatPane";
 import { useSideChat } from "./chat/useSideChat";
 import {
+  beginSideChatFocusIntent,
   chatKeyOwnership,
   closedSideChatNeedsDelete,
   isInSideChatPane,
   openSideChatTab,
+  requestSideChatFocus,
   type SideChatParentPanel,
   sideChatPopupOwner,
   takeSideChatFocusRequest,
@@ -6228,6 +6230,14 @@ export default function ChatView(props: ChatViewProps) {
   const activateRightPanelSurface = useCallback(
     (surface: RightPanelSurface) => {
       if (!activeThreadRef) return;
+      // Selecting another side chat's tab focuses its composer: the pane mounts for the
+      // tab and takes the request once its composer is there.
+      if (surface.kind === "side-chat" && surface.id !== renderedRightPanelSurface?.id) {
+        requestSideChatFocus(
+          scopeThreadRef(activeThreadRef.environmentId, surface.threadId),
+          beginSideChatFocusIntent(),
+        );
+      }
       useRightPanelStore.getState().activateSurface(activeThreadRef, surface.id);
       if (surface.kind === "preview" && surface.resourceId) {
         setActivePreviewTab(activeThreadRef, surface.resourceId);
@@ -6239,7 +6249,7 @@ export default function ChatView(props: ChatViewProps) {
         onDiffPanelOpen?.();
       }
     },
-    [activeThreadRef, diffOpen, onDiffPanelOpen],
+    [activeThreadRef, diffOpen, onDiffPanelOpen, renderedRightPanelSurface?.id],
   );
   const toggleRightPanel = useCallback(() => {
     if (!activeThreadRef) return;
