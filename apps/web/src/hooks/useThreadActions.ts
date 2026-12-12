@@ -472,10 +472,19 @@ export function useThreadActions() {
               }),
             )
           : undefined;
-      const survivingThreads =
-        deletedIds && deletedIds.size > 0
-          ? threads.filter((entry) => entry.id === threadRef.threadId || !deletedIds.has(entry.id))
-          : threads;
+      // Deleting a thread also deletes its side chats, which share its worktree.
+      const removedIds = new Set<ThreadId>(deletedIds);
+      for (const entry of threads) {
+        if (
+          entry.lineage.sideChat === true &&
+          entry.lineage.parentThreadId === threadRef.threadId
+        ) {
+          removedIds.add(entry.id);
+        }
+      }
+      const survivingThreads = threads.filter(
+        (entry) => entry.id === threadRef.threadId || !removedIds.has(entry.id),
+      );
       const orphanedWorktreePath = getOrphanedWorktreePathForThread(
         survivingThreads,
         threadRef.threadId,
@@ -552,6 +561,18 @@ export function useThreadActions() {
       refreshArchivedThreadsForEnvironment(threadRef.environmentId);
       releaseComposerDraftUploads(threadRef);
       clearComposerDraftForThread(threadRef);
+      // The server deletes the thread's side chats with it.
+      for (const entry of threads) {
+        if (
+          entry.lineage.sideChat !== true ||
+          entry.lineage.parentThreadId !== threadRef.threadId
+        ) {
+          continue;
+        }
+        const sideChatRef = scopeThreadRef(threadRef.environmentId, entry.id);
+        releaseComposerDraftUploads(sideChatRef);
+        clearComposerDraftForThread(sideChatRef);
+      }
       clearProjectDraftThreadById(
         scopeProjectRef(threadRef.environmentId, thread.projectId),
         threadRef,

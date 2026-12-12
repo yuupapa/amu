@@ -457,7 +457,7 @@ interface MessagesTimelineProps {
     sourceAnchor: AssistantCitationSourceAnchor,
   ) => boolean;
   /** Starts a side chat whose draft quotes the selection; absent where none can start. */
-  onAskAssistantTextInSideChat?: (citation: AssistantCitation) => void;
+  onAskAssistantTextInSideChat?: (citation: AssistantCitation) => boolean;
   isWorking: boolean;
   /** The live work belongs to a runless root turn (a provider-native subagent). */
   runlessWorkActive?: boolean;

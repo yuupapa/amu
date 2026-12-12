@@ -1565,6 +1565,37 @@ describe("getFallbackThreadIdAfterDelete", () => {
 
     expect(fallbackThreadId).toBe(ThreadId.make("thread-next"));
   });
+
+  it("does not land in a side chat or subagent", () => {
+    const thread = (id: string, createdAt: string, lineage?: Partial<Thread["lineage"]>) => {
+      const base = makeThread({
+        id: ThreadId.make(id),
+        projectId: ProjectId.make("project-1"),
+        createdAt,
+        messages: [],
+      });
+      return lineage ? { ...base, lineage: { ...base.lineage, ...lineage } } : base;
+    };
+    const fallbackThreadId = getFallbackThreadIdAfterDelete({
+      threads: [
+        thread("thread-active", "2026-03-09T10:05:00.000Z"),
+        thread("thread-side-chat", "2026-03-09T10:12:00.000Z", {
+          parentThreadId: ThreadId.make("thread-active"),
+          relationshipToParent: "fork",
+          sideChat: true,
+        }),
+        thread("thread-subagent", "2026-03-09T10:11:00.000Z", {
+          parentThreadId: ThreadId.make("thread-active"),
+          relationshipToParent: "subagent",
+        }),
+        thread("thread-listed", "2026-03-09T10:10:00.000Z"),
+      ],
+      deletedThreadId: ThreadId.make("thread-active"),
+      sortOrder: "created_at",
+    });
+
+    expect(fallbackThreadId).toBe(ThreadId.make("thread-listed"));
+  });
 });
 describe("sortProjectsForSidebar", () => {
   it("sorts projects by the most recent user message across their threads", () => {

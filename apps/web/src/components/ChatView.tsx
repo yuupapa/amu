@@ -864,6 +864,14 @@ const EMBEDDED_SIDE_CHAT_SHORTCUT_COMMANDS: ReadonlySet<string> = new Set([
   "composer.workspace",
   "composer.branch",
   "composer.previousWorktree",
+  "thread.steerQueuedMessage",
+  "thread.editQueuedMessage",
+]);
+/** Panel chords the chat around a side chat still runs while focus is in the side chat. */
+const SIDE_CHAT_PANE_PARENT_COMMANDS: ReadonlySet<string> = new Set([
+  "rightPanel.toggle",
+  "rightPanel.close",
+  "rightPanel.toggleMaximized",
 ]);
 
 type ChatViewProps =
@@ -5258,9 +5266,10 @@ export default function ChatView(props: ChatViewProps) {
               ? "Available once the thread's worktree is set up."
               : null;
   const openSideChat = useStableCallback(() => void sideChat.open());
-  const askAssistantTextInSideChat = useStableCallback((citation: AssistantCitation) => {
-    void sideChat.openDraft(formatAssistantCitationForComposer(citation));
-  });
+  // The citation goes to the side chat's own draft, unsent; this thread's draft stays as it is.
+  const askAssistantTextInSideChat = useStableCallback((citation: AssistantCitation) =>
+    sideChat.openDraft(formatAssistantCitationForComposer(citation)),
+  );
   // What the side chat borrows from this view. A maximized panel covers the terminal drawer
   // the command runs in, so it steps back first.
   const sideChatParentPanel = useMemo<SideChatParentPanel>(
@@ -8251,8 +8260,8 @@ export default function ChatView(props: ChatViewProps) {
       if (!activeThreadId || isCommandPaletteOpen()) {
         return;
       }
-      // Keys pressed in a side chat belong to it, not to the chat around it.
-      if (!embedded && isInSideChatPane(event.target)) return;
+      // Keys pressed in a side chat belong to it, except the panel chords around it.
+      const inSideChatPane = !embedded && isInSideChatPane(event.target);
       const terminalFocusOwner = getTerminalFocusOwner();
       if (event.defaultPrevented && terminalFocusOwner === null) {
         return;
@@ -8261,6 +8270,7 @@ export default function ChatView(props: ChatViewProps) {
 
       if (
         !embedded &&
+        !inSideChatPane &&
         !shortcutContext.terminalFocus &&
         !shortcutContext.modelPickerOpen &&
         shouldTypeToFocusComposer(event)
@@ -8276,8 +8286,9 @@ export default function ChatView(props: ChatViewProps) {
         context: shortcutContext,
       });
       if (!command) return;
-      // A side chat leaves the window to the chat around it and runs only composer chords.
+      // A side chat leaves the window to the chat around it and runs only its own chords.
       if (embedded && !EMBEDDED_SIDE_CHAT_SHORTCUT_COMMANDS.has(command)) return;
+      if (inSideChatPane && !SIDE_CHAT_PANE_PARENT_COMMANDS.has(command)) return;
 
       if (command === "thread.copyReference") {
         event.preventDefault();

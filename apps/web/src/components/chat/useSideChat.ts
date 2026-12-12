@@ -24,8 +24,9 @@ type SideChatStart = { readonly prompt?: string; readonly draft?: string };
  * Starts side chats from `threadRef`, or offers none when it is null. `open` forks the thread's
  * latest stable point, sends `prompt` there with `readSettings()` (the parent composer's
  * permission mode and model, with its reasoning level), and shows the side chat's tab.
- * `openDraft` leaves `draft` unsent in the side chat's composer instead. Both resolve false when
- * the side chat did not start, or another one is still starting.
+ * `open` resolves false when the side chat did not start or another one is still starting.
+ * `openDraft` leaves `draft` unsent in the side chat's composer instead, and returns false at
+ * once when another side chat is still starting.
  */
 export function useSideChat(input: {
   readonly threadRef: ScopedThreadRef | null;
@@ -135,6 +136,11 @@ export function useSideChat(input: {
   return {
     available: input.threadRef !== null,
     open: useStableCallback((prompt?: string) => begin(prompt ? { prompt } : {})),
-    openDraft: useStableCallback((draft: string) => begin({ draft })),
+    // Returns false at once while another side chat is starting, so the caller keeps its text.
+    openDraft: useStableCallback((draft: string) => {
+      if (!input.threadRef || pendingRef.current) return false;
+      void begin({ draft });
+      return true;
+    }),
   };
 }
