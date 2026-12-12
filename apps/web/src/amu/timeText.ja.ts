@@ -6,11 +6,15 @@
  * producing English; domTranslation.ts calls this after the dictionary misses.
  */
 
-const DURATION = /^(?:(\d+)d)? ?(?:(\d+)h)? ?(?:(\d+)m)? ?(?:(\d+)s)?$/;
+// Seconds may carry a decimal: formatDuration writes "8.0s" under ten seconds.
+const DURATION = /^(?:(\d+)d)? ?(?:(\d+)h)? ?(?:(\d+)m)? ?(?:(\d+(?:\.\d+)?)s)?$/;
+const MILLISECONDS = /^(\d+)ms$/;
 const UNITS = ["日", "時間", "分", "秒"] as const;
 
-/** "1d 3h" → "1日3時間"; null for anything that is not a plain duration. */
+/** "1d 3h" → "1日3時間", "450ms" → "450ミリ秒"; null for anything that is not a plain duration. */
 function translateDuration(text: string): string | null {
+  const milliseconds = MILLISECONDS.exec(text);
+  if (milliseconds !== null) return `${milliseconds[1]}ミリ秒`;
   const match = DURATION.exec(text);
   if (match === null) return null;
   const parts = match

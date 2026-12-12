@@ -191,6 +191,7 @@ import {
   type ComposerSubmissionIntent,
   collapseExpandedComposerCursor,
   formatAssistantCitationForComposer,
+  parseSideChatCommand,
   parseStandaloneComposerSlashCommand,
 } from "../composer-logic";
 import {
@@ -250,10 +251,12 @@ import { useStableCallback } from "../hooks/useStableCallback";
 import SideChatPane from "./chat/SideChatPane";
 import { useSideChat } from "./chat/useSideChat";
 import {
+  beginSideChatFocusIntent,
   chatKeyOwnership,
   closedSideChatNeedsDelete,
   isInSideChatPane,
   openSideChatTab,
+  requestSideChatFocus,
   type SideChatParentPanel,
   sideChatPopupOwner,
   takeSideChatFocusRequest,
@@ -6227,6 +6230,14 @@ export default function ChatView(props: ChatViewProps) {
   const activateRightPanelSurface = useCallback(
     (surface: RightPanelSurface) => {
       if (!activeThreadRef) return;
+      // Selecting another side chat's tab focuses its composer: the pane mounts for the
+      // tab and takes the request once its composer is there.
+      if (surface.kind === "side-chat" && surface.id !== renderedRightPanelSurface?.id) {
+        requestSideChatFocus(
+          scopeThreadRef(activeThreadRef.environmentId, surface.threadId),
+          beginSideChatFocusIntent(),
+        );
+      }
       useRightPanelStore.getState().activateSurface(activeThreadRef, surface.id);
       if (surface.kind === "preview" && surface.resourceId) {
         setActivePreviewTab(activeThreadRef, surface.resourceId);
@@ -6238,7 +6249,7 @@ export default function ChatView(props: ChatViewProps) {
         onDiffPanelOpen?.();
       }
     },
-    [activeThreadRef, diffOpen, onDiffPanelOpen],
+    [activeThreadRef, diffOpen, onDiffPanelOpen, renderedRightPanelSurface?.id],
   );
   const toggleRightPanel = useCallback(() => {
     if (!activeThreadRef) return;
@@ -9422,6 +9433,18 @@ export default function ChatView(props: ChatViewProps) {
         ])
       : promptRef.current;
     if (editingQueuedRun !== null) {
+      // A queued message stays in its thread, so saving `/side` would send it to main.
+      if (!directAnnotation && parseSideChatCommand(promptAtSend)) {
+        toastManager.add(
+          stackedThreadToast({
+            type: "warning",
+            title: "Queued message not updated",
+            description:
+              "A queued message can't move to a side chat. Remove /side or /btw to save it.",
+          }),
+        );
+        return;
+      }
       // Edit mode repurposes the composer: sending saves the queued message
       // in place instead of dispatching a new turn.
       if (queuedEditSaveInFlightRef.current) return;

@@ -911,4 +911,19 @@ export const japaneseUiTextV2: Readonly<Record<string, string>> = {
   "Could not set the side chat's permission mode.":
     "サイドチャットの権限モードを設定できませんでした。",
   "Could not send the side chat message.": "サイドチャットにメッセージを送れませんでした。",
+  "Queued message not updated": "キューのメッセージを更新しませんでした",
+  "A queued message can't move to a side chat. Remove /side or /btw to save it.":
+    "キューのメッセージはサイドチャットに移せません。保存するには /side か /btw を外してください。",
+  // Side chat tab titles' accessible names (RightPanelTabs sideChatTabState)
+  "{0}, running": "{0}、実行中",
+  "{0}, needs approval": "{0}、承認待ち",
+  "{0}, needs input": "{0}、入力待ち",
+  // Thread details heading above forks, subagents and side chats (ThreadRelationshipsControl)
+  Lineage: "関連スレッド",
+  "Lineage · {0} running": "関連スレッド・{0} 件実行中",
+  // Finished-turn summary row; "Working for" with the live timer is in uiText.ja.ts
+  "Worked for {0}": "作業時間 {0}",
+  Worked: "作業済み",
+  "You stopped after {0}": "{0}で停止しました",
+  "You stopped this response": "この返答を止めました",
 };
