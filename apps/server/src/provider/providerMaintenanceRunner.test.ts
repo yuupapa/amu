@@ -285,6 +285,82 @@ describe("providerMaintenanceRunner", () => {
     );
   });
 
+  it.effect.each([
+    "missing binary",
+    "missing package",
+    "broken install",
+    "installer failure",
+    "success",
+  ])("checks managed npm releases: %s", (scenario) => {
+    const calls: Array<ReadonlyArray<string>> = [];
+    return Effect.gen(function* () {
+      const { registry } = yield* makeRegistry({ ...baseProvider, version: "0.159.0" });
+      const updater = yield* makeTestRunner({
+        ...registry,
+        getProviders: Effect.map(registry.getProviders, (providers) => {
+          const last = calls.at(-1);
+          if (last?.[0] !== "install" || last.includes("@openai/codex@0.159.0")) return providers;
+          return providers.map((p) => ({
+            ...p,
+            installed: scenario === "success",
+            version: scenario === "success" ? "0.160.0" : null,
+          }));
+        }),
+        getProviderMaintenanceCapabilitiesForInstance: () =>
+          Effect.succeed(
+            makeProviderMaintenanceCapabilities({
+              provider: CODEX_DRIVER,
+              packageName: "@openai/codex",
+              updateExecutable: "npm",
+              updateArgs: [
+                "install",
+                "-g",
+                "--prefix",
+                "/fixture",
+                "--allow-scripts=@openai/codex",
+                "@openai/codex@latest",
+              ],
+              updateLockKey: "npm-global:/fixture",
+            }),
+          ),
+      });
+      const result = yield* updater.updateProvider(CODEX_DRIVER);
+      const state = result.providers[0]?.updateState;
+      assert.strictEqual(state?.status, scenario === "success" ? "succeeded" : "failed");
+      assert.strictEqual(calls[0]?.[2], "@openai/codex@0.160.0");
+      if (scenario !== "missing package")
+        assert.match(calls[1]?.[2] ?? "", /^@openai[/]codex@0[.]160[.]0-\w+-\w+$/);
+      const installs = calls.filter((args) => args[0] === "install").map((args) => args.at(-1));
+      if (scenario.startsWith("missing")) {
+        assert.deepStrictEqual(installs, []);
+        assert.include(state?.message ?? "", "404");
+      } else if (scenario === "broken install" || scenario === "installer failure") {
+        assert.deepStrictEqual(installs, ["@openai/codex@0.160.0", "@openai/codex@0.159.0"]);
+        assert.include(state?.message ?? "", "戻しました");
+      } else assert.deepStrictEqual(installs, ["@openai/codex@0.160.0"]);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          layerNonWindowsPlatform,
+          layerLatestVersionHttpClient("0.160.0"),
+          layerMockSpawner((_cmd, args) => {
+            calls.push(args);
+            if (
+              scenario === "installer failure" &&
+              args.includes("@openai/codex@0.160.0") &&
+              args[0] === "install"
+            )
+              return { code: 1 };
+            return calls.length ===
+              (scenario === "missing package" ? 1 : scenario === "missing binary" ? 2 : 0)
+              ? { code: 1, stderr: "npm error E404" }
+              : { stdout: "ok" };
+          }),
+        ),
+      ),
+    );
+  });
+
   it.effect("reinstalls the previous version when the post-update check fails", () => {
     const calls: Array<ReadonlyArray<string>> = [];
     let setVersion: (version: string) => void = () => {};

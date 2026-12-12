@@ -22,6 +22,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { HttpClient } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as NodeProcess from "node:process";
 import * as NodeUtil from "node:util";
 
 import * as ModelManifest from "./ModelManifest.ts";
@@ -522,10 +523,75 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                     candidate.driver === provider && candidate.instanceId === instanceId,
                 )
                 ?.version?.replace(/^v/, "") ?? null;
-            yield* setRunningMessage(`Running ${describeCommand(command)}`);
-            const result = yield* runMaintenanceCommand(command, setRunningMessage);
+            // Pin the same release we verify. npm may silently skip missing optional binaries.
+            const managedNpm = command.executable === "npm" && command.args.includes("--prefix");
+            let install = command;
+            if (managedNpm) {
+              const pinned =
+                candidateVersion && makeTargetedProviderUpdateAction(fresh, candidateVersion);
+              if (
+                !pinned ||
+                !fresh.packageName ||
+                !previousVersion ||
+                !makeTargetedProviderUpdateAction(fresh, previousVersion)
+              ) {
+                return yield* finish(
+                  makeUpdateState({
+                    status: "failed",
+                    startedAt,
+                    finishedAt: yield* nowIso,
+                    message: "更新先または復旧用の版を確認できないため、更新を見送りました。",
+                  }),
+                );
+              }
+              install = {
+                ...pinned,
+                args: ["install", "--prefer-offline", ...pinned.args.slice(1)],
+              };
+              const name = fresh.packageName;
+              const specs = [name + "@" + candidateVersion];
+              if (name === "@openai/codex")
+                specs.push(
+                  name +
+                    "@" +
+                    candidateVersion +
+                    "-" +
+                    NodeProcess.platform +
+                    "-" +
+                    NodeProcess.arch,
+                );
+              if (name === "@anthropic-ai/claude-code" && NodeProcess.platform === "darwin")
+                specs.push(name + "-darwin-" + NodeProcess.arch + "@" + candidateVersion);
+              for (const spec of specs) {
+                yield* setRunningMessage(`配布ファイルを確認しています（${spec}）`);
+                const probe = yield* runMaintenanceCommand(
+                  {
+                    ...command,
+                    args: ["cache", "add", spec, "--ignore-scripts", "--fetch-retries=1"],
+                  },
+                  setRunningMessage,
+                );
+                if (probe.timedOut || probe.exitCode !== 0) {
+                  const reason = /E404|404 Not Found/i.test(probe.stderr)
+                    ? "npmの配布先でファイルが見つかりません（404）"
+                    : "npmから配布ファイルを取得できませんでした";
+                  return yield* finish(
+                    makeUpdateState({
+                      status: "failed",
+                      startedAt,
+                      finishedAt: yield* nowIso,
+                      message: `${reason}。${spec} への更新を見送り、現在の版を維持しました。`,
+                      output: commandOutput(probe),
+                    }),
+                  );
+                }
+              }
+            }
+            yield* setRunningMessage(`Running ${describeCommand(install)}`);
+            const result = yield* runMaintenanceCommand(install, setRunningMessage);
             const finishedAt = yield* nowIso;
-            if (result.timedOut || result.exitCode !== 0) {
+            const installFailed = result.timedOut || result.exitCode !== 0;
+            if (installFailed && !managedNpm) {
               return yield* finish(
                 makeUpdateState({
                   status: "failed",
@@ -564,12 +630,44 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
             const stillOutdated =
               targetVersion === undefined &&
               verifiedProviders.some((verifiedProvider) => isOutdatedProvider(verifiedProvider));
-            if (!couldNotVerify && !stillOutdated) {
-              const check = yield* postUpdateCheck({ provider, instanceId });
+            const versionMismatch =
+              managedNpm &&
+              (couldNotVerify ||
+                verifiedProviders.some((p) => p.version?.replace(/^v/, "") !== candidateVersion));
+            if (
+              installFailed &&
+              verifiedProviders.length > 0 &&
+              verifiedProviders.every(
+                (p) => p.installed && p.version?.replace(/^v/, "") === previousVersion,
+              )
+            ) {
+              return yield* finish(
+                makeUpdateState({
+                  status: "failed",
+                  startedAt,
+                  finishedAt,
+                  message: failureMessage(result),
+                  output: commandOutput(result),
+                }),
+              );
+            }
+            if (managedNpm || (!couldNotVerify && !stillOutdated)) {
+              const check =
+                installFailed || versionMismatch
+                  ? {
+                      ok: false as const,
+                      reason: installFailed
+                        ? failureMessage(result)
+                        : "更新したCLIの起動またはバージョンを確認できませんでした。",
+                    }
+                  : yield* postUpdateCheck({ provider, instanceId });
               if (!check.ok) {
                 const rollback =
                   previousVersion !== null
-                    ? makeTargetedProviderUpdateAction(verified, previousVersion)
+                    ? makeTargetedProviderUpdateAction(
+                        managedNpm ? fresh : verified,
+                        previousVersion,
+                      )
                     : null;
                 if (!rollback) {
                   return yield* finish(
@@ -598,8 +696,11 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                 const rolledBack =
                   rollbackResult.exitCode === 0 &&
                   !rollbackResult.timedOut &&
-                  restoredProviders.some(
-                    (candidate) => candidate.version?.replace(/^v/, "") === previousVersion,
+                  restoredProviders.length > 0 &&
+                  restoredProviders.every(
+                    (candidate) =>
+                      candidate.installed &&
+                      candidate.version?.replace(/^v/, "") === previousVersion,
                   );
                 return yield* finish(
                   makeUpdateState({
