@@ -1045,6 +1045,10 @@ export const OrchestrationV2ContextHandoff = Schema.Struct({
       itemIds: Schema.Array(TurnItemId),
       // Covered by recovery instructions, but not present in native model history.
       omittedItemIds: Schema.optional(Schema.Array(TurnItemId)),
+      // Amu: what a side chat was shown of each item, so an item is sent again only when it changed.
+      itemDigests: Schema.optional(
+        Schema.Array(Schema.Struct({ itemId: TurnItemId, digest: Schema.String })),
+      ),
     }),
   ),
   detailInTurnItem: Schema.optional(Schema.Literal(true)),

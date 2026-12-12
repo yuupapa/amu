@@ -253,7 +253,6 @@ function makeForkDeltaSummary(input: {
 }
 
 const SIDE_CHAT_CONTEXT_MAX_CHARS = 8_000;
-const SIDE_CHAT_SETTLED_RUN_MARGIN_MS = 60_000;
 
 const isInProgressItem = (item: OrchestrationV2TurnItem): boolean =>
   item.status === "pending" ||
@@ -278,7 +277,7 @@ function summarizeSideChatItem(item: OrchestrationV2TurnItem): string | null {
 /**
  * Oldest first; raw parent items are summarized only until the context cap is reached.
  * `update` renders a later question's block: no framing, and nothing when no item is new.
- * `sentItems` are in the text, `truncatedItems` are older ones the cap left out.
+ * `sentItems` are in the text; `truncatedItems` are older ones the cap left out, still unsent.
  */
 export function renderSideChatContext(input: {
   readonly parentThreadId: ThreadId;
@@ -295,7 +294,7 @@ export function renderSideChatContext(input: {
     : "You are in a side chat beside the main thread. The main thread may still be running in the same worktree. Answer the user's questions; do not continue or redo the main thread's task.";
   const header = `${
     input.update
-      ? "Main thread activity since your previous message in this side chat"
+      ? "Main thread activity not yet shown in this side chat"
       : "Main thread activity since this side chat's starting point"
   }${input.parentRunning ? " (the main thread is still running)" : ""}:`;
   const truncated = "- Earlier items truncated.";
@@ -341,15 +340,39 @@ export function makeSideChatContext(input: {
   return renderSideChatContext(input).text;
 }
 
+/** Amu: a short hash of the line a side chat is shown for an item; null when it shows none. */
+export const sideChatItemDigest = (item: OrchestrationV2TurnItem): string | null => {
+  const line = summarizeSideChatItem(item);
+  if (line === null) return null;
+  // Two FNV-1a passes with different offsets: only tells one shown line from another.
+  let first = 0x811c9dc5;
+  let second = 0x01000193;
+  for (let index = 0; index < line.length; index++) {
+    const code = line.charCodeAt(index);
+    first = Math.imul(first ^ code, 0x01000193);
+    second = Math.imul(second ^ code, 0x811c9dc5);
+  }
+  return `${(first >>> 0).toString(16).padStart(8, "0")}${(second >>> 0).toString(16).padStart(8, "0")}:${line.length}`;
+};
+
+/** The `delivery.itemDigests` of a side chat record that showed `items`. */
+export const sideChatItemDigests = (
+  items: ReadonlyArray<OrchestrationV2TurnItem>,
+): ReadonlyArray<{ readonly itemId: OrchestrationV2TurnItem["id"]; readonly digest: string }> =>
+  items.flatMap((item) => {
+    const digest = sideChatItemDigest(item);
+    return digest === null ? [] : [{ itemId: item.id, digest }];
+  });
+
 /**
  * Amu: upstream gives a side chat the main thread's activity only with its first question.
- * Amu sends, with every question, the parent activity this side chat was not sent yet,
+ * Amu sends, with every question, the parent activity this side chat has not been shown yet,
  * including a running parent turn's progress so far.
  *
- * Each record's `createdAt` is the time of its read. An item counts as sent once a record
- * listed it in `delivery` while it was finished; an unfinished one is sent again only after it
- * changed since the previous read. A parent run that ended well before the previous read was
- * wholly in that read, so its items are not read again.
+ * Every parent item after the fork point is read again each time; no time or run state narrows
+ * the read, since items keep changing after their run ends. An item is left out only while the
+ * latest record that showed it showed the same line (`delivery.itemDigests`), so a changed
+ * item is sent again and one the context cap left out is still unsent.
  */
 export const readSideChatParentActivity = Effect.fn(
   "orchestrationV2.contextHandoff.readSideChatParentActivity",
@@ -368,43 +391,39 @@ export const readSideChatParentActivity = Effect.fn(
     .pipe(Effect.catchTags({ ProjectionStoreThreadNotFoundError: () => Effect.succeed(null) }));
   if (parent === null) return null;
   const readAt = yield* DateTime.now;
-  const previousReadAt = input.sent.reduce<number | undefined>((latest, handoff) => {
-    const sentReadAt = DateTime.toEpochMillis(handoff.createdAt);
-    return latest === undefined || sentReadAt > latest ? sentReadAt : latest;
-  }, undefined);
   const forkOrdinal =
     input.forkRunId === undefined
       ? 0
       : (parent.runs.find((run) => run.id === input.forkRunId)?.ordinal ?? 0);
-  const firstRead = input.sent.length === 0;
   const runIds = [
     ...parent.runs
-      .filter(
-        (run) =>
-          run.ordinal > forkOrdinal &&
-          // Queued messages have not reached the main thread yet.
-          run.status !== "queued" &&
-          (previousReadAt === undefined ||
-            run.completedAt === null ||
-            // A run's last events can commit a little after its completion time.
-            DateTime.toEpochMillis(run.completedAt) >=
-              previousReadAt - SIDE_CHAT_SETTLED_RUN_MARGIN_MS),
-      )
+      // Queued messages have not reached the main thread yet.
+      .filter((run) => run.ordinal > forkOrdinal && run.status !== "queued")
       .map((run) => run.id),
-    ...(firstRead && input.forkRunId === undefined && parent.thread.historyOrigin === "v1_import"
-      ? [null]
-      : []),
+    ...(input.forkRunId === undefined && parent.thread.historyOrigin === "v1_import" ? [null] : []),
   ];
-  const sentItemIds = new Set(
-    input.sent.flatMap((handoff) => [
-      ...(handoff.delivery?.itemIds ?? []),
-      ...(handoff.delivery?.omittedItemIds ?? []),
-    ]),
+  // The latest record wins: `null` marks a record from before digests, which showed the item
+  // in some form that is no longer known.
+  const shown = new Map<OrchestrationV2TurnItem["id"], string | null>();
+  const records = [...input.sent].toSorted(
+    (left, right) =>
+      DateTime.toEpochMillis(left.createdAt) - DateTime.toEpochMillis(right.createdAt),
   );
-  // Without a fork run the first question covers the parent's whole history: inherited fork
-  // rows first, so the cap truncates them first.
+  for (const handoff of records) {
+    const delivery = handoff.delivery;
+    if (delivery === undefined) continue;
+    if (delivery.itemDigests === undefined) {
+      for (const id of [...delivery.itemIds, ...(delivery.omittedItemIds ?? [])]) {
+        shown.set(id, null);
+      }
+    } else {
+      for (const { itemId, digest } of delivery.itemDigests) shown.set(itemId, digest);
+    }
+  }
+  // Without a fork run the side chat covers the parent's whole history: inherited fork rows
+  // first, so the cap leaves them out first.
   const inherited =
-    firstRead && input.forkRunId === undefined
+    input.forkRunId === undefined
       ? yield* readInheritedHandoffItems(projectionStore, parent.thread)
       : [];
   const own =
@@ -416,17 +435,11 @@ export const readSideChatParentActivity = Effect.fn(
             turnItemRunIds: runIds,
           })).turnItems,
         );
-  const items = [...inherited, ...own].filter(
-    (item) =>
-      !sentItemIds.has(item.id) &&
-      // The previous read had this unfinished item as it is now. A change it missed bumps
-      // `updatedAt` again, so a miss lasts until the item's next update.
-      !(
-        previousReadAt !== undefined &&
-        isInProgressItem(item) &&
-        DateTime.toEpochMillis(item.updatedAt) < previousReadAt
-      ),
-  );
+  const items = [...inherited, ...own].filter((item) => {
+    if (!shown.has(item.id)) return true;
+    const digest = shown.get(item.id);
+    return digest !== null && digest !== sideChatItemDigest(item);
+  });
   return {
     readAt,
     items,
@@ -440,12 +453,6 @@ export const readSideChatParentActivity = Effect.fn(
     ),
   };
 });
-
-/** The ids a side chat record lists as sent: finished items only, so unfinished ones are resent. */
-export const sideChatDeliveredItemIds = (
-  items: ReadonlyArray<OrchestrationV2TurnItem>,
-): ReadonlyArray<OrchestrationV2TurnItem["id"]> =>
-  items.filter((item) => !isInProgressItem(item)).map((item) => item.id);
 
 /** Side chat context is prepended to the provider prompt, never replayed as budgeted history. */
 export const isSideChatContextHandoff = (handoff: OrchestrationV2ContextHandoff): boolean =>
