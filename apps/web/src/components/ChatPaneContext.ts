@@ -18,6 +18,8 @@ export interface ChatPaneContextValue {
   focusRequestId: number;
   /** The pane's server thread, for views that would otherwise read the route. */
   threadRef: ScopedThreadRef | null;
+  /** For a nested pane, whether the pane around it is the focused one. */
+  parentIsFocused?: boolean;
 }
 
 export const SINGLE_CHAT_PANE: ChatPaneContextValue = {

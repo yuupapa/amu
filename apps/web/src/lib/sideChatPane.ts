@@ -68,17 +68,99 @@ export function openSideChatTab(
   return true;
 }
 
-// Side chats the user just opened take focus once their composer mounts.
-const pendingFocus = new Set<string>();
-
-/** Asks the side chat `sideChatRef` to focus its composer when it next shows. */
-export function requestSideChatFocus(sideChatRef: ScopedThreadRef): void {
-  pendingFocus.add(scopedThreadKey(sideChatRef));
+/**
+ * Focus for a side chat the user is opening. Begun when the user asks for the side chat and
+ * lost as soon as they type or click anywhere while it starts, so a side chat that takes a
+ * while never pulls focus from wherever the user went meanwhile.
+ */
+export interface SideChatFocusIntent {
+  /** False once the user typed or clicked after asking, or the intent was dropped. */
+  readonly live: () => boolean;
+  readonly drop: () => void;
 }
 
-/** Takes the focus request for `sideChatRef`; true once per request. */
-export function takeSideChatFocusRequest(sideChatRef: ScopedThreadRef): boolean {
-  return pendingFocus.delete(scopedThreadKey(sideChatRef));
+const MODIFIER_KEYS = new Set(["Shift", "Control", "Alt", "Meta", "CapsLock", "Fn"]);
+const liveIntents = new Set<{ live: boolean }>();
+
+function onUserInput(event: Event) {
+  if (event instanceof KeyboardEvent && (event.repeat || MODIFIER_KEYS.has(event.key))) return;
+  for (const intent of liveIntents) intent.live = false;
+  liveIntents.clear();
+  stopWatchingInput();
+}
+
+function stopWatchingInput() {
+  if (liveIntents.size > 0 || typeof window === "undefined") return;
+  window.removeEventListener("keydown", onUserInput, true);
+  window.removeEventListener("pointerdown", onUserInput, true);
+}
+
+/** Starts a focus intent for a side chat the user just asked for. */
+export function beginSideChatFocusIntent(): SideChatFocusIntent {
+  const state = { live: true };
+  if (typeof window !== "undefined") {
+    if (liveIntents.size === 0) {
+      window.addEventListener("keydown", onUserInput, true);
+      window.addEventListener("pointerdown", onUserInput, true);
+    }
+    liveIntents.add(state);
+  }
+  return {
+    live: () => state.live,
+    drop: () => {
+      state.live = false;
+      liveIntents.delete(state);
+      stopWatchingInput();
+    },
+  };
+}
+
+// How long a started side chat waits for its tab to show and take its focus.
+const FOCUS_REQUEST_TTL_MS = 5_000;
+const pendingFocus = new Map<string, SideChatFocusIntent>();
+
+/**
+ * Asks the side chat `sideChatRef` to focus its composer the first time its tab shows. The
+ * request goes when it is taken, when `intent` is lost, or after a few seconds unshown.
+ */
+export function requestSideChatFocus(
+  sideChatRef: ScopedThreadRef,
+  intent: SideChatFocusIntent,
+): void {
+  const key = scopedThreadKey(sideChatRef);
+  pendingFocus.get(key)?.drop();
+  if (!intent.live()) return;
+  pendingFocus.set(key, intent);
+  setTimeout(() => {
+    if (pendingFocus.get(key) !== intent) return;
+    pendingFocus.delete(key);
+    intent.drop();
+  }, FOCUS_REQUEST_TTL_MS);
+}
+
+const EDITABLE_SELECTOR =
+  'input, textarea, select, [contenteditable="true"], [contenteditable="plaintext-only"], [role="textbox"]';
+
+/**
+ * Takes the focus request for `sideChatRef`, once. True only when the user has not typed or
+ * clicked since asking, the parent's pane is still the active one, and focus is not in some
+ * other field: then the side chat may focus its composer.
+ */
+export function takeSideChatFocusRequest(
+  sideChatRef: ScopedThreadRef,
+  input: { readonly parentPaneActive: boolean; readonly activeElement: Element | null },
+): boolean {
+  const key = scopedThreadKey(sideChatRef);
+  const intent = pendingFocus.get(key);
+  if (!intent) return false;
+  pendingFocus.delete(key);
+  const live = intent.live();
+  intent.drop();
+  const owner = sideChatPopupOwner(sideChatRef);
+  const inOtherField =
+    input.activeElement?.closest(EDITABLE_SELECTOR) != null &&
+    sideChatOwnerOf(input.activeElement) !== owner;
+  return live && input.parentPaneActive && !inOtherField;
 }
 
 /**

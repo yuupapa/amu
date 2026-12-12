@@ -11,7 +11,11 @@ import { useRef } from "react";
 import { newMessageId, newThreadId } from "~/lib/utils";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { useStableCallback } from "../../hooks/useStableCallback";
-import { requestSideChatFocus } from "../../lib/sideChatPane";
+import {
+  beginSideChatFocusIntent,
+  requestSideChatFocus,
+  type SideChatFocusIntent,
+} from "../../lib/sideChatPane";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { readThreadShell, waitForThreadShell } from "../../state/entities";
 import { threadEnvironment } from "../../state/threads";
@@ -26,7 +30,8 @@ type SideChatStart = { readonly prompt?: string; readonly draft?: string };
  * latest stable point, sends `prompt` there with `readSettings()` (the parent composer's
  * permission mode and model, with its reasoning level), and shows the side chat's tab.
  * `openDraft` leaves `draft` unsent in the side chat's composer instead. Both resolve true
- * once the side chat's tab shows (and its composer is asked to take focus), and false when it
+ * once the side chat's tab shows (its composer takes focus unless the user typed or clicked
+ * meanwhile), and false when it
  * did not start or another side chat is still starting, so the caller keeps its text.
  */
 export function useSideChat(input: {
@@ -54,7 +59,11 @@ export function useSideChat(input: {
     const error = squashAtomCommandFailure(failure);
     input.onError(error instanceof Error ? error.message : fallback);
   };
-  const start = async (threadRef: ScopedThreadRef, content: SideChatStart) => {
+  const start = async (
+    threadRef: ScopedThreadRef,
+    content: SideChatStart,
+    focusIntent: SideChatFocusIntent,
+  ) => {
     const { runtimeMode, modelSelection } = input.readSettings();
     const targetThreadId = newThreadId();
     const targetRef = scopeThreadRef(threadRef.environmentId, targetThreadId);
@@ -123,7 +132,7 @@ export function useSideChat(input: {
       if (modelSelection !== undefined) drafts.setModelSelection(targetRef, modelSelection);
       if (content.draft !== undefined) drafts.setPrompt(targetRef, content.draft);
     }
-    requestSideChatFocus(targetRef);
+    requestSideChatFocus(targetRef, focusIntent);
     useRightPanelStore.getState().openSideChat(threadRef, targetThreadId);
     return true;
   };
@@ -131,9 +140,16 @@ export function useSideChat(input: {
     const { threadRef } = input;
     if (!threadRef || pendingRef.current) return false;
     pendingRef.current = true;
-    return start(threadRef, content).finally(() => {
-      pendingRef.current = false;
-    });
+    // Typing or clicking while the side chat starts keeps focus where the user went.
+    const focusIntent = beginSideChatFocusIntent();
+    return start(threadRef, content, focusIntent)
+      .then((started) => {
+        if (!started) focusIntent.drop();
+        return started;
+      })
+      .finally(() => {
+        pendingRef.current = false;
+      });
   };
   return {
     available: input.threadRef !== null,

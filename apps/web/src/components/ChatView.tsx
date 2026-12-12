@@ -2009,6 +2009,9 @@ export default function ChatView(props: ChatViewProps) {
   // Window-level listeners read this so only the focused split pane reacts.
   const paneFocusedRef = useRef(chatPane.isFocused);
   paneFocusedRef.current = chatPane.isFocused;
+  // An embedded side chat's pane is focused only with focus inside it; this is its parent's.
+  const parentPaneFocusedRef = useRef(chatPane.parentIsFocused ?? chatPane.isFocused);
+  parentPaneFocusedRef.current = chatPane.parentIsFocused ?? chatPane.isFocused;
   // A short split pane has no room above the centered composer for the
   // new-thread headline; it would run into the header.
   const draftHeadlineHiddenForPaneHeight =
@@ -7075,15 +7078,23 @@ export default function ChatView(props: ChatViewProps) {
     };
   }, [activeThread?.id, focusComposer, terminalUiState.terminalOpen]);
 
-  // A side chat the user just opened takes focus once its composer mounts. The request is
-  // taken only then, so an effect that runs twice still focuses once.
+  // A side chat the user just opened takes focus once its composer mounts, unless the user
+  // went elsewhere meanwhile. The request is taken only then, so an effect that runs twice
+  // still focuses once.
   useEffect(() => {
     if (!embedded || !activeThreadRef) return;
     let frame = 0;
     let attempts = 0;
     const attempt = () => {
       if (composerRef.current) {
-        if (takeSideChatFocusRequest(activeThreadRef)) focusComposer();
+        if (
+          takeSideChatFocusRequest(activeThreadRef, {
+            parentPaneActive: parentPaneFocusedRef.current,
+            activeElement: document.activeElement,
+          })
+        ) {
+          focusComposer();
+        }
         return;
       }
       if (++attempts < 30) frame = window.requestAnimationFrame(attempt);

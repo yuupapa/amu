@@ -29,8 +29,10 @@ export function AssistantSelectionToolbar({
   viewport: HTMLElement | null;
   threadRef: ScopedThreadRef;
   onCite?: (citation: AssistantCitation, sourceAnchor: AssistantCitationSourceAnchor) => boolean;
-  /** Starts a side chat whose unsent draft cites the selection; false keeps the selection. */
-  /** Resolves true once the side chat shows the selection; the selection stays until then. */
+  /**
+   * Starts a side chat whose unsent draft cites the selection. Resolves true once the side
+   * chat shows it; the selection stays until then, and for good when it resolves false.
+   */
   onAskInSideChat?: (citation: AssistantCitation) => Promise<boolean>;
 }) {
   const [selection, setSelection] = useState<{
@@ -39,6 +41,9 @@ export function AssistantSelectionToolbar({
     sourceAnchor: AssistantCitationSourceAnchor;
   } | null>(null);
   const [asking, setAsking] = useState(false);
+  // The selection now shown, read when an Ask in side chat finishes.
+  const selectionRef = useRef(selection);
+  selectionRef.current = selection;
   const toolbarRef = useRef<HTMLDivElement>(null);
   const actionsRef = useRef<ReturnType<typeof observeSelectionActions> | null>(null);
   const backgroundThread = use(BackgroundThreadContext);
@@ -139,10 +144,13 @@ export function AssistantSelectionToolbar({
   };
   const askInSideChat = async () => {
     if (tooLong || asking || !onAskInSideChat) return;
+    const asked = selection.citation;
     setAsking(true);
-    const opened = await onAskInSideChat(selection.citation);
+    const opened = await onAskInSideChat(asked);
     setAsking(false);
-    if (!opened) return;
+    // Text the user selected while the side chat started keeps its selection and toolbar.
+    const current = selectionRef.current?.citation;
+    if (!opened || !current || !sameCitation(current, asked)) return;
     window.getSelection()?.removeAllRanges();
     dismiss();
   };
@@ -192,4 +200,9 @@ export function AssistantSelectionToolbar({
     </div>,
     document.body,
   );
+}
+
+// A selection change re-captures the same text as a new object, so compare what it cites.
+function sameCitation(a: AssistantCitation, b: AssistantCitation): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
 }

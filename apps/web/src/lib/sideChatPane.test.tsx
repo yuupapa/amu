@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { Popover, PopoverPopup, PopoverTrigger } from "../components/ui/popover";
 import { PopupOwnerContext } from "./popupOwner";
 import {
+  beginSideChatFocusIntent,
   chatKeyOwnership,
   closedSideChatNeedsDelete,
   isSideChatOf,
@@ -73,12 +74,58 @@ describe("isSideChatOf", () => {
 });
 
 describe("side chat focus requests", () => {
-  it("is taken once per request and only for its side chat", () => {
-    const side = scopeThreadRef(envA, sideId);
-    requestSideChatFocus(side);
-    expect(takeSideChatFocusRequest(scopeThreadRef(envB, sideId))).toBe(false);
-    expect(takeSideChatFocusRequest(side)).toBe(true);
-    expect(takeSideChatFocusRequest(side)).toBe(false);
+  const side = scopeThreadRef(envA, sideId);
+  const active = { parentPaneActive: true, activeElement: null };
+
+  afterEach(() => {
+    vi.useRealTimers();
+    document.body.replaceChildren();
+  });
+
+  it("is taken once, for its side chat only", () => {
+    requestSideChatFocus(side, beginSideChatFocusIntent());
+    expect(takeSideChatFocusRequest(scopeThreadRef(envB, sideId), active)).toBe(false);
+    expect(takeSideChatFocusRequest(side, active)).toBe(true);
+    expect(takeSideChatFocusRequest(side, active)).toBe(false);
+  });
+
+  it("is lost when the user types or clicks while the side chat starts", () => {
+    const typed = beginSideChatFocusIntent();
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Shift" }));
+    expect(typed.live()).toBe(true);
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "a" }));
+    requestSideChatFocus(side, typed);
+    expect(takeSideChatFocusRequest(side, active)).toBe(false);
+
+    const clicked = beginSideChatFocusIntent();
+    window.dispatchEvent(new Event("pointerdown"));
+    requestSideChatFocus(side, clicked);
+    expect(takeSideChatFocusRequest(side, active)).toBe(false);
+  });
+
+  it("is refused when the parent pane is inactive or focus is in another field", () => {
+    const mainComposer = document.createElement("textarea");
+    const sideChatComposer = document.createElement("textarea");
+    const sideChatPane = document.createElement("div");
+    sideChatPane.setAttribute("data-popup-owner", sideChatPopupOwner(side));
+    sideChatPane.append(sideChatComposer);
+    document.body.append(mainComposer, sideChatPane);
+
+    requestSideChatFocus(side, beginSideChatFocusIntent());
+    expect(takeSideChatFocusRequest(side, { ...active, parentPaneActive: false })).toBe(false);
+    requestSideChatFocus(side, beginSideChatFocusIntent());
+    expect(takeSideChatFocusRequest(side, { ...active, activeElement: mainComposer })).toBe(false);
+    requestSideChatFocus(side, beginSideChatFocusIntent());
+    expect(takeSideChatFocusRequest(side, { ...active, activeElement: sideChatComposer })).toBe(
+      true,
+    );
+  });
+
+  it("is dropped when the tab does not show within a few seconds", () => {
+    vi.useFakeTimers();
+    requestSideChatFocus(side, beginSideChatFocusIntent());
+    vi.advanceTimersByTime(5_000);
+    expect(takeSideChatFocusRequest(side, active)).toBe(false);
   });
 });
 

@@ -32,6 +32,7 @@ export const EmbeddedSideChat = memo(function EmbeddedSideChat(props: {
       heightPx: null,
       focusRequestId: 0,
       threadRef: scopeThreadRef(props.environmentId, props.threadId),
+      parentIsFocused: props.parentFocused,
     }),
     [props.environmentId, props.focused, props.parentFocused, props.threadId],
   );
