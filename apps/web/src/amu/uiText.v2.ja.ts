@@ -887,23 +887,13 @@ export const japaneseUiTextV2: Readonly<Record<string, string>> = {
   "Side chat needs approval": "サイドチャットが承認を待っています",
   "{0} side chats need you": "{0} 件のサイドチャットが返事を待っています",
   "Context from": "会話の元",
-  "Bring back": "本スレッドに戻す",
-  "Brought back": "本スレッドに戻しました",
-  "The main thread gets this side chat with your next message there.":
-    "本スレッドで次にメッセージを送ると、このサイドチャットの内容も一緒に届きます。",
-  "Could not bring back the side chat": "サイドチャットを本スレッドに戻せませんでした",
   "Adds this side chat to the main thread's next message.":
     "このサイドチャットの内容を、本スレッドの次のメッセージに添えます。",
-  "Available when the main thread is idle.": "本スレッドが止まっているときに使えます。",
-  "Available after a finished reply.": "返答が終わってから使えます。",
   "Delete side chat": "サイドチャットを削除",
   'Delete side chat "{0}"?': "サイドチャット「{0}」を削除しますか？",
   "This permanently clears its conversation history.": "会話の履歴は完全に消えます。",
   "Could not delete the side chat": "サイドチャットを削除できませんでした",
   "Close side chat": "サイドチャットを閉じる",
-  "This side chat was deleted.": "このサイドチャットは削除されました。",
-  "This tab is not a side chat of this thread.":
-    "このタブはこのスレッドのサイドチャットではありません。",
   "Could not start a side chat.": "サイドチャットを開けませんでした。",
   "The side chat was created, but it did not reach this client.":
     "サイドチャットは作られましたが、この画面に届きませんでした。",
@@ -911,4 +901,19 @@ export const japaneseUiTextV2: Readonly<Record<string, string>> = {
   "Could not set the side chat's permission mode.":
     "サイドチャットの権限モードを設定できませんでした。",
   "Could not send the side chat message.": "サイドチャットにメッセージを送れませんでした。",
+  // サブエージェントとサイドチャットの開き先 (sideThreadTrigger, SideChatPane, RightPanelTabs, settings)
+  "Open in side panel": "右パネルで開く",
+  "Open in main view": "メイン画面で開く",
+  Thread: "スレッド",
+  "This thread is no longer available.": "このスレッドはもうありません。",
+  "This tab is not a side chat or subagent of this thread.":
+    "このタブはこのスレッドのサイドチャットでもサブエージェントでもありません。",
+  "Open subagents and side chats in": "サブエージェントとサイドチャットの開き先",
+  "where subagents and side chats open": "サブエージェントとサイドチャットの開き先",
+  "Side panel": "右パネル",
+  "Main view": "メイン画面",
+  "Where a click opens a subagent or a side chat. {0}-click or middle-click opens it in the main view instead. In a split view, side chats always open in their pane's side panel.":
+    "サブエージェントやサイドチャットをクリックしたときに開く場所です。{0} を押しながらクリックするか、中ボタンでクリックすると、メイン画面で開きます。分割表示では、サイドチャットはいつもその枠の右パネルで開きます。",
+  "Where a click opens a subagent or a side chat. {0}-click or middle-click opens it in the side panel instead. In a split view, side chats always open in their pane's side panel.":
+    "サブエージェントやサイドチャットをクリックしたときに開く場所です。{0} を押しながらクリックするか、中ボタンでクリックすると、右パネルで開きます。分割表示では、サイドチャットはいつもその枠の右パネルで開きます。",
 };

@@ -19,6 +19,7 @@ import { threadContextRecord } from "../../lib/composerContextRecords";
 import { PopupOwnerContext } from "../../lib/popupOwner";
 import {
   isSideChatOf,
+  isSideThreadOf,
   type SideChatParentPanel,
   sideChatOwnerOf,
   sideChatPopupOwner,
@@ -36,7 +37,11 @@ import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { EmbeddedSideChat } from "./EmbeddedSideChat";
 
-/** A side chat tab: its title, Add to chat, Delete and Close, over the side chat's own chat. */
+/**
+ * A side chat or a subagent as a tab: the thread's own chat, which decides its bottom, the
+ * composer or the read-only bar, as it does on the main screen. The tab names it and closes it,
+ * so only a side chat, which has actions of its own (Add to chat, Delete, Close), gets a header.
+ */
 export default function SideChatPane(props: {
   readonly parentRef: ScopedThreadRef;
   readonly threadId: ThreadId;
@@ -52,11 +57,13 @@ export default function SideChatPane(props: {
   const [focused, setFocused] = useState(false);
   const parentFocused = useChatPane().isFocused;
   const shell = useThreadShell(threadRef);
-  // A restored tab may name a thread that is not this thread's side chat; it shows nothing.
+  // A restored tab may name a thread that is neither this thread's side chat nor a subagent; it
+  // shows nothing.
+  const isSideThread = isSideThreadOf(parentRef, threadId, shell);
   const isSideChat = isSideChatOf(parentRef, threadId, shell);
   useEffect(
-    () => (isSideChat ? hostRightPanel(threadRef, parentRef) : undefined),
-    [isSideChat, parentRef, threadRef],
+    () => (isSideThread ? hostRightPanel(threadRef, parentRef) : undefined),
+    [isSideThread, parentRef, threadRef],
   );
   const snapshotLoaded = useEnvironmentShellHasSnapshot(parentRef.environmentId);
   const canOperate = useEnvironmentScope(parentRef.environmentId, AuthOrchestrationOperateScope);
@@ -99,7 +106,7 @@ export default function SideChatPane(props: {
     if (result._tag === "Success") {
       releaseComposerDraftUploads(threadRef);
       useComposerDraftStore.getState().clearDraftThread(threadRef);
-      useRightPanelStore.getState().closeSurface(parentRef, `side-chat:${threadId}`);
+      useRightPanelStore.getState().closeSurface(parentRef, `thread:${threadId}`);
     } else if (!isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
       toastManager.add({
@@ -123,56 +130,58 @@ export default function SideChatPane(props: {
           if (sideChatOwnerOf(event.relatedTarget) !== popupOwner) setFocused(false);
         }}
       >
-        <div className="flex h-9 shrink-0 items-center gap-1 border-b border-border pr-1 pl-3">
-          <span className="min-w-0 flex-1 truncate text-xs font-medium">
-            {isSideChat ? shell.title : "Side chat"}
-          </span>
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  variant="ghost"
-                  size="xs"
-                  aria-disabled={!canAddToChat || undefined}
-                  onClick={addToChat}
-                >
-                  Add to chat
-                </Button>
-              }
-            />
-            <TooltipPopup side="bottom">
-              {!isSideChat
-                ? "This tab is not a side chat of this thread."
-                : canAddToChat
-                  ? "Adds this side chat to the main thread's next message."
-                  : "Available after the first message."}
-            </TooltipPopup>
-          </Tooltip>
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            aria-label="Delete side chat"
-            disabled={!canOperate || !isSideChat || deleting}
-            onClick={() => void deleteSideChat()}
-          >
-            <Trash2Icon />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            aria-label="Close side chat"
-            onClick={props.onClose}
-          >
-            <XIcon />
-          </Button>
-        </div>
+        {isSideThread && !isSideChat ? null : (
+          <div className="flex h-9 shrink-0 items-center gap-1 border-b border-border pr-1 pl-3">
+            <span className="min-w-0 flex-1 truncate text-xs font-medium">
+              {isSideChat ? shell.title : "Side chat"}
+            </span>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    aria-disabled={!canAddToChat || undefined}
+                    onClick={addToChat}
+                  >
+                    Add to chat
+                  </Button>
+                }
+              />
+              <TooltipPopup side="bottom">
+                {!isSideChat
+                  ? "This tab is not a side chat or subagent of this thread."
+                  : canAddToChat
+                    ? "Adds this side chat to the main thread's next message."
+                    : "Available after the first message."}
+              </TooltipPopup>
+            </Tooltip>
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              aria-label="Delete side chat"
+              disabled={!canOperate || !isSideChat || deleting}
+              onClick={() => void deleteSideChat()}
+            >
+              <Trash2Icon />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              aria-label="Close side chat"
+              onClick={props.onClose}
+            >
+              <XIcon />
+            </Button>
+          </div>
+        )}
         {shell === null ? (
           snapshotLoaded ? (
-            <p className="p-3 text-xs text-muted-foreground">This side chat was deleted.</p>
+            <p className="p-3 text-xs text-muted-foreground">This thread is no longer available.</p>
           ) : null
-        ) : !isSideChat ? (
+        ) : !isSideThread ? (
           <p className="p-3 text-xs text-muted-foreground">
-            This tab is not a side chat of this thread.
+            This tab is not a side chat or subagent of this thread.
           </p>
         ) : (
           <EmbeddedSideChat

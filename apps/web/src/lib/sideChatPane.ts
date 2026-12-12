@@ -28,10 +28,12 @@ export function isInSideChatPane(target: EventTarget | null | undefined): boolea
 }
 
 /**
- * Runs an embedded side chat's shell commands in its parent's terminal, since the embedded
+ * Runs an embedded side thread's shell commands in its parent's terminal, since the embedded
  * view hides its own drawer. Other panel actions reach the parent through `hostRightPanel`.
  */
 export interface SideChatParentPanel {
+  /** The thread whose panel shows the embedded one. */
+  readonly hostRef: ScopedThreadRef;
   readonly runShellCommand: (command: string) => void;
 }
 
@@ -41,8 +43,8 @@ type SideChatCandidate = Pick<OrchestrationV2ThreadShell, "id" | "lineage"> & {
 
 /**
  * Whether `thread` is the side chat `threadId` of `parentRef`: same environment and id, a
- * side chat, and forked from that parent. A stored `side-chat:<id>` tab is shown, restored,
- * deleted or brought back only when this holds.
+ * side chat, and forked from that parent. A stored side chat tab is deleted with its tab only
+ * when this holds.
  */
 export function isSideChatOf(
   parentRef: ScopedThreadRef,
@@ -58,14 +60,22 @@ export function isSideChatOf(
   );
 }
 
-/** Opens `thread` in its tab when it is a side chat of `parentRef`; false for any other thread. */
-export function openSideChatTab(
+/**
+ * Whether a `thread:<threadId>` tab of `parentRef` may show `thread`: that parent's side chat,
+ * or a subagent. A restored tab naming any other thread shows nothing.
+ */
+export function isSideThreadOf(
   parentRef: ScopedThreadRef,
-  thread: SideChatCandidate | null,
-): boolean {
-  if (!thread || !isSideChatOf(parentRef, thread.id, thread)) return false;
-  useRightPanelStore.getState().openSideChat(parentRef, thread.id);
-  return true;
+  threadId: ThreadId,
+  thread: SideChatCandidate | null | undefined,
+): thread is SideChatCandidate {
+  if (thread == null || thread.id === parentRef.threadId) return false;
+  const subagent =
+    thread.id === threadId &&
+    (thread.environmentId === undefined || thread.environmentId === parentRef.environmentId) &&
+    thread.lineage.sideChat !== true &&
+    thread.lineage.relationshipToParent === "subagent";
+  return subagent || isSideChatOf(parentRef, threadId, thread);
 }
 
 /**
@@ -79,7 +89,7 @@ export function resolveThreadOpenRoute(
   const parentThreadId = thread?.lineage.sideChat === true ? thread.lineage.parentThreadId : null;
   if (parentThreadId === null) return threadRef;
   const parentRef = scopeThreadRef(threadRef.environmentId, parentThreadId);
-  useRightPanelStore.getState().openSideChat(parentRef, threadRef.threadId);
+  useRightPanelStore.getState().openThread(parentRef, threadRef.threadId);
   return parentRef;
 }
 
@@ -179,9 +189,11 @@ export function takeSideChatFocusRequest(
 }
 
 /**
- * Whether closing the `side-chat:<threadId>` tab of `parentRef` should send the delete for an
- * unused side chat. A known thread must be that parent's side chat; an unknown one is deleted
- * only while the shell is not live, since a live shell without it means it is already gone.
+ * Whether closing the `thread:<threadId>` tab of `parentRef` should send the delete for an
+ * unused side chat. A known thread must be that parent's side chat, so a subagent tab never
+ * deletes; an unknown one is deleted only while the shell is not live, since a live shell
+ * without it means it is already gone. The delete is `onlyIfUnused`, so the server keeps any
+ * thread with a run or message, which every subagent has.
  */
 export function closedSideChatNeedsDelete(
   parentRef: ScopedThreadRef,

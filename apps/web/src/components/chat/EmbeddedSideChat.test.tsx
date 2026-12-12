@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { type EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -22,7 +23,10 @@ const { EmbeddedSideChat } = await import("./EmbeddedSideChat");
 
 const environmentId = "env-1" as EnvironmentId;
 const threadId = ThreadId.make("side");
-const parentPanel = { runShellCommand: () => undefined };
+const parentPanel = {
+  hostRef: scopeThreadRef(environmentId, ThreadId.make("parent")),
+  runShellCommand: () => undefined,
+};
 
 let root: Root;
 

@@ -25,7 +25,12 @@ import {
   canDetachThreadProviderSession,
   resolveLatestMergeBackRun,
 } from "@t3tools/client-runtime/state/thread-workflows";
-import type { EnvironmentId, OrchestrationV2ThreadShell, ThreadId } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  OrchestrationV2ThreadShell,
+  ScopedThreadRef,
+  ThreadId,
+} from "@t3tools/contracts";
 import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
 import { groupBy } from "effect/Array";
 import * as DateTime from "effect/DateTime";
@@ -46,7 +51,10 @@ import { useMemo, useState, type ReactNode } from "react";
 
 import { useArchivedThreadSnapshots } from "../../lib/archivedThreadsState";
 import { buildThreadRouteParams } from "../../threadRoutes";
-import { openSideChatTab } from "../../lib/sideChatPane";
+import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
+import { openSideThread } from "../../lib/sideThreadOpen";
+import { sideThreadTriggerProps } from "../../lib/sideThreadTrigger";
+import { useChatPane } from "../ChatPaneContext";
 import {
   useProjects,
   useServerConfigs,
@@ -252,6 +260,7 @@ export function ThreadRelationshipsPanel(props: {
   const currentThread = projection?.thread ?? graph.nodes.get(props.threadId)?.thread;
   const currentProject = projects.find((project) => project.id === currentThread?.projectId);
   const navigate = useNavigate();
+  const { isSplit } = useChatPane();
   const mergeBack = useAtomCommand(threadEnvironment.mergeBack);
   const stopSession = useAtomCommand(threadEnvironment.stopSession);
   const interruptTurn = useAtomCommand(threadEnvironment.interruptTurn);
@@ -313,14 +322,24 @@ export function ThreadRelationshipsPanel(props: {
     return null;
   }
 
-  const openThread = (threadId: ThreadId) => {
-    // A side chat of this thread opens in its tab beside it.
-    if (openSideChatTab(ref, graph.nodes.get(threadId)?.thread ?? null)) return;
-    void navigate({
-      to: "/$environmentId/$threadId",
-      params: buildThreadRouteParams(scopeThreadRef(props.environmentId, threadId)),
-    });
-  };
+  const navigateToThread = (threadRef: ScopedThreadRef) =>
+    void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(threadRef) });
+  const openThread = (threadId: ThreadId) =>
+    navigateToThread(scopeThreadRef(props.environmentId, threadId));
+  // A subagent or side chat of this thread opens beside it or in its place, as the click asks.
+  const sideThreadRowProps = (threadId: ThreadId, sideChat: boolean) =>
+    sideThreadTriggerProps(
+      (intent: SideThreadOpenIntent) =>
+        openSideThread({
+          threadRef: scopeThreadRef(props.environmentId, threadId),
+          panelRef: ref,
+          intent,
+          navigate: navigateToThread,
+          split: isSplit,
+        }),
+      // Amu: a side chat in a split pane stays in that pane's panel.
+      { main: !(sideChat && isSplit) },
+    );
 
   const merge = async () => {
     if (!latestMergeBackRun || mergeTargetThreadId === null || busyAction !== null) return;
@@ -441,9 +460,15 @@ export function ThreadRelationshipsPanel(props: {
                   const project = projects.find(
                     (project) => project.id === node?.thread?.projectId,
                   );
+                  const opensBeside = isSubagent && !isParent;
+                  const openProps = opensBeside
+                    ? sideThreadRowProps(threadId, false)
+                    : { onClick: () => openThread(threadId) };
                   const relationshipHint = node?.missing
                     ? "This related thread is unavailable"
-                    : `Open ${relationship.toLowerCase()} in this chat`;
+                    : opensBeside
+                      ? "Open subagent"
+                      : `Open ${relationship.toLowerCase()} in this chat`;
                   const RelationshipPopup = agent ? ThreadHoverCardPopup : TooltipPopup;
                   const relationshipTooltip = agent ? (
                     <SubagentTooltipContent
@@ -529,7 +554,7 @@ export function ThreadRelationshipsPanel(props: {
                                   part="primary"
                                   aria-label={`${threadTitle} ${threadRelationshipStatusLabel(status)}`}
                                   disabled={node?.missing === true}
-                                  onClick={() => openThread(threadId)}
+                                  {...openProps}
                                 />
                               }
                             >
@@ -585,7 +610,7 @@ export function ThreadRelationshipsPanel(props: {
                                 size="sm"
                                 variant="ghost"
                                 disabled={node?.missing === true}
-                                onClick={() => openThread(threadId)}
+                                {...openProps}
                                 part="row"
                               />
                             }
@@ -654,7 +679,7 @@ export function ThreadRelationshipsPanel(props: {
                       part="row"
                       aria-label={`${title} ${threadRelationshipStatusLabel(status)}`}
                       disabled={node?.missing === true}
-                      onClick={() => openThread(threadId)}
+                      {...sideThreadRowProps(threadId, true)}
                     >
                       <ThreadRelationshipIcon fallbackIcon={MessagesSquareIcon} status={status} />
                       <span className="min-w-0 flex-1">

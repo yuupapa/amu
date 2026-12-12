@@ -224,8 +224,8 @@ describe("right panel new-tab shortcut", () => {
 
 describe("side chat tabs", () => {
   const sideChat = {
-    id: "side-chat:side-1",
-    kind: "side-chat",
+    id: "thread:side-1",
+    kind: "thread",
     threadId: ThreadId.make("side-1"),
   } as const;
 
@@ -247,8 +247,9 @@ describe("side chat tabs", () => {
         capability,
       );
       await press("Escape");
-      // A tab left from a server that no longer offers side chats still shows and closes.
-      const close = container.querySelector<HTMLElement>('[aria-label="Close Side chat"]');
+      // A tab left from a server that no longer offers side chats still shows and closes; it is
+      // named "Thread" until its thread loads.
+      const close = container.querySelector<HTMLElement>('[aria-label="Close Thread"]');
       expect(close).not.toBeNull();
       await act(() => close!.click());
       expect(onCloseSurface).toHaveBeenCalledWith(sideChat);

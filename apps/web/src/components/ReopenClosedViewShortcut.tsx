@@ -15,7 +15,7 @@ import { environmentCatalog } from "../connection/catalog";
 import { effectiveShortcutsForCommand, resolveShortcutCommand } from "../keybindings";
 import { isEditableFocused } from "../lib/editableFocus";
 import { isPreviewFocused } from "../lib/previewFocus";
-import { isSideChatOf } from "../lib/sideChatPane";
+import { isSideThreadOf } from "../lib/sideChatPane";
 import { isTerminalFocused } from "../lib/terminalFocus";
 import { isModelPickerOpen } from "../modelPickerVisibility";
 import {
@@ -102,8 +102,8 @@ export function ReopenClosedViewShortcut() {
         ownerExists: readThreadShell(ref) !== null || drafts.getDraftThreadByRef(ref) !== null,
         sideChatExists:
           entry.kind !== "panel-tab" ||
-          entry.surface.kind !== "side-chat" ||
-          isSideChatOf(
+          entry.surface.kind !== "thread" ||
+          isSideThreadOf(
             ref,
             entry.surface.threadId,
             readThreadShell(scopeThreadRef(ref.environmentId, entry.surface.threadId)),
