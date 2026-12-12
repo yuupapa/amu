@@ -191,6 +191,7 @@ import {
   type ComposerSubmissionIntent,
   collapseExpandedComposerCursor,
   formatAssistantCitationForComposer,
+  parseSideChatCommand,
   parseStandaloneComposerSlashCommand,
 } from "../composer-logic";
 import {
@@ -9422,6 +9423,18 @@ export default function ChatView(props: ChatViewProps) {
         ])
       : promptRef.current;
     if (editingQueuedRun !== null) {
+      // A queued message stays in its thread, so saving `/side` would send it to main.
+      if (!directAnnotation && parseSideChatCommand(promptAtSend)) {
+        toastManager.add(
+          stackedThreadToast({
+            type: "warning",
+            title: "Queued message not updated",
+            description:
+              "A queued message can't move to a side chat. Remove /side or /btw to save it.",
+          }),
+        );
+        return;
+      }
       // Edit mode repurposes the composer: sending saves the queued message
       // in place instead of dispatching a new turn.
       if (queuedEditSaveInFlightRef.current) return;

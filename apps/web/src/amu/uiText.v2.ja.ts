@@ -911,6 +911,9 @@ export const japaneseUiTextV2: Readonly<Record<string, string>> = {
   "Could not set the side chat's permission mode.":
     "サイドチャットの権限モードを設定できませんでした。",
   "Could not send the side chat message.": "サイドチャットにメッセージを送れませんでした。",
+  "Queued message not updated": "キューのメッセージを更新しませんでした",
+  "A queued message can't move to a side chat. Remove /side or /btw to save it.":
+    "キューのメッセージはサイドチャットに移せません。保存するには /side か /btw を外してください。",
   // Side chat tab titles' accessible names (RightPanelTabs sideChatTabState)
   "{0}, running": "{0}、実行中",
   "{0}, needs approval": "{0}、承認待ち",
