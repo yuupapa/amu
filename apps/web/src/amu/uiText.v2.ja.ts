@@ -888,7 +888,7 @@ export const japaneseUiTextV2: Readonly<Record<string, string>> = {
   "{0} side chats need you": "{0} 件のサイドチャットが返事を待っています",
   "Context from": "会話の元",
   "Adds this side chat to the main thread's next message.":
-    "このサイドチャットの内容を、本スレッドの次のメッセージに添えます。",
+    "本スレッドの次のメッセージに、このサイドチャットへの参照を付けます。",
   "Delete side chat": "サイドチャットを削除",
   'Delete side chat "{0}"?': "サイドチャット「{0}」を削除しますか？",
   "This permanently clears its conversation history.": "会話の履歴は完全に消えます。",
