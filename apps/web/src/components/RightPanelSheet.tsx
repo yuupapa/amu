@@ -6,8 +6,20 @@ export function RightPanelSheet(props: {
   animationDurationMs: number;
   children: ReactNode;
   open: boolean;
+  paneLocal?: boolean;
   onClose: () => void;
 }) {
+  // A window-level dialog would cover sibling panes and trap their keyboard focus.
+  if (props.paneLocal) {
+    return props.open ? (
+      <div
+        data-pane-thread-panel=""
+        className="absolute inset-y-0 right-0 z-30 flex w-full max-w-md flex-col overflow-hidden border-l bg-popover shadow-lg"
+      >
+        {props.children}
+      </div>
+    ) : null;
+  }
   return (
     <Sheet
       open={props.open}

@@ -11781,6 +11781,8 @@ export default function ChatView(props: ChatViewProps) {
   const panelToggleControls = (
     <PanelLayoutControls
       {...panelToggleControlProps}
+      {...(sideChatsOffered ? { onAddSideChat: openSideChat } : {})}
+      sideChatDisabledReason={sideChatDisabledReason}
       showThreadPanelControl={!inlineRightPanelOwnsTitleBar}
     />
   );
@@ -11918,6 +11920,7 @@ export default function ChatView(props: ChatViewProps) {
               parentThreadLink={parentThreadLink}
               onOpenThread={onOpenRelatedThread}
               rightPanelOpen={inlineRightPanelOwnsTitleBar}
+              hasSideChatButton={sideChatsOffered}
               onNewThreadInProject={handleNewThreadInActiveProject}
               {...(activeDraftLogicalProjectKey
                 ? { onOpenProjectSettings: handleOpenDraftProjectSettings }
@@ -12628,6 +12631,7 @@ export default function ChatView(props: ChatViewProps) {
       ) : null}
       {rightPanelPresent && shouldUsePlanSidebarSheet && activeThreadRef && !embedded ? (
         <RightPanelSheet
+          paneLocal={isSplitPane && renderedRightPanelSurface?.kind === "thread"}
           animationDurationMs={panelAnimationsActive ? panelAnimationDurationMs : 0}
           open={rightPanelOpen}
           onClose={closePreviewPanel}
