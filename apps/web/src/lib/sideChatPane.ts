@@ -1,4 +1,4 @@
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type {
   EnvironmentId,
   OrchestrationV2ThreadShell,
@@ -66,6 +66,21 @@ export function openSideChatTab(
   if (!thread || !isSideChatOf(parentRef, thread.id, thread)) return false;
   useRightPanelStore.getState().openSideChat(parentRef, thread.id);
   return true;
+}
+
+/**
+ * Where opening `threadRef` should route. A side chat shows as a tab of its parent, so this opens
+ * that tab and returns the parent; any other thread returns `threadRef`.
+ */
+export function resolveThreadOpenRoute(
+  threadRef: ScopedThreadRef,
+  thread: Pick<OrchestrationV2ThreadShell, "lineage"> | null,
+): ScopedThreadRef {
+  const parentThreadId = thread?.lineage.sideChat === true ? thread.lineage.parentThreadId : null;
+  if (parentThreadId === null) return threadRef;
+  const parentRef = scopeThreadRef(threadRef.environmentId, parentThreadId);
+  useRightPanelStore.getState().openSideChat(parentRef, threadRef.threadId);
+  return parentRef;
 }
 
 /**
