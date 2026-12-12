@@ -63,6 +63,26 @@ describe("translateUiCopy", () => {
     expect(translateUiCopy("Expires in soon")).toBeNull();
     expect(translateUiCopy("Resets tomorrow at 9:00")).toBe("リセット：明日 9:00");
     expect(translateUiCopy("Next run in 5m")).toBe("次回：5分後");
+    // formatDuration's short forms.
+    expect(translateUiCopy("8.0s")).toBe("8.0秒");
+    expect(translateUiCopy("500ms")).toBe("500ミリ秒");
+  });
+
+  it("translates the finished-turn summary like the running timer", () => {
+    expect(translateUiCopy("Worked for 2m 10s")).toBe("作業時間 2分10秒");
+    expect(translateUiCopy("Worked for 22s")).toBe("作業時間 22秒");
+    expect(translateUiCopy("Worked for 8.0s")).toBe("作業時間 8.0秒");
+    expect(translateUiCopy("Worked for 1h 2m")).toBe("作業時間 1時間2分");
+    expect(translateUiCopy("Worked for 450ms")).toBe("作業時間 450ミリ秒");
+    expect(translateUiCopy("You stopped after 2m 10s")).toBe("2分10秒で停止しました");
+  });
+
+  it("translates the thread details lineage heading and side chat tab names", () => {
+    expect(translateUiCopy("Lineage")).toBe("関連スレッド");
+    expect(translateUiCopy("Lineage · 3 running")).toBe("関連スレッド・3 件実行中");
+    expect(translateUiCopy("進捗どうなってる？, running")).toBe("進捗どうなってる？、実行中");
+    expect(translateUiCopy("Fix login, needs approval")).toBe("Fix login、承認待ち");
+    expect(translateUiCopy("Fix login, needs input")).toBe("Fix login、入力待ち");
   });
 
   it("translates copy found by the 2026-10-11 static check", () => {
