@@ -50,27 +50,24 @@ describe("rightPanelStore", () => {
 
   it("opens a side chat as a tab that is not a singleton", () => {
     const store = useRightPanelStore.getState();
-    store.openSideChat(refA, ThreadId.make("side-1"));
-    store.openSideChat(refA, ThreadId.make("side-2"));
-    store.openSideChat(refA, ThreadId.make("side-1"));
+    store.openThread(refA, ThreadId.make("side-1"));
+    store.openThread(refA, ThreadId.make("side-2"));
+    store.openThread(refA, ThreadId.make("side-1"));
     const state = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
-    expect(state.surfaces.map((surface) => surface.id)).toEqual([
-      "side-chat:side-1",
-      "side-chat:side-2",
-    ]);
+    expect(state.surfaces.map((surface) => surface.id)).toEqual(["thread:side-1", "thread:side-2"]);
     expect(selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refA)?.id).toBe(
-      "side-chat:side-1",
+      "thread:side-1",
     );
   });
 
   it("keeps a side chat tab's thread across a save and reload", () => {
-    useRightPanelStore.getState().openSideChat(refA, ThreadId.make("side-1"));
+    useRightPanelStore.getState().openThread(refA, ThreadId.make("side-1"));
     const { partialize } = useRightPanelStore.persist.getOptions();
     const saved = JSON.parse(JSON.stringify(partialize!(useRightPanelStore.getState())));
     useRightPanelStore.setState(migratePersistedRightPanelState(saved));
     expect(
       selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).surfaces,
-    ).toEqual([{ id: "side-chat:side-1", kind: "side-chat", threadId: "side-1" }]);
+    ).toEqual([{ id: "thread:side-1", kind: "thread", threadId: "side-1" }]);
     // The same thread id under another environment's thread is a different tab.
     const otherEnvironment = scopeThreadRef("env-2" as EnvironmentId, refA.threadId);
     expect(
@@ -95,8 +92,46 @@ describe("rightPanelStore", () => {
       },
     });
     expect(migrated.byThreadKey[threadKey]?.surfaces.map((surface) => surface.id)).toEqual([
-      "side-chat:side-3",
+      "thread:side-3",
     ]);
+  });
+
+  it("opens a side chat or subagent once per thread, and never the panel's own thread", () => {
+    const store = useRightPanelStore.getState();
+    const child = ThreadId.make("child");
+    store.openThread(refA, child);
+    store.open(refA, "diff");
+    store.openThread(refA, child);
+    store.openThread(refA, refA.threadId);
+    const panel = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    expect(panel.surfaces.map((surface) => surface.id)).toEqual(["thread:child", "diff"]);
+    expect(panel.activeSurfaceId).toBe("thread:child");
+  });
+
+  it("keeps side chat tabs saved before they became thread surfaces", () => {
+    const threadKey = scopedThreadKey(refA);
+    const migrated = migratePersistedRightPanelState({
+      byThreadKey: {
+        [threadKey]: {
+          isOpen: true,
+          activeSurfaceId: "side-chat:side",
+          surfaces: [
+            { id: "diff", kind: "diff" },
+            { id: "side-chat:side", kind: "side-chat", threadId: "side" },
+            { id: "thread:sub", kind: "thread", threadId: "sub" },
+          ],
+        },
+      },
+    });
+    expect(migrated.byThreadKey[threadKey]).toMatchObject({
+      isOpen: true,
+      activeSurfaceId: "thread:side",
+      surfaces: [
+        { id: "diff", kind: "diff" },
+        { id: "thread:side", kind: "thread", threadId: "side" },
+        { id: "thread:sub", kind: "thread", threadId: "sub" },
+      ],
+    });
   });
 
   it("records single and bulk tab closes, newest first", () => {

@@ -1,6 +1,4 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
-import { resolveLatestMergeBackRun } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   isAtomCommandInterrupted,
   settlePromise,
@@ -17,16 +15,18 @@ import { useEffect, useMemo, useState } from "react";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { useClientSettings } from "../../hooks/useSettings";
 import { releaseComposerDraftUploads } from "../../lib/composerDraftUploads";
+import { threadContextRecord } from "../../lib/composerContextRecords";
 import { PopupOwnerContext } from "../../lib/popupOwner";
 import {
   isSideChatOf,
+  isSideThreadOf,
   type SideChatParentPanel,
   sideChatOwnerOf,
   sideChatPopupOwner,
 } from "../../lib/sideChatPane";
 import { readLocalApi } from "../../localApi";
 import { hostRightPanel, useRightPanelStore } from "../../rightPanelStore";
-import { useThreadProjection, useThreadShell } from "../../state/entities";
+import { useThreadShell } from "../../state/entities";
 import { useEnvironmentScope } from "../../state/session";
 import { useEnvironmentShellHasSnapshot } from "../../state/shell";
 import { threadEnvironment } from "../../state/threads";
@@ -37,7 +37,11 @@ import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { EmbeddedSideChat } from "./EmbeddedSideChat";
 
-/** A side chat tab: its title, Bring back, Delete and Close, over the side chat's own chat. */
+/**
+ * A side chat or a subagent as a tab: the thread's own chat, which decides its bottom, the
+ * composer or the read-only bar, as it does on the main screen. The tab names it and closes it,
+ * so only a side chat, which has actions of its own (Add to chat, Delete, Close), gets a header.
+ */
 export default function SideChatPane(props: {
   readonly parentRef: ScopedThreadRef;
   readonly threadId: ThreadId;
@@ -53,57 +57,28 @@ export default function SideChatPane(props: {
   const [focused, setFocused] = useState(false);
   const parentFocused = useChatPane().isFocused;
   const shell = useThreadShell(threadRef);
-  // A restored tab may name a thread that is not this thread's side chat; it shows nothing.
+  // A restored tab may name a thread that is neither this thread's side chat nor a subagent; it
+  // shows nothing.
+  const isSideThread = isSideThreadOf(parentRef, threadId, shell);
   const isSideChat = isSideChatOf(parentRef, threadId, shell);
   useEffect(
-    () => (isSideChat ? hostRightPanel(threadRef, parentRef) : undefined),
-    [isSideChat, parentRef, threadRef],
+    () => (isSideThread ? hostRightPanel(threadRef, parentRef) : undefined),
+    [isSideThread, parentRef, threadRef],
   );
-  const parentRunning = threadRuntimeIsActive(useThreadShell(parentRef)?.runtime);
   const snapshotLoaded = useEnvironmentShellHasSnapshot(parentRef.environmentId);
-  const projection = useThreadProjection(isSideChat ? threadRef : null)?.projection;
   const canOperate = useEnvironmentScope(parentRef.environmentId, AuthOrchestrationOperateScope);
-  const mergeBack = useAtomCommand(threadEnvironment.mergeBack, { reportFailure: false });
   const deleteThread = useAtomCommand(threadEnvironment.delete, { reportFailure: false });
   const confirmThreadDelete = useClientSettings((settings) => settings.confirmThreadDelete);
-  const [bringingBack, setBringingBack] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const mergeRun = projection ? resolveLatestMergeBackRun(projection) : null;
-  // A pending merge-back would fail the main thread's queued message, so the server refuses it.
-  const bringBackBlockedReason = !isSideChat
-    ? "This tab is not a side chat of this thread."
-    : !canOperate
-      ? "This connection cannot change threads."
-      : parentRunning
-        ? "Available when the main thread is idle."
-        : mergeRun === null
-          ? "Available after a finished reply."
-          : null;
-
-  const bringBack = async () => {
-    if (!isSideChat || bringBackBlockedReason !== null || mergeRun === null || bringingBack) {
-      return;
-    }
-    setBringingBack(true);
-    const result = await mergeBack({
-      environmentId: parentRef.environmentId,
-      input: { sourceThreadId: threadId, targetThreadId: parentRef.threadId, runId: mergeRun.id },
-    });
-    setBringingBack(false);
-    if (result._tag === "Success") {
-      toastManager.add({
-        type: "success",
-        title: "Brought back",
-        description: "The main thread gets this side chat with your next message there.",
+  // Closing an unused side chat deletes it, which would leave the link unreadable.
+  const canAddToChat = isSideChat && shell.latestUserMessageAt !== null;
+  const addToChat = () => {
+    if (!canAddToChat) return;
+    useComposerDraftStore
+      .getState()
+      .addThreadContexts(parentRef, [threadContextRecord(threadRef, shell.title)], {
+        insertAtCaret: false,
       });
-    } else if (!isAtomCommandInterrupted(result)) {
-      const error = squashAtomCommandFailure(result);
-      toastManager.add({
-        type: "error",
-        title: "Could not bring back the side chat",
-        ...(error instanceof Error ? { description: error.message } : {}),
-      });
-    }
   };
 
   const deleteSideChat = async () => {
@@ -131,7 +106,7 @@ export default function SideChatPane(props: {
     if (result._tag === "Success") {
       releaseComposerDraftUploads(threadRef);
       useComposerDraftStore.getState().clearDraftThread(threadRef);
-      useRightPanelStore.getState().closeSurface(parentRef, `side-chat:${threadId}`);
+      useRightPanelStore.getState().closeSurface(parentRef, `thread:${threadId}`);
     } else if (!isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
       toastManager.add({
@@ -155,52 +130,58 @@ export default function SideChatPane(props: {
           if (sideChatOwnerOf(event.relatedTarget) !== popupOwner) setFocused(false);
         }}
       >
-        <div className="flex h-9 shrink-0 items-center gap-1 border-b border-border pr-1 pl-3">
-          <span className="min-w-0 flex-1 truncate text-xs font-medium">
-            {isSideChat ? shell.title : "Side chat"}
-          </span>
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  variant="ghost"
-                  size="xs"
-                  aria-disabled={bringBackBlockedReason !== null || bringingBack || undefined}
-                  onClick={() => void bringBack()}
-                >
-                  Bring back
-                </Button>
-              }
-            />
-            <TooltipPopup side="bottom">
-              {bringBackBlockedReason ?? "Adds this side chat to the main thread's next message."}
-            </TooltipPopup>
-          </Tooltip>
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            aria-label="Delete side chat"
-            disabled={!canOperate || !isSideChat || deleting}
-            onClick={() => void deleteSideChat()}
-          >
-            <Trash2Icon />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            aria-label="Close side chat"
-            onClick={props.onClose}
-          >
-            <XIcon />
-          </Button>
-        </div>
+        {isSideThread && !isSideChat ? null : (
+          <div className="flex h-9 shrink-0 items-center gap-1 border-b border-border pr-1 pl-3">
+            <span className="min-w-0 flex-1 truncate text-xs font-medium">
+              {isSideChat ? shell.title : "Side chat"}
+            </span>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    aria-disabled={!canAddToChat || undefined}
+                    onClick={addToChat}
+                  >
+                    Add to chat
+                  </Button>
+                }
+              />
+              <TooltipPopup side="bottom">
+                {!isSideChat
+                  ? "This tab is not a side chat or subagent of this thread."
+                  : canAddToChat
+                    ? "Adds this side chat to the main thread's next message."
+                    : "Available after the first message."}
+              </TooltipPopup>
+            </Tooltip>
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              aria-label="Delete side chat"
+              disabled={!canOperate || !isSideChat || deleting}
+              onClick={() => void deleteSideChat()}
+            >
+              <Trash2Icon />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              aria-label="Close side chat"
+              onClick={props.onClose}
+            >
+              <XIcon />
+            </Button>
+          </div>
+        )}
         {shell === null ? (
           snapshotLoaded ? (
-            <p className="p-3 text-xs text-muted-foreground">This side chat was deleted.</p>
+            <p className="p-3 text-xs text-muted-foreground">This thread is no longer available.</p>
           ) : null
-        ) : !isSideChat ? (
+        ) : !isSideThread ? (
           <p className="p-3 text-xs text-muted-foreground">
-            This tab is not a side chat of this thread.
+            This tab is not a side chat or subagent of this thread.
           </p>
         ) : (
           <EmbeddedSideChat

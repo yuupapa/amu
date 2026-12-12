@@ -8,7 +8,13 @@ export interface ComposerThreadCandidate {
   readonly title: string;
   readonly updatedAt: string;
   readonly archivedAt: string | null;
-  readonly lineage?: { readonly sideChat?: boolean | undefined } | undefined;
+  readonly latestUserMessageAt?: string | null | undefined;
+  readonly lineage?:
+    | {
+        readonly sideChat?: boolean | undefined;
+        readonly parentThreadId?: ThreadId | null | undefined;
+      }
+    | undefined;
 }
 
 export interface ComposerThreadItem {
@@ -22,7 +28,8 @@ export interface ComposerThreadItem {
 /**
  * Threads the `@` picker offers next to file paths. The agent can only read threads on its
  * own server, so candidates stay within the composer's environment. A query is required:
- * bare `@` stays a file picker.
+ * bare `@` stays a file picker. Side chats stay out, like the sidebar, except the composer
+ * thread's own side chats that have a message.
  */
 export function matchComposerThreadItems(input: {
   shells: ReadonlyArray<ComposerThreadCandidate>;
@@ -32,14 +39,19 @@ export function matchComposerThreadItems(input: {
 }): ComposerThreadItem[] {
   const query = input.query.trim().toLowerCase();
   if (query.length === 0) return [];
+  // Closing an unused side chat deletes it, so only one with a message is offered.
+  const isOwnSideChat = (shell: ComposerThreadCandidate) =>
+    shell.lineage?.sideChat === true &&
+    input.excludeThreadId !== null &&
+    shell.lineage.parentThreadId === input.excludeThreadId &&
+    (shell.latestUserMessageAt ?? null) !== null;
   return input.shells
     .filter(
       (shell) =>
         shell.environmentId === input.environmentId &&
         shell.id !== input.excludeThreadId &&
         shell.archivedAt === null &&
-        // Side chats stay out of thread pickers, like the sidebar.
-        shell.lineage?.sideChat !== true &&
+        (shell.lineage?.sideChat !== true || isOwnSideChat(shell)) &&
         shell.title.toLowerCase().includes(query),
     )
     .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
@@ -49,6 +61,6 @@ export function matchComposerThreadItems(input: {
       type: "thread",
       thread: { environmentId: shell.environmentId, threadId: shell.id },
       label: shell.title,
-      description: "Thread",
+      description: isOwnSideChat(shell) ? "Side chat" : "Thread",
     }));
 }

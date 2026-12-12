@@ -503,6 +503,14 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["queue steer running turn send default behavior composer"],
   },
   {
+    id: "side-thread-open-target",
+    title: "Open subagents and side chats in",
+    to: "/settings/general",
+    searchTerms: [
+      "subagent side chat click right panel side panel main view command ctrl middle click split",
+    ],
+  },
+  {
     id: "provider-update-checks",
     title: "Provider update checks",
     to: "/settings/general",

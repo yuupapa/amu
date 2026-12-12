@@ -2126,8 +2126,9 @@ describe("MessagesTimeline", () => {
         expect(content).not.toContain("Inspect the package");
         if (result?.trim() && result !== preview) expect(content).not.toContain(result);
         if (progress && progress !== preview) expect(content).not.toContain(progress);
-        await act(() => child()[0]!.props.onClick());
-        expect(onOpenThread).toHaveBeenCalledWith("thread-subagent-1");
+        await act(() => child()[0]!.props.onClick({ button: 0, metaKey: false, ctrlKey: false }));
+        // A plain click opens the subagent where the setting says.
+        expect(onOpenThread).toHaveBeenCalledWith("thread-subagent-1", "primary");
         if (count > 1) {
           await act(() => group().props.onClick({ nativeEvent: new Event("click") }));
           expect(child()).toHaveLength(0);

@@ -133,7 +133,7 @@ export function useSideChat(input: {
       if (content.draft !== undefined) drafts.setPrompt(targetRef, content.draft);
     }
     requestSideChatFocus(targetRef, focusIntent);
-    useRightPanelStore.getState().openSideChat(threadRef, targetThreadId);
+    useRightPanelStore.getState().openThread(threadRef, targetThreadId);
     return true;
   };
   const begin = async (content: SideChatStart) => {

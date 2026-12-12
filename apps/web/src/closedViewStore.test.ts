@@ -41,7 +41,7 @@ describe("closedViewStore", () => {
       await useClosedViewStore.persist.rehydrate();
       expect(useClosedViewStore.persist.hasHydrated()).toBe(true);
       expect(useClosedViewStore.getState().entries).toEqual([]);
-      expect(await storage!.getItem(name!)).toEqual({ state: { entries: [] }, version: 2 });
+      expect(await storage!.getItem(name!)).toEqual({ state: { entries: [] }, version: 3 });
     },
   );
 
@@ -74,7 +74,7 @@ describe("closedViewStore", () => {
       id: "bad",
       kind: "panel-tab",
       threadRef: refA,
-      surface: { kind: "side-chat", id: "side-chat:x" },
+      surface: { kind: "thread", id: "thread:x" },
     },
   ])("discards incomplete saved views %j while retaining valid history", async (entry) => {
     const id = useClosedViewStore.getState().remember(diff(refA));
@@ -163,7 +163,7 @@ describe("closedViewStore", () => {
     const sideChatId = store.remember({
       kind: "panel-tab",
       threadRef: refA,
-      surface: { id: "side-chat:side", kind: "side-chat", threadId: ThreadId.make("side") },
+      surface: { id: "thread:side", kind: "thread", threadId: ThreadId.make("side") },
     });
     const publicId = store.remember(diff(refA));
     const browserId = store.remember({
@@ -200,6 +200,38 @@ describe("closedViewStore", () => {
     const saved = JSON.stringify(await storage!.getItem(name!));
     expect(saved).not.toContain("private.example");
     expect(saved).not.toContain("Private page");
+  });
+
+  it("keeps closed side chat tabs saved before they became thread surfaces", async () => {
+    const { storage, name } = useClosedViewStore.persist.getOptions();
+    await storage!.setItem(name!, {
+      state: {
+        entries: [
+          {
+            id: "old",
+            kind: "panel-tab",
+            threadRef: refA,
+            surface: { id: "side-chat:side", kind: "side-chat", threadId: "side" },
+          },
+          {
+            id: "broken",
+            kind: "panel-tab",
+            threadRef: refA,
+            surface: { id: "side-chat:", kind: "side-chat", threadId: "" },
+          },
+        ] as unknown as ClosedViewEntry[],
+      },
+      version: 2,
+    });
+    await useClosedViewStore.persist.rehydrate();
+    expect(useClosedViewStore.getState().entries).toEqual([
+      {
+        id: "old",
+        kind: "panel-tab",
+        threadRef: refA,
+        surface: { id: "thread:side", kind: "thread", threadId: "side" },
+      },
+    ]);
   });
 
   it("keeps newest first, moves a re-closed tab to the front, and caps at 20", () => {

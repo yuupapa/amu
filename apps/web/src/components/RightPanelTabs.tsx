@@ -31,6 +31,7 @@ import { restrictToFirstScrollableAncestor, restrictToHorizontalAxis } from "@dn
 import { horizontalListSortingStrategy, SortableContext, useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import {
+  Bot,
   Smartphone,
   ChevronDown,
   Clapperboard,
@@ -61,7 +62,8 @@ import {
 
 import { isElectron } from "~/env";
 import type { DesktopPreviewOverlay } from "~/previewStateStore";
-import type { RightPanelSurface } from "~/rightPanelStore";
+import type { RightPanelSurface, ThreadSurface } from "~/rightPanelStore";
+import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
 import { cn } from "~/lib/utils";
 import { resolveShortcutCommand, type ShortcutMatchContext } from "~/keybindings";
 import { readLocalApi } from "~/localApi";
@@ -133,6 +135,10 @@ interface RightPanelTabsProps {
   onActivate: (surface: RightPanelSurface) => void;
   onRenameDevice?: (surfaceId: string, title: string) => void;
   onCloseSurface: (surface: RightPanelSurface) => void;
+  /** Moves a subagent or side chat tab to the main screen. */
+  onOpenInMainView?: ((surface: ThreadSurface) => void) | undefined;
+  /** Whether that move is offered for this tab; every thread tab when absent. */
+  canOpenInMainView?: ((surface: ThreadSurface) => boolean) | undefined;
   onCloseOtherSurfaces: (surface: RightPanelSurface) => void;
   onCloseSurfacesToRight: (surface: RightPanelSurface) => void;
   onCloseAllSurfaces: () => void;
@@ -224,6 +230,7 @@ const SURFACE_UNAVAILABLE_HINTS = {
 } as const;
 
 type TabContextMenuAction =
+  | "open-in-main-view"
   | "rename"
   | "copy-path"
   | "toggle-mute"
@@ -656,8 +663,9 @@ export function surfaceTitle(
       return "Pull requests";
     case "device":
       return surface.title ?? surface.target?.name ?? "Device";
-    case "side-chat":
-      return "Side chat";
+    case "thread":
+      // Until the thread's own title loads.
+      return "Thread";
     case "preview": {
       const snapshot = surface.resourceId ? sessions[surface.resourceId] : null;
       if (snapshot?.creator) {
@@ -747,7 +755,7 @@ function SurfaceIcon({
       );
     case "pull-requests":
       return <PullRequestGlyph.link className="size-3 shrink-0" />;
-    case "side-chat":
+    case "thread":
       return <SideChatTabIcon environmentId={environmentId} threadId={surface.threadId} />;
     case "device":
       return surface.target?.platform === "ios" ? (
@@ -772,12 +780,14 @@ function useSideChatTabShell(environmentId: EnvironmentId | null, threadId: Thre
   return useThreadShell(environmentId === null ? null : scopeThreadRef(environmentId, threadId));
 }
 
-// Static dots: a side chat tab can stay open for a whole run.
+// Static dots: a side chat or subagent tab can stay open for a whole run.
 function SideChatTabIcon(props: { environmentId: EnvironmentId | null; threadId: ThreadId }) {
-  const state = sideChatTabState(useSideChatTabShell(props.environmentId, props.threadId));
+  const shell = useSideChatTabShell(props.environmentId, props.threadId);
+  const state = sideChatTabState(shell);
+  const Icon = shell !== null && shell.lineage.sideChat !== true ? Bot : MessagesSquare;
   return (
     <>
-      <MessagesSquare className="size-3 shrink-0" />
+      <Icon className="size-3 shrink-0" />
       {state === null ? null : (
         <span
           className={cn(
@@ -791,14 +801,22 @@ function SideChatTabIcon(props: { environmentId: EnvironmentId | null; threadId:
   );
 }
 
-/** A side chat tab shows its thread's title, which the server sets from its first message. */
+/**
+ * A side chat or subagent tab shows its thread's title, which the server sets from its first
+ * message; a subagent's without the prefix its title carries.
+ */
 function SideChatTabTitle(props: {
   environmentId: EnvironmentId | null;
   threadId: ThreadId;
   fallback: string;
 }) {
   const shell = useSideChatTabShell(props.environmentId, props.threadId);
-  const title = shell?.title ?? props.fallback;
+  const title =
+    shell === null
+      ? props.fallback
+      : shell.lineage.sideChat === true
+        ? shell.title
+        : formatSubagentDisplayTitle(shell.title);
   const state = sideChatTabState(shell);
   return (
     <span className="truncate" aria-label={state === null ? undefined : `${title}, ${state}`}>
@@ -1121,6 +1139,13 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
       if (surfaceIndex < 0) return;
 
       const items: ContextMenuItem<TabContextMenuAction>[] = [];
+      if (
+        surface.kind === "thread" &&
+        props.onOpenInMainView &&
+        (props.canOpenInMainView?.(surface) ?? true)
+      ) {
+        items.push({ id: "open-in-main-view", label: "Open in main view" });
+      }
       if (surface.kind === "device" && props.onRenameDevice)
         items.push({ id: "rename", label: "Rename" });
       if (surface.kind === "file" && surface.attachment === undefined) {
@@ -1166,6 +1191,9 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
 
       const action = await api.contextMenu.show(items, { x: event.clientX, y: event.clientY });
       switch (action) {
+        case "open-in-main-view":
+          if (surface.kind === "thread") props.onOpenInMainView?.(surface);
+          break;
         case "rename":
           setRenamingDevice(surface.id);
           break;
@@ -1411,7 +1439,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
                               className="cursor-pointer flex min-w-0 items-center"
                               onClick={() => props.onActivate(surface)}
                             >
-                              {surface.kind === "side-chat" ? (
+                              {surface.kind === "thread" ? (
                                 <SideChatTabTitle
                                   environmentId={props.environmentId}
                                   threadId={surface.threadId}
@@ -1430,7 +1458,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
                               environmentId={props.environmentId}
                               title={title}
                             />
-                          ) : surface.kind === "side-chat" ? (
+                          ) : surface.kind === "thread" ? (
                             <SideChatTabTitle
                               environmentId={props.environmentId}
                               threadId={surface.threadId}

@@ -238,7 +238,10 @@ snooze limit stops by default. Providers without a reset time offer manual
 retry and the normal snooze choices.
 
 On web and desktop, use **Agents** to follow work delegated to subagents.
-Stop on a thread also stops the subagents it delegated to.
+Stop on a thread also stops the subagents it delegated to. Click a subagent there
+or on its card in the conversation to open it as a tab in the right panel, beside
+the thread you are in. See
+[Open a thread beside the one you are in](#open-a-thread-beside-the-one-you-are-in).
 
 Subagent threads started by the agent can't take messages; message the parent
 thread instead. When such a subagent needs an approval or an answer, the parent
@@ -247,6 +250,22 @@ thread asks for it.
 Expand a tool call in the conversation to see its full command and output.
 Summaries shorten shell wrappers and can still describe the latest call after it
 finishes; the call's own result shows its status.
+
+## Open a thread beside the one you are in
+
+On web and desktop, a subagent and a side chat open the same way. Click one to
+open it as a tab in the right panel, so the thread you are in stays in view. Hold
+⌘ (Ctrl on Windows and Linux) while you click, or middle-click, to open it in the
+main view instead. With the keyboard, Enter and ⌘/Ctrl + Enter do the same.
+Right-click for **Open in side panel** and **Open in main view**.
+
+To make the main view the place a plain click opens them, set **Settings →
+General → Open subagents and side chats in** to **Main view**. The modifier then
+opens the side panel. Right-click a tab and choose **Open in main view** to move
+it there.
+
+In a split view, a side chat always opens in the right panel of its own pane,
+whatever the setting.
 
 ## Snooze until later
 

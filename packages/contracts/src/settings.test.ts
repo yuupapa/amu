@@ -686,6 +686,21 @@ describe("ClientSettings follow-up behavior", () => {
   });
 });
 
+describe("ClientSettings side thread open target", () => {
+  it("opens subagents and side chats in the side panel by default and accepts the main view", () => {
+    expect(decodeClientSettings({}).sideThreadOpenTarget).toBe("panel");
+    for (const sideThreadOpenTarget of ["panel", "main"]) {
+      expect(decodeClientSettings({ sideThreadOpenTarget }).sideThreadOpenTarget).toBe(
+        sideThreadOpenTarget,
+      );
+      expect(decodeClientSettingsPatch({ sideThreadOpenTarget }).sideThreadOpenTarget).toBe(
+        sideThreadOpenTarget,
+      );
+    }
+    expect(() => decodeClientSettingsPatch({ sideThreadOpenTarget: "tab" })).toThrow();
+  });
+});
+
 describe("ClientSettings composer collapse", () => {
   it("collapses on scroll by default and accepts opting out", () => {
     expect(decodeClientSettings({}).composerCollapseOnScroll).toBe(true);

@@ -255,13 +255,15 @@ import {
   chatKeyOwnership,
   closedSideChatNeedsDelete,
   isInSideChatPane,
-  openSideChatTab,
+  isSideChatOf,
   requestSideChatFocus,
   type SideChatParentPanel,
   sideChatPopupOwner,
   takeSideChatFocusRequest,
 } from "../lib/sideChatPane";
 import { sendSideChatCommand } from "./chat/sideChatSend";
+import { openSideThread } from "../lib/sideThreadOpen";
+import { type SideThreadOpenIntent, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { useTurnDiffSummaries } from "../hooks/useTurnDiffSummaries";
 import { usePreviewPanelInlineSize } from "../hooks/usePreviewPanelInlineSize";
@@ -277,6 +279,7 @@ import {
   selectThreadPanelOpen,
   selectThreadRightPanelState,
   type RightPanelSurface,
+  type ThreadSurface,
   useRightPanelStore,
 } from "../rightPanelStore";
 import {
@@ -2266,12 +2269,13 @@ export default function ChatView(props: ChatViewProps) {
         : {
             threadId: parentSubagentThreadRef.threadId,
             title: parentSubagentThread?.title ?? "Parent thread",
-            ...(activeThreadIsSideChat
-              ? // Embedded, the parent is the view around it.
-                { sideChat: true, ...(embedded ? { openable: false } : {}) }
+            ...(activeThreadIsSideChat ? { sideChat: true } : {}),
+            // Embedded in its parent's panel, the parent is the view around it.
+            ...(parentPanel?.hostRef.threadId === parentSubagentThreadRef.threadId
+              ? { openable: false }
               : {}),
           },
-    [activeThreadIsSideChat, embedded, parentSubagentThread?.title, parentSubagentThreadRef],
+    [activeThreadIsSideChat, parentPanel, parentSubagentThread?.title, parentSubagentThreadRef],
   );
   const threadError = isServerThread
     ? (localServerError ?? serverRuntime?.lastError ?? null)
@@ -5291,12 +5295,13 @@ export default function ChatView(props: ChatViewProps) {
   // the command runs in, so it steps back first.
   const sideChatParentPanel = useMemo<SideChatParentPanel>(
     () => ({
+      hostRef: routeThreadRef,
       runShellCommand: (command) => {
         if (activeThreadRef) useRightPanelStore.getState().setMaximized(activeThreadRef, false);
         runShellCommand(command);
       },
     }),
-    [activeThreadRef, runShellCommand],
+    [activeThreadRef, routeThreadRef, runShellCommand],
   );
 
   const supportsProjectSettingsOverrides =
@@ -6232,7 +6237,15 @@ export default function ChatView(props: ChatViewProps) {
       if (!activeThreadRef) return;
       // Selecting another side chat's tab focuses its composer: the pane mounts for the
       // tab and takes the request once its composer is there.
-      if (surface.kind === "side-chat" && surface.id !== renderedRightPanelSurface?.id) {
+      if (
+        surface.kind === "thread" &&
+        surface.id !== renderedRightPanelSurface?.id &&
+        isSideChatOf(
+          activeThreadRef,
+          surface.threadId,
+          readThreadShell(scopeThreadRef(activeThreadRef.environmentId, surface.threadId)),
+        )
+      ) {
         requestSideChatFocus(
           scopeThreadRef(activeThreadRef.environmentId, surface.threadId),
           beginSideChatFocusIntent(),
@@ -6302,7 +6315,7 @@ export default function ChatView(props: ChatViewProps) {
           }
         }
         if (
-          surface.kind === "side-chat" &&
+          surface.kind === "thread" &&
           readEnvironmentScope(activeThreadRef.environmentId, AuthOrchestrationOperateScope) &&
           closedSideChatNeedsDelete(
             activeThreadRef,
@@ -7686,19 +7699,49 @@ export default function ChatView(props: ChatViewProps) {
       }
     }
   }, [activeThread, environmentId, interruptThreadTurn, setThreadError]);
+  const isSplitPane = chatPane.isSplit;
+  // Moves a subagent or side chat tab to the main screen. The tab closes without the cleanup
+  // Close does, so an unused side chat is not deleted on the way.
+  const openSurfaceInMainView = useStableCallback((surface: ThreadSurface) => {
+    if (!activeThreadRef) return;
+    useRightPanelStore.getState().closeSurface(activeThreadRef, surface.id);
+    void navigate({
+      to: "/$environmentId/$threadId",
+      params: buildThreadRouteParams(
+        scopeThreadRef(activeThreadRef.environmentId, surface.threadId),
+      ),
+    });
+  });
+  // Amu: a side chat in a split pane stays in that pane's panel.
+  const canOpenSurfaceInMainView = useStableCallback(
+    (surface: ThreadSurface) =>
+      !isSplitPane ||
+      readThreadShell(scopeThreadRef(environmentId, surface.threadId))?.lineage.sideChat !== true,
+  );
+  // `intent` comes from the rows that open a subagent, and says the thread is one.
   const onOpenRelatedThread = useCallback(
-    (threadId: ThreadId) => {
+    (threadId: ThreadId, intent?: SideThreadOpenIntent) => {
       const ref = scopeThreadRef(environmentId, threadId);
-      // This thread's own side chats open in their tab beside it.
-      if (!embedded && activeThreadRef && openSideChatTab(activeThreadRef, readThreadShell(ref))) {
+      const navigateTo = (target: ScopedThreadRef) =>
+        void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(target) });
+      // A subagent or side chat opens beside this thread or in its place; its own parent, like
+      // any other thread, only in its place.
+      if (
+        (intent !== undefined || sideThreadKindOf(readThreadShell(ref)) !== null) &&
+        activeThread?.lineage.parentThreadId !== threadId
+      ) {
+        openSideThread({
+          threadRef: ref,
+          panelRef: activeThreadRef,
+          intent: intent ?? "primary",
+          navigate: navigateTo,
+          split: isSplitPane,
+        });
         return;
       }
-      void navigate({
-        to: "/$environmentId/$threadId",
-        params: buildThreadRouteParams(ref),
-      });
+      navigateTo(ref);
     },
-    [activeThreadRef, embedded, environmentId, navigate],
+    [activeThread?.lineage.parentThreadId, activeThreadRef, environmentId, isSplitPane, navigate],
   );
   const childThreadInputs = useChildThreadInputs(activeThreadRef);
   const childInputBannerItem = useMemo<ComposerBannerStackItem | null>(() => {
@@ -11506,7 +11549,7 @@ export default function ChatView(props: ChatViewProps) {
   }
 
   const rightPanelContent = activeThreadRef ? (
-    renderedRightPanelSurface?.kind === "side-chat" ? (
+    renderedRightPanelSurface?.kind === "thread" ? (
       <SideChatPane
         key={renderedRightPanelSurface.id}
         parentRef={activeThreadRef}
@@ -12548,6 +12591,8 @@ export default function ChatView(props: ChatViewProps) {
           terminalLabelsById={activeTerminalLabelsById}
           onActivate={activateRightPanelSurface}
           onCloseSurface={closeRightPanelSurface}
+          onOpenInMainView={openSurfaceInMainView}
+          canOpenInMainView={canOpenSurfaceInMainView}
           onRenameDevice={(surfaceId, title) => {
             if (activeThreadRef)
               useRightPanelStore.getState().renameDevice(activeThreadRef, surfaceId, title);
@@ -12612,6 +12657,8 @@ export default function ChatView(props: ChatViewProps) {
             terminalLabelsById={activeTerminalLabelsById}
             onActivate={activateRightPanelSurface}
             onCloseSurface={closeRightPanelSurface}
+            onOpenInMainView={openSurfaceInMainView}
+            canOpenInMainView={canOpenSurfaceInMainView}
             onRenameDevice={(surfaceId, title) => {
               if (activeThreadRef)
                 useRightPanelStore.getState().renameDevice(activeThreadRef, surfaceId, title);
