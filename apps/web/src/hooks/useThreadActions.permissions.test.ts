@@ -29,6 +29,7 @@ const state = vi.hoisted(() => ({
     worktreePath: string | null;
     session: { status: "ready" | "stopped" } | null;
     latestTurn: null;
+    lineage: { parentThreadId: ThreadId | null; sideChat?: boolean };
   }[],
   requests: [] as { action: string; environmentId: string; input: { threadId?: string } }[],
   localEffects: [] as string[],
@@ -222,6 +223,7 @@ beforeEach(() => {
       worktreePath: null,
       session: null,
       latestTurn: null,
+      lineage: { parentThreadId: null },
     },
   ];
   state.requests = [];
