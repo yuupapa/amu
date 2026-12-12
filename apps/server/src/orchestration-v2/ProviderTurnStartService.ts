@@ -288,12 +288,22 @@ export const layer: Layer.Layer<
       const handoffs = projection.contextHandoffs.filter(
         (handoff) => !isSideChatHandoff(handoff) && isPendingForRun(handoff),
       );
-      // Carried forward until a provider turn accepts it, also after a provider switch.
+      // Carried forward until a provider turn takes it, also after a provider switch.
       const sideChatHandoff = projection.contextHandoffs.find(
         (handoff) =>
           isSideChatHandoff(handoff) &&
           handoff.delivery === undefined &&
           isPendingForRun(handoff, true),
+      );
+      const sideChatTransfer = projection.contextTransfers.find(
+        (transfer) =>
+          transfer.type === "fork" &&
+          transfer.targetThreadId === projection.thread.id &&
+          projection.thread.lineage.sideChat === true,
+      );
+      // A pending record may have reached the provider, so its activity is not sent again.
+      const sentSideChatHandoffs = projection.contextHandoffs.filter(
+        (handoff) => isSideChatHandoff(handoff) && handoff.delivery !== undefined,
       );
       const nativeForkTransfer = projection.contextTransfers.find(
         (transfer) =>
@@ -677,7 +687,7 @@ export const layer: Layer.Layer<
             (candidate) => candidate.ordinal > sourceRun.ordinal && isActiveRun(candidate),
           );
           if (!sourceBusy) {
-            return yield* loadFromProvider(
+            const forked = yield* Effect.result(
               session.forkThread({
                 sourceProviderThread,
                 sourceProviderTurns: sourceProjection.providerTurns,
@@ -689,6 +699,27 @@ export const layer: Layer.Layer<
                   : { providerTurnId: sourceProviderTurn.id }),
               }),
             );
+            if (forked._tag === "Success") return forked.success;
+            // The source can start a turn between the check and the fork. Its lock is not
+            // taken here, since holding it would delay the source's own turn; a fork that
+            // failed while the source became busy takes the portable path instead.
+            const latestOrdinal = Math.max(
+              ...sourceProjection.runs.map((candidate) => candidate.ordinal),
+            );
+            const { runs: latestSourceRuns } = yield* projectionStore.getThreadRecords(
+              nativeForkTransfer.sourceThreadId,
+              ["runs"],
+            );
+            const startedSince = latestSourceRuns.some(
+              (candidate) =>
+                candidate.ordinal > sourceRun.ordinal &&
+                (isActiveRun(candidate) || candidate.ordinal > latestOrdinal),
+            );
+            if (!startedSince) return yield* loadFromProvider(Effect.fail(forked.failure));
+            yield* Effect.logInfo("Source thread started a turn during a native fork", {
+              runId,
+              errorTag: forked.failure._tag,
+            });
           }
           const sourceItems = yield* ContextHandoffService.readForkHistoryItems(
             projectionStore,
@@ -774,8 +805,10 @@ export const layer: Layer.Layer<
             }),
           );
         }
+        // Side chat context is never replayed as history, so its marker keeps the native thread.
         const uncertainDelivery = projection.contextHandoffs.some(
           (handoff) =>
+            !isSideChatHandoff(handoff) &&
             handoff.toProviderThreadId === providerThread.id &&
             handoff.delivery?.nativeThreadId === providerThread.nativeThreadRef?.nativeId &&
             handoff.delivery?.status === "pending",
@@ -1103,6 +1136,7 @@ export const layer: Layer.Layer<
       );
       const settledHandoffs = projection.contextHandoffs.filter(
         (handoff) =>
+          !isSideChatHandoff(handoff) &&
           handoff.toProviderThreadId === providerThread.id &&
           handoff.delivery?.nativeThreadId === runningProviderThread.nativeThreadRef?.nativeId &&
           handoff.delivery?.status !== "pending",
@@ -1228,6 +1262,63 @@ export const layer: Layer.Layer<
             ],
           });
         });
+      // Amu: upstream sends the parent's activity with a side chat's first question only.
+      // Amu sends, with every question, the parent activity since the previous one, including
+      // a running parent turn's progress, and nothing when the parent has done nothing new.
+      const prepareSideChatContext = Effect.gen(function* () {
+        if (sideChatTransfer === undefined) return null;
+        const activity = yield* ContextHandoffService.readSideChatParentActivity(projectionStore, {
+          parentThreadId: sideChatTransfer.sourceThreadId,
+          forkRunId: sideChatTransfer.sourcePoint.runId,
+          sent: sentSideChatHandoffs,
+        });
+        if (activity === null) return null;
+        const rendered = ContextHandoffService.renderSideChatContext({
+          parentThreadId: sideChatTransfer.sourceThreadId,
+          digest: activity.items,
+          parentRunning: activity.parentRunning,
+          update: sentSideChatHandoffs.length > 0,
+        });
+        if (rendered.text === "") return null;
+        const nativeThreadId = runningProviderThread.nativeThreadRef?.nativeId;
+        const { delivery: _unsent, ...unsentRecord } = sideChatHandoff ?? {
+          id: yield* idAllocator.allocate.contextHandoff({
+            threadId: projection.thread.id,
+            fromProviderInstanceId:
+              sideChatTransfer.sourceProviderInstanceId ?? run.providerInstanceId,
+            toProviderInstanceId: run.providerInstanceId,
+          }),
+          transferId: sideChatTransfer.id,
+          threadId: projection.thread.id,
+          fromProviderThreadIds: [],
+          strategy: "manual_context" as const,
+          status: "ready" as const,
+          summaryMessageId: null,
+          createdByProviderInstanceId: null,
+        };
+        return {
+          // `createdAt` is the read time the next question's read starts from.
+          record: {
+            ...unsentRecord,
+            targetRunId: run.id,
+            toProviderThreadId: runningProviderThread.id,
+            coveredRunOrdinals: activity.coveredRunOrdinals,
+            summaryText: rendered.text,
+            createdAt: activity.readAt,
+            updatedAt: activity.readAt,
+          } satisfies OrchestrationV2ContextHandoff,
+          delivery:
+            nativeThreadId == null
+              ? undefined
+              : {
+                  nativeThreadId,
+                  itemIds: ContextHandoffService.sideChatDeliveredItemIds(rendered.sentItems),
+                  omittedItemIds: ContextHandoffService.sideChatDeliveredItemIds(
+                    rendered.truncatedItems,
+                  ),
+                },
+        };
+      });
       const startWithHandoffs = (
         turnInput: Parameters<typeof session.startTurn>[0],
         compact = false,
@@ -1290,8 +1381,14 @@ export const layer: Layer.Layer<
           if (!(yield* isCurrentAttemptInStatus("running"))) return;
           const start = compact ? session.compactThread! : session.startTurn;
           // Like history, the side chat context waits for a turn that sends a prompt.
-          const sideChatContext =
-            sideChatHandoff === undefined || compact ? "" : sideChatHandoff.summaryText;
+          const sideChat = compact ? null : yield* prepareSideChatContext;
+          const sideChatContext = sideChat?.record.summaryText ?? "";
+          if (sideChat !== null && sideChat.delivery !== undefined) {
+            yield* persistHandoff({
+              ...sideChat.record,
+              delivery: { ...sideChat.delivery, status: "pending" },
+            });
+          }
           const context = [delivery.context, sideChatContext, restartNote]
             .filter((part) => part !== "")
             .join("\n\n");
@@ -1308,7 +1405,12 @@ export const layer: Layer.Layer<
             // session, though the refused prompt never reached it.
             Effect.tapError((error) =>
               refusedBeforePrompt(error)
-                ? delivery.unsent.pipe(
+                ? Effect.andThen(
+                    delivery.unsent,
+                    sideChat?.delivery === undefined
+                      ? Effect.void
+                      : persistHandoff(sideChat.record),
+                  ).pipe(
                     Effect.catchCause(() =>
                       Effect.logWarning("Failed to restore unsent context handoffs", {
                         runId: run.id,
@@ -1320,17 +1422,15 @@ export const layer: Layer.Layer<
           );
           // The provider already accepted the turn. A stale pending marker
           // can force a fresh thread later, but must not stop live ingestion.
-          const nativeThreadId = runningProviderThread.nativeThreadRef?.nativeId;
           yield* Effect.forEach(
             [
               delivery.delivered,
-              ...(sideChatContext === "" || sideChatHandoff === undefined || nativeThreadId == null
+              ...(sideChat?.delivery === undefined
                 ? []
                 : [
                     persistHandoff({
-                      ...sideChatHandoff,
-                      toProviderThreadId: runningProviderThread.id,
-                      delivery: { nativeThreadId, status: "inline" as const, itemIds: [] },
+                      ...sideChat.record,
+                      delivery: { ...sideChat.delivery, status: "inline" as const },
                     }),
                   ]),
             ],
@@ -1361,7 +1461,7 @@ export const layer: Layer.Layer<
       const deliverySession =
         effectiveHandoffs.length === 0 &&
         missedItems.length === 0 &&
-        sideChatHandoff === undefined &&
+        sideChatTransfer === undefined &&
         restartNote === "" &&
         !noteContinuation
           ? session

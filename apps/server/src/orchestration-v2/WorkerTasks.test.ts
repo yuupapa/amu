@@ -309,3 +309,57 @@ it.effect("a mailbox pointer queues behind the coordinator's active turn", () =>
     assert.include(["preparing", "queued"], run?.status);
   }).pipe(Effect.provide(layerTest)),
 );
+
+it.effect("a side chat beside the coordinator leaves its worker limit and reports alone", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    yield* startParent;
+    const sideChatId = ThreadId.make("thread:worker-parent-side-chat");
+    yield* orchestrator.dispatch({
+      type: "thread.fork",
+      commandId: CommandId.make("side-chat:worker-parent"),
+      sourceThreadId: parentThreadId,
+      targetThreadId: sideChatId,
+      sourcePoint: { type: "latest_stable" },
+      sideChat: true,
+      createdBy: "user",
+      creationSource: "web",
+    });
+
+    // The side chat is not a worker: both workers fit a limit of 2, and a third still does not.
+    yield* requestTask("first worker", { name: "first", maxConcurrentWorkers: 2 });
+    yield* requestTask("second worker", { name: "second", maxConcurrentWorkers: 2 });
+    const third = yield* Effect.exit(
+      requestTask("third worker", { name: "third", maxConcurrentWorkers: 2 }),
+    );
+    assert.include(String(Exit.isFailure(third) ? third.cause : ""), "limit of 2");
+
+    const task = yield* taskFor("first worker");
+    yield* orchestrator.dispatch({
+      type: "delegated_task.worker-report",
+      commandId: CommandId.make("report:beside-side-chat"),
+      parentThreadId,
+      taskId: task.id,
+      workerThreadId: task.childThreadId!,
+      report: yield* report("Done beside a side chat."),
+    });
+    assert.equal(
+      (yield* taskFor("first worker")).worker?.report?.summary,
+      "Done beside a side chat.",
+    );
+    // A side chat cannot pass a worker's report off as its own.
+    const impersonated = yield* Effect.exit(
+      orchestrator.dispatch({
+        type: "delegated_task.worker-report",
+        commandId: CommandId.make("report:from-side-chat"),
+        parentThreadId,
+        taskId: (yield* taskFor("second worker")).id,
+        workerThreadId: sideChatId,
+        report: yield* report("Not a worker."),
+      }),
+    );
+    assert.isTrue(Exit.isFailure(impersonated));
+    assert.isUndefined((yield* taskFor("second worker")).worker?.report);
+    assert.deepEqual((yield* orchestrator.getThreadProjection(sideChatId)).subagents, []);
+  }).pipe(Effect.provide(layerTest)),
+);

@@ -10,6 +10,7 @@ import {
   ProviderThreadId,
   ProviderTurnId,
   ThreadId,
+  TurnItemId,
   type ModelSelection,
   type OrchestrationV2DomainEvent,
 } from "@t3tools/contracts";
@@ -19,6 +20,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
@@ -712,7 +714,7 @@ it.effect(
   () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const { started, steered, interrupted, layer, startFirstTurn } =
+        const { events, started, steered, interrupted, layer, startFirstTurn } =
           yield* nextTurnSelectionHarness("side-chat-beside-running-parent");
         yield* Effect.gen(function* () {
           const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -764,7 +766,8 @@ it.effect(
           assert.isTrue(
             question.message.text.startsWith("You are in a side chat beside the main thread."),
           );
-          const header = "Main thread activity since this side chat's starting point:";
+          const header =
+            "Main thread activity since this side chat's starting point (the main thread is still running):";
           assert.include(question.message.text, header);
           assert.isAbove(
             question.message.text.indexOf("- User: first"),
@@ -772,6 +775,142 @@ it.effect(
           );
           assert.include(question.message.text, `t3_thread_read on thread ${parentId}`);
           assert.isTrue(question.message.text.endsWith("What is the main thread doing?"));
+          yield* assertParentStillRunning;
+
+          // Amu: every later question carries the parent activity since the previous one.
+          const parentTurn = started[0]!;
+          const finishSideChatTurn = Effect.fn("finishSideChatTurn")(function* (index: number) {
+            const turnInput = started[index]!;
+            // The turn the adapter's startTurn reported running.
+            const turn = {
+              id: ProviderTurnId.make(`provider-turn:${turnInput.attemptId}`),
+              providerThreadId: turnInput.providerThread.id,
+              nodeId: turnInput.rootNodeId,
+              runAttemptId: turnInput.attemptId,
+              nativeTurnRef: {
+                driver,
+                nativeId: `native:${turnInput.attemptId}`,
+                strength: "strong" as const,
+              },
+              ordinal: turnInput.providerTurnOrdinal,
+              status: "running" as const,
+              startedAt: yield* DateTime.now,
+              completedAt: null,
+            };
+            const settled = yield* orchestrator.streamDomainEvents.pipe(
+              Stream.filter(
+                (event) =>
+                  event.type === "run.updated" &&
+                  event.payload.id === turnInput.runId &&
+                  event.payload.status === "waiting",
+              ),
+              Stream.take(1),
+              Stream.runDrain,
+              Effect.forkScoped,
+            );
+            yield* Queue.offer(events, {
+              type: "provider_turn.updated",
+              driver,
+              providerTurn: { ...turn, status: "completed", completedAt: yield* DateTime.now },
+            });
+            yield* Queue.offer(events, {
+              type: "turn.terminal",
+              driver,
+              providerThreadId: turn.providerThreadId,
+              providerTurnId: turn.id,
+              runOrdinal: turnInput.runOrdinal,
+              status: "completed",
+              failure: null,
+              threadDisposition: "reusable",
+            });
+            yield* Fiber.join(settled);
+            yield* worker.drain();
+            const sideChat = yield* orchestrator.getThreadProjection(sideChatId);
+            assert.equal(
+              sideChat.runs.find((candidate) => candidate.id === turnInput.runId)?.status,
+              "completed",
+            );
+          });
+          // The parent's running turn streams more of its reply.
+          const parentProgress = Effect.fn("parentProgress")(function* (text: string) {
+            yield* TestClock.adjust("1 second");
+            const now = yield* DateTime.now;
+            const sink = yield* EventSink.EventSinkV2;
+            yield* sink.write({
+              events: [
+                {
+                  id: EventId.make(`parent-progress:${text}`),
+                  type: "turn-item.updated",
+                  threadId: parentId,
+                  runId: parentTurn.runId,
+                  nodeId: parentTurn.rootNodeId,
+                  providerInstanceId: instanceId,
+                  occurredAt: now,
+                  payload: {
+                    id: TurnItemId.make("turn-item:parent-progress"),
+                    threadId: parentId,
+                    runId: parentTurn.runId,
+                    nodeId: parentTurn.rootNodeId,
+                    providerThreadId: parentTurn.providerThread.id,
+                    providerTurnId: ProviderTurnId.make(`provider-turn:${parentTurn.attemptId}`),
+                    nativeItemRef: null,
+                    parentItemId: null,
+                    ordinal: 10,
+                    status: "running",
+                    title: null,
+                    startedAt: now,
+                    completedAt: null,
+                    updatedAt: now,
+                    type: "assistant_message",
+                    messageId: MessageId.make("message:parent-progress"),
+                    text,
+                    streaming: true,
+                  },
+                },
+              ],
+            });
+          });
+          const ask = Effect.fn("ask")(function* (index: number) {
+            yield* TestClock.adjust("1 second");
+            yield* orchestrator.dispatch({
+              type: "message.dispatch",
+              commandId: CommandId.make(`question-${index}`),
+              threadId: sideChatId,
+              messageId: MessageId.make(`message:question-${index}`),
+              text: `Question ${index}`,
+              attachments: [],
+              modelSelection: runSelection,
+              dispatchMode: { type: "start_immediately" },
+              createdBy: "user",
+              creationSource: "web",
+            });
+            yield* worker.drain();
+            return started.at(-1)!.message.text;
+          });
+
+          yield* finishSideChatTurn(1);
+          yield* parentProgress("Halfway through the first task");
+          const second = yield* ask(2);
+          assert.lengthOf(started, 3);
+          assert.isTrue(
+            second.startsWith(
+              "Main thread activity since your previous message in this side chat (the main thread is still running):",
+            ),
+          );
+          assert.include(second, "- Assistant (in progress): Halfway through the first task");
+          assert.notInclude(second, "- User: first");
+          assert.notInclude(second, "You are in a side chat");
+
+          // Nothing new in the parent: the question goes alone.
+          yield* finishSideChatTurn(2);
+          assert.equal(yield* ask(3), "Question 3");
+
+          // The running turn's newer progress goes with the next question.
+          yield* finishSideChatTurn(3);
+          yield* parentProgress("Almost done with the first task");
+          const fourth = yield* ask(4);
+          assert.include(fourth, "- Assistant (in progress): Almost done with the first task");
+          assert.notInclude(fourth, "Halfway through");
           yield* assertParentStillRunning;
         }).pipe(Effect.provide(layer));
       }),

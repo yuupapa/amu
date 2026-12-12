@@ -458,17 +458,24 @@ const writeImportedHistory = (threadId: ThreadId, text: string) =>
     });
   });
 
-const createParent = (threadId: ThreadId) =>
+const createParent = (
+  threadId: ThreadId,
+  options: {
+    readonly projectId?: string;
+    readonly runtimeMode?: "approval-required" | "full-access";
+    readonly modelSelection?: { readonly instanceId: ProviderInstanceId; readonly model: string };
+  } = {},
+) =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     yield* orchestrator.dispatch({
       type: "thread.create",
       commandId: CommandId.make(`${threadId}:create`),
       threadId,
-      projectId: ProjectId.make("side-chat-project"),
+      projectId: ProjectId.make(options.projectId ?? "side-chat-project"),
       title: "Side chat parent",
-      modelSelection: forkCases[0]!.modelSelection,
-      runtimeMode: "full-access",
+      modelSelection: options.modelSelection ?? forkCases[0]!.modelSelection,
+      runtimeMode: options.runtimeMode ?? "full-access",
       interactionMode: "default",
       branch: null,
       worktreePath: null,
@@ -646,6 +653,14 @@ it.effect("archiving a parent archives its side chats; unarchiving brings back o
     assert.isNotNull(yield* archivedAt(follower));
     assert.deepEqual(yield* archivedAt(archivedFirst), childArchivedAt);
 
+    // An archived parent takes no new side chat.
+    const refused = yield* forkSideChat(
+      "side-chat-archive-fork-after-archive",
+      parentId,
+      ThreadId.make("side-chat-archive-after-archive"),
+    ).pipe(Effect.flip);
+    assert.include(String(refused.cause), "is archived");
+
     yield* orchestrator.dispatch({
       type: "thread.unarchive",
       commandId: CommandId.make("side-chat-archive-unarchive-parent"),
@@ -656,6 +671,140 @@ it.effect("archiving a parent archives its side chats; unarchiving brings back o
     assert.deepEqual(yield* archivedAt(archivedFirst), childArchivedAt);
   }).pipe(Effect.provide(forkCases[0]!.layer)),
 );
+
+it.effect("unarchiving a parent skips side chats archived on their own, at any time", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const parentId = ThreadId.make("side-chat-mark-parent");
+    const sameInstant = ThreadId.make("side-chat-mark-same-instant");
+    const rearchived = ThreadId.make("side-chat-mark-rearchived");
+    const follower = ThreadId.make("side-chat-mark-follower");
+    yield* createParent(parentId);
+    yield* writeParentRun({
+      threadId: parentId,
+      runId: RunId.make("side-chat-mark-parent-run"),
+      ordinal: 1,
+      status: "completed",
+      text: "Parent work",
+      stable: true,
+    });
+    for (const sideChatId of [sameInstant, rearchived, follower]) {
+      yield* forkSideChat(`side-chat-mark-fork:${sideChatId}`, parentId, sideChatId);
+    }
+    const mutate = (type: "thread.archive" | "thread.unarchive", threadId: ThreadId, id: string) =>
+      orchestrator.dispatch({ type, commandId: CommandId.make(`side-chat-mark:${id}`), threadId });
+    const archivedAt = (threadId: ThreadId) =>
+      orchestrator
+        .getThreadProjection(threadId)
+        .pipe(Effect.map(({ thread }) => thread.archivedAt));
+
+    // The clock does not move: this archive has the parent's archive time.
+    yield* mutate("thread.archive", sameInstant, "same-instant");
+    yield* mutate("thread.archive", parentId, "parent");
+    // Brought back and archived again on its own after the cascade took it.
+    yield* TestClock.adjust("1 second");
+    yield* mutate("thread.unarchive", rearchived, "rearchived-out");
+    yield* mutate("thread.archive", rearchived, "rearchived-in");
+
+    yield* mutate("thread.unarchive", parentId, "unarchive-parent");
+    assert.isNull(yield* archivedAt(parentId));
+    assert.isNull(yield* archivedAt(follower));
+    assert.isNotNull(yield* archivedAt(sameInstant));
+    assert.isNotNull(yield* archivedAt(rearchived));
+    const unmarked = yield* orchestrator.getThreadProjection(follower);
+    assert.isUndefined(unmarked.thread.archivedWithParent);
+  }).pipe(Effect.provide(forkCases[0]!.layer)),
+);
+
+it.effect(
+  "a side chat keeps a restricted parent's mode and refuses another project's thread id",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const parentId = ThreadId.make("side-chat-restricted-parent");
+      const otherProjectThread = ThreadId.make("side-chat-restricted-other-project");
+      yield* createParent(parentId, { runtimeMode: "approval-required" });
+      yield* createParent(otherProjectThread, { projectId: "side-chat-other-project" });
+      yield* writeParentRun({
+        threadId: parentId,
+        runId: RunId.make("side-chat-restricted-parent-run"),
+        ordinal: 1,
+        status: "completed",
+        text: "Parent work",
+        stable: true,
+      });
+
+      const refused = yield* forkSideChat(
+        "side-chat-restricted-onto-other-project",
+        parentId,
+        otherProjectThread,
+      ).pipe(Effect.flip);
+      assert.include(String(refused.cause), "already exists");
+      const untouched = yield* orchestrator.getThreadProjection(otherProjectThread);
+      assert.equal(untouched.thread.projectId, ProjectId.make("side-chat-other-project"));
+      assert.isUndefined(untouched.thread.lineage.sideChat);
+
+      const sideChatId = ThreadId.make("side-chat-restricted-child");
+      yield* forkSideChat("side-chat-restricted-fork", parentId, sideChatId);
+      const created = yield* orchestrator.getThreadProjection(sideChatId);
+      // The side chat never runs with more permission than its parent.
+      assert.equal(created.thread.runtimeMode, "approval-required");
+      assert.equal(created.thread.projectId, ProjectId.make("side-chat-project"));
+    }).pipe(Effect.provide(forkCases[0]!.layer)),
+);
+
+it.effect("a side chat keeps the Antigravity /goal guard", () => {
+  const driver = ProviderDriverKind.make("antigravity");
+  const instanceId = ProviderInstanceId.make("antigravity");
+  const capabilities = {
+    ...CodexProviderCapabilitiesV2,
+    turns: { ...CodexProviderCapabilitiesV2.turns, supportsNativeGoals: true },
+  };
+  const layer = ProviderReplayHarness.layerWithRegistry(
+    { name: "side-chat-antigravity-goal" },
+    ProviderAdapterRegistry.layerFromAdapters([
+      {
+        instanceId,
+        driver,
+        getCapabilities: () => Effect.succeed(capabilities),
+        planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
+        openSession: () => Effect.die("A refused goal command never reaches the provider"),
+      },
+    ]),
+    { runEffectWorker: false },
+  );
+  return Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const parentId = ThreadId.make("side-chat-goal-parent");
+    const sideChatId = ThreadId.make("side-chat-goal-child");
+    yield* createParent(parentId, { modelSelection: { instanceId, model: "test-model" } });
+    yield* writeParentRun({
+      threadId: parentId,
+      runId: RunId.make("side-chat-goal-parent-run"),
+      ordinal: 1,
+      status: "completed",
+      text: "Parent work",
+      stable: true,
+    });
+    yield* forkSideChat("side-chat-goal-fork", parentId, sideChatId);
+
+    const refused = yield* orchestrator
+      .dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("side-chat-goal-clear"),
+        threadId: sideChatId,
+        messageId: MessageId.make("side-chat-goal-clear"),
+        text: "/goal clear",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      })
+      .pipe(Effect.flip);
+    assert.include(String(refused.cause), "Antigravity accepts /goal followed by an objective");
+    assert.lengthOf((yield* orchestrator.getThreadProjection(sideChatId)).runs, 0);
+  }).pipe(Effect.provide(layer));
+});
 
 it.effect("a side chat opened during the parent's first turn starts from a digest", () =>
   Effect.gen(function* () {
