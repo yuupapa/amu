@@ -1,10 +1,14 @@
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { ThreadContextRecord } from "@t3tools/contracts";
+import type { MouseEvent } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { MessagesSquareIcon } from "lucide-react";
 
 import { resolveThreadOpenRoute } from "~/lib/sideChatPane";
+import { openSideThread } from "~/lib/sideThreadOpen";
 import { useThreadShell } from "~/state/entities";
 import { buildThreadRouteParams } from "~/threadRoutes";
+import { useChatPane } from "./ChatPaneContext";
 import { ContextChip, ContextChipLabel } from "./ContextChip";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 
@@ -21,6 +25,24 @@ export function ThreadContextChip(props: {
   const shell = useThreadShell({ environmentId, threadId });
   const title = shell?.title?.trim() || props.record.title;
   const navigate = useNavigate();
+  const { isSplit, threadRef: paneThreadRef } = useChatPane();
+  // Amu: in a split pane a side chat always opens in that pane's own panel, whatever the click,
+  // so no modifier or middle click takes it out of the pane it belongs to.
+  const keepsSideChatInPane = isSplit && shell?.lineage.sideChat === true;
+  const openInPane = (event: MouseEvent) => {
+    event.preventDefault();
+    openSideThread({
+      threadRef: scopeThreadRef(environmentId, threadId),
+      panelRef: paneThreadRef,
+      intent: "panel",
+      navigate: (threadRef) =>
+        void navigate({
+          to: "/$environmentId/$threadId",
+          params: buildThreadRouteParams(resolveThreadOpenRoute(threadRef, shell)),
+        }),
+      split: true,
+    });
+  };
   return (
     <Tooltip>
       <TooltipTrigger
@@ -31,7 +53,14 @@ export function ThreadContextChip(props: {
               <Link
                 to="/$environmentId/$threadId"
                 params={{ environmentId, threadId }}
+                onAuxClick={(event) => {
+                  if (keepsSideChatInPane && event.button === 1) openInPane(event);
+                }}
                 onClick={(event) => {
+                  if (keepsSideChatInPane) {
+                    openInPane(event);
+                    return;
+                  }
                   if (shell?.lineage.sideChat !== true || event.button !== 0) return;
                   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
                   event.preventDefault();

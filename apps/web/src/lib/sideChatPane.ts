@@ -120,8 +120,14 @@ function stopWatchingInput() {
   window.removeEventListener("pointerdown", onUserInput, true);
 }
 
+// How long after the user asked a side chat may still take its focus.
+const FOCUS_REQUEST_TTL_MS = 5_000;
+
 /** Starts a focus intent for a side chat the user just asked for. */
 export function beginSideChatFocusIntent(): SideChatFocusIntent {
+  // The intent lapses a few seconds after the user asked, however long the side chat takes
+  // to start: a late tab must not take focus from whatever the user turned to meanwhile.
+  const deadline = Date.now() + FOCUS_REQUEST_TTL_MS;
   const state = { live: true };
   if (typeof window !== "undefined") {
     if (liveIntents.size === 0) {
@@ -130,18 +136,18 @@ export function beginSideChatFocusIntent(): SideChatFocusIntent {
     }
     liveIntents.add(state);
   }
+  const drop = () => {
+    state.live = false;
+    liveIntents.delete(state);
+    stopWatchingInput();
+  };
+  setTimeout(drop, FOCUS_REQUEST_TTL_MS);
   return {
-    live: () => state.live,
-    drop: () => {
-      state.live = false;
-      liveIntents.delete(state);
-      stopWatchingInput();
-    },
+    live: () => state.live && Date.now() <= deadline,
+    drop,
   };
 }
 
-// How long a started side chat waits for its tab to show and take its focus.
-const FOCUS_REQUEST_TTL_MS = 5_000;
 const pendingFocus = new Map<string, SideChatFocusIntent>();
 
 /**

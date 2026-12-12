@@ -105,12 +105,17 @@ const isClosedViewEntry = (entry: unknown): entry is ClosedViewEntry => {
  * the right panel store's decoder: that store imports this one, and hydration runs on import.
  */
 const renamedSideChatTab = (entry: unknown): unknown => {
-  const view = entry as { kind?: unknown; surface?: { kind?: unknown; threadId?: unknown } } | null;
+  const view = entry as {
+    kind?: unknown;
+    surface?: { id?: unknown; kind?: unknown; threadId?: unknown };
+  } | null;
   if (view?.kind !== "panel-tab" || view.surface?.kind !== "side-chat") return entry;
-  const { threadId } = view.surface;
-  return typeof threadId === "string" && threadId !== ""
+  const { id, threadId } = view.surface;
+  // An id that does not name its thread cannot be checked later: drop it, as the right panel
+  // store's decoder does, rather than reopen whichever thread `threadId` names.
+  return typeof threadId === "string" && threadId !== "" && id === `side-chat:${threadId}`
     ? { ...view, surface: { id: `thread:${threadId}`, kind: "thread", threadId } }
-    : entry;
+    : null;
 };
 
 export const useClosedViewStore = create<ClosedViewStoreState>()(

@@ -127,6 +127,15 @@ describe("side chat focus requests", () => {
     vi.advanceTimersByTime(5_000);
     expect(takeSideChatFocusRequest(side, active)).toBe(false);
   });
+
+  it("lapses a few seconds after the user asked, however long the side chat takes to start", () => {
+    vi.useFakeTimers();
+    const intent = beginSideChatFocusIntent();
+    vi.advanceTimersByTime(6_000);
+    expect(intent.live()).toBe(false);
+    requestSideChatFocus(side, intent);
+    expect(takeSideChatFocusRequest(side, active)).toBe(false);
+  });
 });
 
 describe("chatKeyOwnership", () => {

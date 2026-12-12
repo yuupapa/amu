@@ -219,6 +219,12 @@ describe("closedViewStore", () => {
             threadRef: refA,
             surface: { id: "side-chat:", kind: "side-chat", threadId: "" },
           },
+          {
+            id: "mismatched",
+            kind: "panel-tab",
+            threadRef: refA,
+            surface: { id: "side-chat:other", kind: "side-chat", threadId: "side" },
+          },
         ] as unknown as ClosedViewEntry[],
       },
       version: 2,
