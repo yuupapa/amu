@@ -919,6 +919,7 @@ export const japaneseUiTextV2: Readonly<Record<string, string>> = {
   // サブエージェントとサイドチャットの開き先 (sideThreadTrigger, SideChatPane, RightPanelTabs, settings)
   "Open in side panel": "右パネルで開く",
   "Open in main view": "メイン画面で開く",
+  "This side chat belongs to another thread": "このサイドチャットは別のスレッドのものです",
   Thread: "スレッド",
   "This thread is no longer available.": "このスレッドはもうありません。",
   "This tab is not a side chat or subagent of this thread.":

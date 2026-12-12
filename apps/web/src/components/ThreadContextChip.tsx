@@ -29,8 +29,16 @@ export function ThreadContextChip(props: {
   // Amu: in a split pane a side chat always opens in that pane's own panel, whatever the click,
   // so no modifier or middle click takes it out of the pane it belongs to.
   const keepsSideChatInPane = isSplit && shell?.lineage.sideChat === true;
+  // Only this pane's own side chat can open in its panel. Another thread's side chat stays shut
+  // rather than send this pane, or the window, somewhere else.
+  const opensInThisPane =
+    keepsSideChatInPane &&
+    paneThreadRef !== null &&
+    paneThreadRef.environmentId === environmentId &&
+    shell?.lineage.parentThreadId === paneThreadRef.threadId;
   const openInPane = (event: MouseEvent) => {
     event.preventDefault();
+    if (!opensInThisPane) return;
     openSideThread({
       threadRef: scopeThreadRef(environmentId, threadId),
       panelRef: paneThreadRef,
@@ -82,7 +90,13 @@ export function ThreadContextChip(props: {
           </ContextChip>
         }
       />
-      <TooltipPopup side="top">{shell ? "Open thread" : "Thread no longer available"}</TooltipPopup>
+      <TooltipPopup side="top">
+        {!shell
+          ? "Thread no longer available"
+          : keepsSideChatInPane && !opensInThisPane
+            ? "This side chat belongs to another thread"
+            : "Open thread"}
+      </TooltipPopup>
     </Tooltip>
   );
 }
