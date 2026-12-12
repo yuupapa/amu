@@ -9,7 +9,11 @@ interface PanelTabCloseButtonProps {
   tooltip?: string;
 }
 
-/** Inside a `group/tab` row, swaps the tab identity for its close action on hover or focus. */
+/**
+ * Inside a `group/tab` row, swaps the tab identity for its close action on hover or focus.
+ * Amu: the 16px button takes clicks over 24×24px. The `::after` fills the tab's left
+ * padding (`pl-1.5`) and the `gap-0.5` after it, so it never covers the tab's title.
+ */
 export function PanelTabCloseButton({
   children,
   label,
@@ -19,7 +23,7 @@ export function PanelTabCloseButton({
   const button = (
     <button
       type="button"
-      className="cursor-pointer group/close relative flex size-4 shrink-0 items-center justify-center rounded-sm hover:bg-muted"
+      className="cursor-pointer group/close relative flex size-4 shrink-0 items-center justify-center rounded-sm after:absolute after:-inset-y-1 after:-right-0.5 after:-left-1.5 after:content-[''] hover:bg-muted"
       aria-label={label}
       onClick={onClick}
     >
