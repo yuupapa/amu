@@ -559,6 +559,11 @@ function makeLocalCommandHarness(input: {
                   nativeThreadId: "side-chat-native",
                   status: "inline" as const,
                   itemIds: input.sideChat.parentActivity ? [TurnItemId.make("parent-user-2")] : [],
+                  itemDigests: input.sideChat.parentActivity
+                    ? ContextHandoffService.sideChatItemDigests(
+                        parentActivityItems.filter((item) => item.id === "parent-user-2"),
+                      )
+                    : [],
                 },
               }
             : {}),
@@ -1356,7 +1361,7 @@ effectIt.effect(
 
       const text = harness.startTurn.mock.calls[0]![0].message.text;
       expect(text).toContain(
-        "Main thread activity since your previous message in this side chat (the main thread is still running):",
+        "Main thread activity not yet shown in this side chat (the main thread is still running):",
       );
       expect(text).not.toContain("You are in a side chat");
       expect(text).not.toContain("Refactor the parser");
@@ -1377,10 +1382,13 @@ effectIt.effect(
         delivery: {
           nativeThreadId: "side-chat-native",
           status: "inline",
-          itemIds: ["parent-assistant-2"],
-          omittedItemIds: [],
+          // Unfinished items are listed with what was shown of them, so only a change resends.
+          itemIds: ["parent-assistant-2", "parent-command-3", "parent-assistant-3"],
         },
       });
+      expect(record?.delivery?.itemDigests?.map((entry) => entry.itemId)).toEqual(
+        record?.delivery?.itemIds,
+      );
     }),
 );
 
@@ -1398,6 +1406,9 @@ effectIt.effect("keeps a side chat context pending when recording its acceptance
     expect(
       harness.projection().contextHandoffs.find((handoff) => handoff.targetRunId === harness.runId)
         ?.delivery,
-    ).toMatchObject({ status: "pending", itemIds: ["parent-assistant-2"] });
+    ).toMatchObject({
+      status: "pending",
+      itemIds: ["parent-assistant-2", "parent-command-3", "parent-assistant-3"],
+    });
   }),
 );

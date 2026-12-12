@@ -894,7 +894,7 @@ it.effect(
           assert.lengthOf(started, 3);
           assert.isTrue(
             second.startsWith(
-              "Main thread activity since your previous message in this side chat (the main thread is still running):",
+              "Main thread activity not yet shown in this side chat (the main thread is still running):",
             ),
           );
           assert.include(second, "- Assistant (in progress): Halfway through the first task");

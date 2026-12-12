@@ -1263,8 +1263,8 @@ export const layer: Layer.Layer<
           });
         });
       // Amu: upstream sends the parent's activity with a side chat's first question only.
-      // Amu sends, with every question, the parent activity since the previous one, including
-      // a running parent turn's progress, and nothing when the parent has done nothing new.
+      // Amu sends, with every question, the parent activity it has not shown yet, including a
+      // running parent turn's progress, and nothing when the parent has nothing new.
       const prepareSideChatContext = Effect.gen(function* () {
         if (sideChatTransfer === undefined) return null;
         const activity = yield* ContextHandoffService.readSideChatParentActivity(projectionStore, {
@@ -1297,7 +1297,6 @@ export const layer: Layer.Layer<
           createdByProviderInstanceId: null,
         };
         return {
-          // `createdAt` is the read time the next question's read starts from.
           record: {
             ...unsentRecord,
             targetRunId: run.id,
@@ -1312,10 +1311,9 @@ export const layer: Layer.Layer<
               ? undefined
               : {
                   nativeThreadId,
-                  itemIds: ContextHandoffService.sideChatDeliveredItemIds(rendered.sentItems),
-                  omittedItemIds: ContextHandoffService.sideChatDeliveredItemIds(
-                    rendered.truncatedItems,
-                  ),
+                  itemIds: rendered.sentItems.map((item) => item.id),
+                  // Items the cap left out are not listed, so the next question sends them.
+                  itemDigests: ContextHandoffService.sideChatItemDigests(rendered.sentItems),
                 },
         };
       });
