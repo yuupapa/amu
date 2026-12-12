@@ -1,7 +1,11 @@
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
 import { useComposerTypingGuard } from "./useComposerTypingGuard";
-import { DESKTOP_PASTE_AS_TEXT_EVENT } from "../../lib/desktopPasteAsText";
+import {
+  DESKTOP_PASTE_AS_TEXT_EVENT,
+  desktopPasteAsTextBelongsToComposer,
+} from "../../lib/desktopPasteAsText";
 import { isInSideChatPane } from "../../lib/sideChatPane";
+import { PopupOwnerContext, popupOwnerOf, usePopupOwnerProps } from "../../lib/popupOwner";
 import { BackgroundThreadContext } from "./backgroundThread";
 import { unzoomedBoundingClientRect } from "../../lib/cssZoom";
 import { runtimeModeConfig, runtimeModeOptions as runtimeModes } from "./runtimeModeConfig";
@@ -1002,6 +1006,7 @@ function composerCommandMenuPositionsEqual(
 }
 
 function ComposerCommandMenuLayer(props: { anchor: HTMLElement | null; children: ReactNode }) {
+  const popupOwnerProps = usePopupOwnerProps();
   const [position, setPosition] = useState<ComposerCommandMenuPosition | null>(null);
 
   useLayoutEffect(() => {
@@ -1065,6 +1070,7 @@ function ComposerCommandMenuLayer(props: { anchor: HTMLElement | null; children:
     <div
       className="pointer-events-auto fixed z-40 flex flex-col"
       data-composer-drawer-layer="true"
+      {...popupOwnerProps}
       style={{
         bottom: position.bottom,
         left: position.left,
@@ -2545,10 +2551,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   isRevertingCheckpointRef.current = isRevertingCheckpoint;
 
   const backgroundThread = use(BackgroundThreadContext);
+  // A side chat's composer is inside its pane's owner; keys in its pane or popups carry it.
+  const popupOwner = use(PopupOwnerContext);
   useEffect(() => {
-    // A background composer listens on its own form, so it never hears the main composer's keys.
-    const target: EventTarget | null = backgroundThread ? composerFormRef.current : window;
-    if (target === null) return;
+    // A background composer hears keys on its own form, so it never hears the main composer's.
+    // The desktop menu's paste-as-text event goes to the window (`installDesktopPasteAsText`),
+    // so every composer listens there and arms only when the paste is its own.
+    const keyTarget: EventTarget | null = backgroundThread ? composerFormRef.current : window;
+    if (keyTarget === null) return;
     const armPasteAsTextShortcut = () => {
       // Electron can deliver its native menu action just before the paste
       // event, while browsers normally deliver keydown first. A short deadline
@@ -2569,27 +2579,23 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       pasteAsTextShortcutUntilRef.current = 0;
     };
     const onDesktopPasteAsText = () => {
-      const activeElement = document.activeElement;
-      const blocksPasteToFocus =
-        activeElement instanceof Element &&
-        activeElement.closest(
-          'input, textarea, select, button, a[href], summary, [contenteditable="true"], [contenteditable="plaintext-only"], [role="textbox"], [role="button"], [role="menuitem"], [role="option"]',
-        ) !== null;
-      // A background composer takes no paste-to-focus, so it arms only for its own focus.
       if (
-        (activeElement instanceof Node && composerFormRef.current?.contains(activeElement)) ||
-        (!blocksPasteToFocus && !backgroundThread)
+        desktopPasteAsTextBelongsToComposer({
+          activeElement: document.activeElement,
+          composerForm: composerFormRef.current,
+          backgroundThread,
+        })
       ) {
         armPasteAsTextShortcut();
       }
     };
-    target.addEventListener(DESKTOP_PASTE_AS_TEXT_EVENT, onDesktopPasteAsText);
-    target.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener(DESKTOP_PASTE_AS_TEXT_EVENT, onDesktopPasteAsText);
+    keyTarget.addEventListener("keydown", onKeyDown, true);
     // An arm lasts a second, so a background composer can skip the window blur reset.
     if (!backgroundThread) window.addEventListener("blur", onBlur);
     return () => {
-      target.removeEventListener(DESKTOP_PASTE_AS_TEXT_EVENT, onDesktopPasteAsText);
-      target.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener(DESKTOP_PASTE_AS_TEXT_EVENT, onDesktopPasteAsText);
+      keyTarget.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("blur", onBlur);
     };
   }, [backgroundThread]);
@@ -5828,10 +5834,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
   useEffect(() => {
     const handler = (event: globalThis.KeyboardEvent) => {
-      // Each composer stashes only for keys pressed in its own chat.
+      // Each composer stashes only for keys pressed in its own chat, counting its popups.
       if (
         backgroundThread
-          ? !(event.target instanceof Node && composerFormRef.current?.contains(event.target))
+          ? popupOwnerOf(event.target) !== popupOwner
           : isInSideChatPane(event.target)
       ) {
         return;
@@ -5869,6 +5875,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     isComposerModelPickerOpen,
     keybindings,
     pendingUserInputs.length,
+    popupOwner,
     projectSelectionRequired,
     stashCurrentPrompt,
     isRevertingCheckpoint,

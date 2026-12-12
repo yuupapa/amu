@@ -191,7 +191,6 @@ import {
   type ComposerSubmissionIntent,
   collapseExpandedComposerCursor,
   formatAssistantCitationForComposer,
-  parseSideChatCommand,
   parseStandaloneComposerSlashCommand,
 } from "../composer-logic";
 import {
@@ -250,7 +249,16 @@ import { subscribeSnapShotComposerFocus } from "../lib/desktopSnapShot";
 import { useStableCallback } from "../hooks/useStableCallback";
 import SideChatPane from "./chat/SideChatPane";
 import { useSideChat } from "./chat/useSideChat";
-import { isInSideChatPane, openSideChatTab, type SideChatParentPanel } from "../lib/sideChatPane";
+import {
+  chatKeyOwnership,
+  closedSideChatNeedsDelete,
+  isInSideChatPane,
+  openSideChatTab,
+  type SideChatParentPanel,
+  sideChatPopupOwner,
+  takeSideChatFocusRequest,
+} from "../lib/sideChatPane";
+import { sendSideChatCommand } from "./chat/sideChatSend";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { useTurnDiffSummaries } from "../hooks/useTurnDiffSummaries";
 import { usePreviewPanelInlineSize } from "../hooks/usePreviewPanelInlineSize";
@@ -2331,6 +2339,9 @@ export default function ChatView(props: ChatViewProps) {
     return labels;
   }, [activeThreadKnownSessions]);
   const activeThreadRef = useActiveThreadRef(activeThread);
+  // An embedded side chat's pane and popups carry this owner; its key handling checks it.
+  const embeddedPopupOwner =
+    embedded && activeThreadRef ? sideChatPopupOwner(activeThreadRef) : null;
   const activeThreadKey = activeThreadRef ? scopedThreadKey(activeThreadRef) : null;
   const activeEnvironmentServerBrowser = useEnvironmentSupportsServerBrowser(
     activeThreadRef?.environmentId ?? null,
@@ -6279,12 +6290,12 @@ export default function ChatView(props: ChatViewProps) {
         if (
           surface.kind === "side-chat" &&
           readEnvironmentScope(activeThreadRef.environmentId, AuthOrchestrationOperateScope) &&
-          // A live shell without the side chat means it is already deleted.
-          !(
+          closedSideChatNeedsDelete(
+            activeThreadRef,
+            surface.threadId,
+            readThreadShell(scopeThreadRef(activeThreadRef.environmentId, surface.threadId)),
             appAtomRegistry.get(environmentShell.stateValueAtom(activeThreadRef.environmentId))
-              .status === "live" &&
-            readThreadShell(scopeThreadRef(activeThreadRef.environmentId, surface.threadId)) ===
-              null
+              .status === "live",
           )
         ) {
           // The server keeps a side chat with a run or message. Reopen skips one it deleted.
@@ -7063,6 +7074,23 @@ export default function ChatView(props: ChatViewProps) {
       window.cancelAnimationFrame(frame);
     };
   }, [activeThread?.id, focusComposer, terminalUiState.terminalOpen]);
+
+  // A side chat the user just opened takes focus once its composer mounts. The request is
+  // taken only then, so an effect that runs twice still focuses once.
+  useEffect(() => {
+    if (!embedded || !activeThreadRef) return;
+    let frame = 0;
+    let attempts = 0;
+    const attempt = () => {
+      if (composerRef.current) {
+        if (takeSideChatFocusRequest(activeThreadRef)) focusComposer();
+        return;
+      }
+      if (++attempts < 30) frame = window.requestAnimationFrame(attempt);
+    };
+    frame = window.requestAnimationFrame(attempt);
+    return () => window.cancelAnimationFrame(frame);
+  }, [activeThreadRef, composerRef, embedded, focusComposer]);
 
   // Switching split panes without a click (shortcut, sidebar, menu) leaves DOM
   // focus in the old pane; move it to this pane's composer.
@@ -8247,6 +8275,9 @@ export default function ChatView(props: ChatViewProps) {
   useEffect(() => {
     const handler = (event: globalThis.KeyboardEvent) => {
       if (!paneFocusedRef.current) return;
+      // A side chat takes only keys pressed in its own pane or popups, which carry its owner.
+      const keyOwnership = chatKeyOwnership(event.target, embeddedPopupOwner);
+      if (keyOwnership === "elsewhere") return;
       if (preventRepeatedTerminalCloseShortcut(event, keybindings)) {
         event.stopPropagation();
         return;
@@ -8261,7 +8292,7 @@ export default function ChatView(props: ChatViewProps) {
         return;
       }
       // Keys pressed in a side chat belong to it, except the panel chords around it.
-      const inSideChatPane = !embedded && isInSideChatPane(event.target);
+      const inSideChatPane = keyOwnership === "side-chat";
       const terminalFocusOwner = getTerminalFocusOwner();
       if (event.defaultPrevented && terminalFocusOwner === null) {
         return;
@@ -8619,6 +8650,7 @@ export default function ChatView(props: ChatViewProps) {
     composerRef,
     draftId,
     embedded,
+    embeddedPopupOwner,
     environmentId,
     envLocked,
     hasMultipleEnvironments,
@@ -9257,44 +9289,28 @@ export default function ChatView(props: ChatViewProps) {
     // `/side` beats a plan follow-up, which would send the text to this thread. Where side
     // chats are unavailable, `/side` text can still be a literal answer to an open question.
     const promptAtSend = promptRef.current;
-    const sideChatCommand =
-      composerSendCtx && !directAnnotation && editingQueuedRun === null && !answeringQuestion
-        ? parseSideChatCommand(promptAtSend)
-        : null;
-    if (sideChatCommand) {
-      if (sideChatDisabledReason !== null || !sideChat.available) {
-        toastManager.add(
-          stackedThreadToast({
-            type: "warning",
-            title: "Side chat not started",
-            description: sideChatDisabledReason ?? "Side chats are not available here.",
-          }),
-        );
-        return;
-      }
-      if (composerHasNonPromptContent) {
-        toastManager.add(
-          stackedThreadToast({
-            type: "warning",
-            title: "Side chats take text only",
-            description: "Remove the attachments and context, then send it again.",
-          }),
-        );
-        return;
-      }
-      const started = await sideChat.open(sideChatCommand.prompt);
-      // Clear only what was sent; the user may have edited the draft or left meanwhile.
-      if (
-        started &&
-        currentRouteThreadKeyRef.current === routeThreadKey &&
-        promptRef.current === promptAtSend
-      ) {
+    const sideChatOutcome = await sendSideChatCommand({
+      prompt: promptAtSend,
+      eligible:
+        Boolean(composerSendCtx) &&
+        !directAnnotation &&
+        editingQueuedRun === null &&
+        !answeringQuestion,
+      available: sideChat.available,
+      disabledReason: sideChatDisabledReason,
+      hasNonPromptContent: composerHasNonPromptContent,
+      open: sideChat.open,
+      warn: (title, description) =>
+        toastManager.add(stackedThreadToast({ type: "warning", title, description })),
+      draftUnchanged: () =>
+        currentRouteThreadKeyRef.current === routeThreadKey && promptRef.current === promptAtSend,
+      clearDraft: () => {
         promptRef.current = "";
         setComposerDraftPrompt(composerDraftTarget, "");
         composerRef.current?.resetCursorState();
-      }
-      return;
-    }
+      },
+    });
+    if (sideChatOutcome !== "not-side-chat") return;
     if (answeringQuestion) {
       if (directAnnotation) {
         notifyDirectAnnotationAttached();

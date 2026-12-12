@@ -6,6 +6,7 @@ import { ChevronsUpDownIcon, XIcon } from "lucide-react";
 import { cn } from "~/lib/utils";
 import { Input } from "~/components/ui/input";
 import { ScrollArea } from "~/components/ui/scroll-area";
+import { usePopupOwnerProps } from "~/lib/popupOwner";
 
 const Autocomplete = AutocompletePrimitive.Root;
 
@@ -91,9 +92,11 @@ function AutocompletePopup({
   side?: AutocompletePrimitive.Positioner.Props["side"];
   anchor?: AutocompletePrimitive.Positioner.Props["anchor"];
 }) {
+  const popupOwnerProps = usePopupOwnerProps();
   return (
     <AutocompletePrimitive.Portal>
       <AutocompletePrimitive.Positioner
+        {...popupOwnerProps}
         align={align}
         alignOffset={alignOffset}
         anchor={anchor}

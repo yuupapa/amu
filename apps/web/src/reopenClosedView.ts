@@ -16,7 +16,7 @@ export interface ReopenOwnerState {
   catalogReady: boolean;
   /** Whether the owning thread or draft still exists locally. */
   ownerExists: boolean;
-  /** False only for a side chat tab whose thread is gone from the shell. */
+  /** False only for a side chat tab whose thread is gone or is not the owner's side chat. */
   sideChatExists: boolean;
   /** A live shell that lacks the thread means it was deleted; a cached one may just be stale. */
   shellLive: boolean;

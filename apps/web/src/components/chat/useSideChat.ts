@@ -11,6 +11,7 @@ import { useRef } from "react";
 import { newMessageId, newThreadId } from "~/lib/utils";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { useStableCallback } from "../../hooks/useStableCallback";
+import { requestSideChatFocus } from "../../lib/sideChatPane";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { readThreadShell, waitForThreadShell } from "../../state/entities";
 import { threadEnvironment } from "../../state/threads";
@@ -24,9 +25,9 @@ type SideChatStart = { readonly prompt?: string; readonly draft?: string };
  * Starts side chats from `threadRef`, or offers none when it is null. `open` forks the thread's
  * latest stable point, sends `prompt` there with `readSettings()` (the parent composer's
  * permission mode and model, with its reasoning level), and shows the side chat's tab.
- * `open` resolves false when the side chat did not start or another one is still starting.
- * `openDraft` leaves `draft` unsent in the side chat's composer instead, and returns false at
- * once when another side chat is still starting.
+ * `openDraft` leaves `draft` unsent in the side chat's composer instead. Both resolve true
+ * once the side chat's tab shows (and its composer is asked to take focus), and false when it
+ * did not start or another side chat is still starting, so the caller keeps its text.
  */
 export function useSideChat(input: {
   readonly threadRef: ScopedThreadRef | null;
@@ -122,6 +123,7 @@ export function useSideChat(input: {
       if (modelSelection !== undefined) drafts.setModelSelection(targetRef, modelSelection);
       if (content.draft !== undefined) drafts.setPrompt(targetRef, content.draft);
     }
+    requestSideChatFocus(targetRef);
     useRightPanelStore.getState().openSideChat(threadRef, targetThreadId);
     return true;
   };
@@ -136,11 +138,6 @@ export function useSideChat(input: {
   return {
     available: input.threadRef !== null,
     open: useStableCallback((prompt?: string) => begin(prompt ? { prompt } : {})),
-    // Returns false at once while another side chat is starting, so the caller keeps its text.
-    openDraft: useStableCallback((draft: string) => {
-      if (!input.threadRef || pendingRef.current) return false;
-      void begin({ draft });
-      return true;
-    }),
+    openDraft: useStableCallback((draft: string) => begin({ draft })),
   };
 }

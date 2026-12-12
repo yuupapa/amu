@@ -8,6 +8,8 @@ import {
   DEFAULT_RESOLVED_KEYBINDINGS,
 } from "@t3tools/shared/keybindings";
 
+import { ThreadId } from "@t3tools/contracts";
+
 import { RightPanelTabs } from "./RightPanelTabs";
 
 vi.mock("~/hooks/useTheme", () => ({ useTheme: () => ({ resolvedTheme: "light" }) }));
@@ -218,4 +220,39 @@ describe("right panel new-tab shortcut", () => {
     await renderPanel(panel);
     expect(document.querySelector('[role="menu"]:not([data-closed])')).toBeNull();
   });
+});
+
+describe("side chat tabs", () => {
+  const sideChat = {
+    id: "side-chat:side-1",
+    kind: "side-chat",
+    threadId: ThreadId.make("side-1"),
+  } as const;
+
+  // ChatView passes `onAddSideChat` only when the server has the sideChats capability.
+  it.each([true, false])(
+    "offers Side chat only with the capability (%s) and keeps an open tab closable",
+    async (capability) => {
+      const onAddSideChat = vi.fn();
+      const onCloseSurface = vi.fn();
+      await renderPanel({
+        surfaces: [sideChat],
+        activeSurfaceId: sideChat.id,
+        sideChatAvailable: capability,
+        ...(capability ? { onAddSideChat } : {}),
+        onCloseSurface,
+      });
+      await press("t", { metaKey: true });
+      expect(document.querySelector('[role="menu"]')?.textContent?.includes("Side chat")).toBe(
+        capability,
+      );
+      await press("Escape");
+      // A tab left from a server that no longer offers side chats still shows and closes.
+      const close = container.querySelector<HTMLElement>('[aria-label="Close Side chat"]');
+      expect(close).not.toBeNull();
+      await act(() => close!.click());
+      expect(onCloseSurface).toHaveBeenCalledWith(sideChat);
+      expect(onAddSideChat).not.toHaveBeenCalled();
+    },
+  );
 });

@@ -8,18 +8,22 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthOrchestrationOperateScope,
-  type EnvironmentId,
   type ScopedThreadRef,
   type ThreadId,
 } from "@t3tools/contracts";
 import { Trash2Icon, XIcon } from "lucide-react";
-import { memo, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { useComposerDraftStore } from "../../composerDraftStore";
-import { ComposerHandleContext } from "../../composerHandleContext";
 import { useClientSettings } from "../../hooks/useSettings";
 import { releaseComposerDraftUploads } from "../../lib/composerDraftUploads";
-import type { SideChatParentPanel } from "../../lib/sideChatPane";
+import { PopupOwnerContext } from "../../lib/popupOwner";
+import {
+  isSideChatOf,
+  type SideChatParentPanel,
+  sideChatOwnerOf,
+  sideChatPopupOwner,
+} from "../../lib/sideChatPane";
 import { readLocalApi } from "../../localApi";
 import { hostRightPanel, useRightPanelStore } from "../../rightPanelStore";
 import { useThreadProjection, useThreadShell } from "../../state/entities";
@@ -27,52 +31,11 @@ import { useEnvironmentScope } from "../../state/session";
 import { useEnvironmentShellHasSnapshot } from "../../state/shell";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { ChatPaneContext, useChatPane } from "../ChatPaneContext";
-import ChatView from "../ChatView";
+import { useChatPane } from "../ChatPaneContext";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { BackgroundThreadContext } from "./backgroundThread";
-
-/**
- * The side chat's own chat. Memoized on ids and the parent's stable panel actions, so the
- * main thread's redraws and this pane's header never re-render the side chat's timeline.
- */
-const EmbeddedSideChat = memo(function EmbeddedSideChat(props: {
-  readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId;
-  readonly parentPanel: SideChatParentPanel;
-  readonly focused: boolean;
-}) {
-  const parentPane = useChatPane();
-  // Window shortcuts, paste and focus restoring act here only while focus is inside the pane.
-  const pane = useMemo(
-    () => ({
-      paneId: null,
-      isFocused: parentPane.isFocused && props.focused,
-      isSplit: false,
-      widthPx: null,
-      heightPx: null,
-      focusRequestId: 0,
-      threadRef: scopeThreadRef(props.environmentId, props.threadId),
-    }),
-    [parentPane.isFocused, props.environmentId, props.focused, props.threadId],
-  );
-  return (
-    <ChatPaneContext.Provider value={pane}>
-      <BackgroundThreadContext value>
-        <ComposerHandleContext value={null}>
-          <ChatView
-            environmentId={props.environmentId}
-            threadId={props.threadId}
-            routeKind="server"
-            embedded={props.parentPanel}
-          />
-        </ComposerHandleContext>
-      </BackgroundThreadContext>
-    </ChatPaneContext.Provider>
-  );
-});
+import { EmbeddedSideChat } from "./EmbeddedSideChat";
 
 /** A side chat tab: its title, Bring back, Delete and Close, over the side chat's own chat. */
 export default function SideChatPane(props: {
@@ -86,12 +49,19 @@ export default function SideChatPane(props: {
     () => scopeThreadRef(parentRef.environmentId, threadId),
     [parentRef.environmentId, threadId],
   );
-  useEffect(() => hostRightPanel(threadRef, parentRef), [parentRef, threadRef]);
+  const popupOwner = sideChatPopupOwner(threadRef);
   const [focused, setFocused] = useState(false);
+  const parentFocused = useChatPane().isFocused;
   const shell = useThreadShell(threadRef);
+  // A restored tab may name a thread that is not this thread's side chat; it shows nothing.
+  const isSideChat = isSideChatOf(parentRef, threadId, shell);
+  useEffect(
+    () => (isSideChat ? hostRightPanel(threadRef, parentRef) : undefined),
+    [isSideChat, parentRef, threadRef],
+  );
   const parentRunning = threadRuntimeIsActive(useThreadShell(parentRef)?.runtime);
   const snapshotLoaded = useEnvironmentShellHasSnapshot(parentRef.environmentId);
-  const projection = useThreadProjection(shell === null ? null : threadRef)?.projection;
+  const projection = useThreadProjection(isSideChat ? threadRef : null)?.projection;
   const canOperate = useEnvironmentScope(parentRef.environmentId, AuthOrchestrationOperateScope);
   const mergeBack = useAtomCommand(threadEnvironment.mergeBack, { reportFailure: false });
   const deleteThread = useAtomCommand(threadEnvironment.delete, { reportFailure: false });
@@ -100,16 +70,20 @@ export default function SideChatPane(props: {
   const [deleting, setDeleting] = useState(false);
   const mergeRun = projection ? resolveLatestMergeBackRun(projection) : null;
   // A pending merge-back would fail the main thread's queued message, so the server refuses it.
-  const bringBackBlockedReason = !canOperate
-    ? "This connection cannot change threads."
-    : parentRunning
-      ? "Available when the main thread is idle."
-      : mergeRun === null
-        ? "Available after a finished reply."
-        : null;
+  const bringBackBlockedReason = !isSideChat
+    ? "This tab is not a side chat of this thread."
+    : !canOperate
+      ? "This connection cannot change threads."
+      : parentRunning
+        ? "Available when the main thread is idle."
+        : mergeRun === null
+          ? "Available after a finished reply."
+          : null;
 
   const bringBack = async () => {
-    if (bringBackBlockedReason !== null || mergeRun === null || bringingBack) return;
+    if (!isSideChat || bringBackBlockedReason !== null || mergeRun === null || bringingBack) {
+      return;
+    }
     setBringingBack(true);
     const result = await mergeBack({
       environmentId: parentRef.environmentId,
@@ -133,7 +107,7 @@ export default function SideChatPane(props: {
   };
 
   const deleteSideChat = async () => {
-    if (!canOperate || shell === null || deleting) return;
+    if (!canOperate || !isSideChat || deleting) return;
     if (confirmThreadDelete) {
       const api = readLocalApi();
       if (!api) return;
@@ -169,60 +143,75 @@ export default function SideChatPane(props: {
   };
 
   return (
-    <div
-      data-side-chat-pane
-      className="flex h-full min-h-0 flex-col"
-      onFocus={() => setFocused(true)}
-      onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocused(false);
-      }}
-    >
-      <div className="flex h-9 shrink-0 items-center gap-1 border-b border-border pr-1 pl-3">
-        <span className="min-w-0 flex-1 truncate text-xs font-medium">
-          {shell?.title ?? "Side chat"}
-        </span>
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                variant="ghost"
-                size="xs"
-                aria-disabled={bringBackBlockedReason !== null || bringingBack || undefined}
-                onClick={() => void bringBack()}
-              >
-                Bring back
-              </Button>
-            }
+    <PopupOwnerContext value={popupOwner}>
+      <div
+        data-side-chat-pane
+        data-popup-owner={popupOwner}
+        className="flex h-full min-h-0 flex-col"
+        // React focus events also bubble out of this pane's portalled popups, and leaving for one
+        // of them keeps the pane focused: both carry this side chat's owner.
+        onFocus={() => setFocused(true)}
+        onBlur={(event) => {
+          if (sideChatOwnerOf(event.relatedTarget) !== popupOwner) setFocused(false);
+        }}
+      >
+        <div className="flex h-9 shrink-0 items-center gap-1 border-b border-border pr-1 pl-3">
+          <span className="min-w-0 flex-1 truncate text-xs font-medium">
+            {isSideChat ? shell.title : "Side chat"}
+          </span>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  aria-disabled={bringBackBlockedReason !== null || bringingBack || undefined}
+                  onClick={() => void bringBack()}
+                >
+                  Bring back
+                </Button>
+              }
+            />
+            <TooltipPopup side="bottom">
+              {bringBackBlockedReason ?? "Adds this side chat to the main thread's next message."}
+            </TooltipPopup>
+          </Tooltip>
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            aria-label="Delete side chat"
+            disabled={!canOperate || !isSideChat || deleting}
+            onClick={() => void deleteSideChat()}
+          >
+            <Trash2Icon />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            aria-label="Close side chat"
+            onClick={props.onClose}
+          >
+            <XIcon />
+          </Button>
+        </div>
+        {shell === null ? (
+          snapshotLoaded ? (
+            <p className="p-3 text-xs text-muted-foreground">This side chat was deleted.</p>
+          ) : null
+        ) : !isSideChat ? (
+          <p className="p-3 text-xs text-muted-foreground">
+            This tab is not a side chat of this thread.
+          </p>
+        ) : (
+          <EmbeddedSideChat
+            environmentId={parentRef.environmentId}
+            threadId={threadId}
+            parentPanel={props.parentPanel}
+            parentFocused={parentFocused}
+            focused={focused}
           />
-          <TooltipPopup side="bottom">
-            {bringBackBlockedReason ?? "Adds this side chat to the main thread's next message."}
-          </TooltipPopup>
-        </Tooltip>
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          aria-label="Delete side chat"
-          disabled={!canOperate || shell === null || deleting}
-          onClick={() => void deleteSideChat()}
-        >
-          <Trash2Icon />
-        </Button>
-        <Button variant="ghost" size="icon-xs" aria-label="Close side chat" onClick={props.onClose}>
-          <XIcon />
-        </Button>
+        )}
       </div>
-      {shell === null ? (
-        snapshotLoaded ? (
-          <p className="p-3 text-xs text-muted-foreground">This side chat was deleted.</p>
-        ) : null
-      ) : (
-        <EmbeddedSideChat
-          environmentId={parentRef.environmentId}
-          threadId={threadId}
-          parentPanel={props.parentPanel}
-          focused={focused}
-        />
-      )}
-    </div>
+    </PopupOwnerContext>
   );
 }

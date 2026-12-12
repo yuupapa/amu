@@ -7,6 +7,7 @@ import { ChevronDownIcon, ChevronUpIcon } from "lucide-react";
 import type * as React from "react";
 
 import { cn } from "~/lib/utils";
+import { usePopupOwnerProps } from "~/lib/popupOwner";
 
 const Select = SelectPrimitive.Root;
 
@@ -120,9 +121,11 @@ function SelectPopup({
   matchTriggerWidth?: boolean;
   anchor?: SelectPrimitive.Positioner.Props["anchor"];
 }) {
+  const popupOwnerProps = usePopupOwnerProps();
   return (
     <SelectPrimitive.Portal>
       <SelectPrimitive.Positioner
+        {...popupOwnerProps}
         align={align}
         alignItemWithTrigger={alignItemWithTrigger}
         alignOffset={alignOffset}

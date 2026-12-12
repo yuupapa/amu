@@ -12,6 +12,7 @@ import {
   DIALOG_POPUP_CLASS,
 } from "~/components/ui/dialog-styles";
 import { ScrollArea } from "~/components/ui/scroll-area";
+import { usePopupOwnerProps } from "~/lib/popupOwner";
 
 const Dialog = DialogPrimitive.Root;
 
@@ -68,6 +69,7 @@ function DialogPopup({
   bottomStickOnMobile?: boolean;
   variant?: "default" | "media";
 }) {
+  const popupOwnerProps = usePopupOwnerProps();
   return (
     <DialogPortal>
       {/* Media opens from inside other overlays (a composer chip, a popover), so it sits above them. */}
@@ -80,6 +82,7 @@ function DialogPopup({
         )}
       >
         <DialogPrimitive.Popup
+          {...popupOwnerProps}
           className={cn(
             variant === "media" ? DIALOG_MEDIA_POPUP_CLASS : DIALOG_POPUP_CLASS,
             "row-start-2 text-popover-foreground",

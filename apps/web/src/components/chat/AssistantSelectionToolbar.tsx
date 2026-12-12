@@ -17,6 +17,7 @@ import {
   type SelectionActionPoint,
 } from "~/lib/selectionActions";
 import { Button } from "../ui/button";
+import { usePopupOwnerProps } from "../../lib/popupOwner";
 import { BackgroundThreadContext } from "./backgroundThread";
 
 export function AssistantSelectionToolbar({
@@ -29,16 +30,19 @@ export function AssistantSelectionToolbar({
   threadRef: ScopedThreadRef;
   onCite?: (citation: AssistantCitation, sourceAnchor: AssistantCitationSourceAnchor) => boolean;
   /** Starts a side chat whose unsent draft cites the selection; false keeps the selection. */
-  onAskInSideChat?: (citation: AssistantCitation) => boolean;
+  /** Resolves true once the side chat shows the selection; the selection stays until then. */
+  onAskInSideChat?: (citation: AssistantCitation) => Promise<boolean>;
 }) {
   const [selection, setSelection] = useState<{
     citation: AssistantCitation;
     position: SelectionActionPoint;
     sourceAnchor: AssistantCitationSourceAnchor;
   } | null>(null);
+  const [asking, setAsking] = useState(false);
   const toolbarRef = useRef<HTMLDivElement>(null);
   const actionsRef = useRef<ReturnType<typeof observeSelectionActions> | null>(null);
   const backgroundThread = use(BackgroundThreadContext);
+  const popupOwnerProps = usePopupOwnerProps();
 
   useLayoutEffect(() => {
     const toolbar = toolbarRef.current;
@@ -133,8 +137,12 @@ export function AssistantSelectionToolbar({
     dismiss();
     return true;
   };
-  const askInSideChat = () => {
-    if (tooLong || !onAskInSideChat?.(selection.citation)) return;
+  const askInSideChat = async () => {
+    if (tooLong || asking || !onAskInSideChat) return;
+    setAsking(true);
+    const opened = await onAskInSideChat(selection.citation);
+    setAsking(false);
+    if (!opened) return;
     window.getSelection()?.removeAllRanges();
     dismiss();
   };
@@ -144,6 +152,7 @@ export function AssistantSelectionToolbar({
       ref={toolbarRef}
       role="toolbar"
       aria-label="Selection actions"
+      {...popupOwnerProps}
       className="fixed z-50 flex max-w-[calc(100vw-1rem)] gap-1"
       style={{ left: selection.position.x, top: selection.position.y }}
       onPointerDown={(event) => event.preventDefault()}
@@ -169,7 +178,13 @@ export function AssistantSelectionToolbar({
         </Button>
       ) : null}
       {onAskInSideChat ? (
-        <Button type="button" size="xs" variant="glass" disabled={tooLong} onClick={askInSideChat}>
+        <Button
+          type="button"
+          size="xs"
+          variant="glass"
+          disabled={tooLong || asking}
+          onClick={() => void askInSideChat()}
+        >
           <MessagesSquareIcon aria-hidden="true" className="size-3.5" />
           Ask in side chat
         </Button>

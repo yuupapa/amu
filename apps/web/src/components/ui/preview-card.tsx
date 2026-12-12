@@ -1,6 +1,7 @@
 import { PreviewCard as PreviewCardPrimitive } from "@base-ui/react/preview-card";
 
 import { cn } from "~/lib/utils";
+import { usePopupOwnerProps } from "~/lib/popupOwner";
 
 const PreviewCard = PreviewCardPrimitive.Root;
 
@@ -19,9 +20,11 @@ function PreviewCardPopup({
   side?: PreviewCardPrimitive.Positioner.Props["side"];
   sideOffset?: PreviewCardPrimitive.Positioner.Props["sideOffset"];
 }) {
+  const popupOwnerProps = usePopupOwnerProps();
   return (
     <PreviewCardPrimitive.Portal>
       <PreviewCardPrimitive.Positioner
+        {...popupOwnerProps}
         align={align}
         className="z-[140] max-w-(--available-width)"
         data-slot="preview-card-positioner"

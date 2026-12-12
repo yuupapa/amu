@@ -902,6 +902,8 @@ export const japaneseUiTextV2: Readonly<Record<string, string>> = {
   "Could not delete the side chat": "サイドチャットを削除できませんでした",
   "Close side chat": "サイドチャットを閉じる",
   "This side chat was deleted.": "このサイドチャットは削除されました。",
+  "This tab is not a side chat of this thread.":
+    "このタブはこのスレッドのサイドチャットではありません。",
   "Could not start a side chat.": "サイドチャットを開けませんでした。",
   "The side chat was created, but it did not reach this client.":
     "サイドチャットは作られましたが、この画面に届きませんでした。",

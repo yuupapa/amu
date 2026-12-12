@@ -1,4 +1,4 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { type EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
@@ -61,6 +61,42 @@ describe("rightPanelStore", () => {
     expect(selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refA)?.id).toBe(
       "side-chat:side-1",
     );
+  });
+
+  it("keeps a side chat tab's thread across a save and reload", () => {
+    useRightPanelStore.getState().openSideChat(refA, ThreadId.make("side-1"));
+    const { partialize } = useRightPanelStore.persist.getOptions();
+    const saved = JSON.parse(JSON.stringify(partialize!(useRightPanelStore.getState())));
+    useRightPanelStore.setState(migratePersistedRightPanelState(saved));
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).surfaces,
+    ).toEqual([{ id: "side-chat:side-1", kind: "side-chat", threadId: "side-1" }]);
+    // The same thread id under another environment's thread is a different tab.
+    const otherEnvironment = scopeThreadRef("env-2" as EnvironmentId, refA.threadId);
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, otherEnvironment)
+        .surfaces,
+    ).toEqual([]);
+  });
+
+  it("drops a saved side chat tab whose id does not name its thread", () => {
+    const threadKey = scopedThreadKey(refA);
+    const migrated = migratePersistedRightPanelState({
+      byThreadKey: {
+        [threadKey]: {
+          isOpen: true,
+          activeSurfaceId: "side-chat:side-1",
+          surfaces: [
+            { id: "side-chat:side-1", kind: "side-chat", threadId: "other" },
+            { id: "side-chat:side-2", kind: "side-chat" },
+            { id: "side-chat:side-3", kind: "side-chat", threadId: "side-3" },
+          ],
+        },
+      },
+    });
+    expect(migrated.byThreadKey[threadKey]?.surfaces.map((surface) => surface.id)).toEqual([
+      "side-chat:side-3",
+    ]);
   });
 
   it("records single and bulk tab closes, newest first", () => {

@@ -6,6 +6,7 @@ import type * as React from "react";
 
 import { cn } from "~/lib/utils";
 import { buttonVariants } from "./button";
+import { usePopupOwnerProps } from "~/lib/popupOwner";
 
 const Menu = MenuPrimitive.Root;
 
@@ -35,9 +36,11 @@ function MenuPopup({
   anchor?: MenuPrimitive.Positioner.Props["anchor"];
   keepMounted?: boolean;
 }) {
+  const popupOwnerProps = usePopupOwnerProps();
   return (
     <MenuPrimitive.Portal keepMounted={keepMounted}>
       <MenuPrimitive.Positioner
+        {...popupOwnerProps}
         align={align}
         alignOffset={alignOffset}
         anchor={anchor}

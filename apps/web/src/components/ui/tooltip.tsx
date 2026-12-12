@@ -2,6 +2,7 @@ import { Tooltip as TooltipPrimitive } from "@base-ui/react/tooltip";
 import { createContext, use, useEffect, useRef, type ComponentProps, type RefObject } from "react";
 
 import { cn } from "~/lib/utils";
+import { usePopupOwnerProps } from "~/lib/popupOwner";
 
 const TooltipProvider = TooltipPrimitive.Provider;
 
@@ -97,9 +98,11 @@ function TooltipPopup({
   variant?: "default" | "glass" | "code";
   anchor?: TooltipPrimitive.Positioner.Props["anchor"];
 }) {
+  const popupOwnerProps = usePopupOwnerProps();
   return (
     <TooltipPrimitive.Portal>
       <TooltipPrimitive.Positioner
+        {...popupOwnerProps}
         align={align}
         anchor={anchor}
         className="pointer-events-none z-[140] h-(--positioner-height) w-(--positioner-width) max-w-(--available-width) transition-[top,left,right,bottom,transform] data-instant:transition-none"

@@ -536,6 +536,13 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                         }),
                       ];
                     }
+                    if (surface.kind === "side-chat") {
+                      // The tab's id names its thread; anything else cannot be checked later.
+                      return typeof surface.threadId === "string" &&
+                        surface.id === `side-chat:${surface.threadId}`
+                        ? [surface]
+                        : [];
+                    }
                     if (surface.kind !== "terminal") return [surface];
                     if (
                       !("resourceId" in surface) ||

@@ -1,5 +1,5 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
-import { createContext, useContext } from "react";
+import { createContext, use } from "react";
 
 /**
  * Which split pane a ChatView lives in. Outside the split view every value
@@ -32,8 +32,17 @@ export const SINGLE_CHAT_PANE: ChatPaneContextValue = {
 
 export const ChatPaneContext = createContext<ChatPaneContextValue>(SINGLE_CHAT_PANE);
 
+/**
+ * The pane of a chat nested in another chat's pane, such as an embedded side chat. React
+ * sends an outer provider's change to every reader of the same context, past inner
+ * providers, so a nested chat reads this context instead and never redraws for the outer
+ * pane's changes.
+ */
+export const NestedChatPaneContext = createContext<ChatPaneContextValue | null>(null);
+
 export function useChatPane(): ChatPaneContextValue {
-  return useContext(ChatPaneContext);
+  // `use` may be conditional: inside a nested pane the outer context is never read.
+  return use(NestedChatPaneContext) ?? use(ChatPaneContext);
 }
 
 /** Below this height a split pane drops the new-thread headline so it cannot overlap the header. */
