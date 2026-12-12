@@ -92,6 +92,7 @@ import {
   detectComposerTrigger,
   expandCollapsedComposerCursor,
   formatAssistantCitationForComposer,
+  parseSideChatCommand,
   replaceTextRange,
 } from "../../composer-logic";
 import { DISCONNECTED_COMPOSER_PLACEHOLDER } from "../../composerPlaceholder";
@@ -7805,7 +7806,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     usageLimitsProvider={selectedProviderStatus}
                     activeThreadModelDisplayName={activeThreadModelDisplayName}
                     pendingAction={pendingPrimaryAction}
-                    isRunning={phase === "running"}
+                    // A side-chat command starts a side chat; it never queues or steers the turn.
+                    isRunning={
+                      phase === "running" &&
+                      !(sideChatAvailable && parseSideChatCommand(prompt) !== null)
+                    }
                     canInterrupt={canInterrupt}
                     followUpBehavior={settings.followUpBehavior}
                     alternateShortcutLabel={shortcutLabelForCommand(
