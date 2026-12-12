@@ -14,6 +14,7 @@ import {
   RunAttemptId,
   RunId,
   ThreadId,
+  TurnItemId,
   ProjectId,
   type OrchestrationV2ThreadProjection,
   OrchestrationV2DomainEvent,
@@ -158,6 +159,7 @@ it("does not commit running state when inherited background routing cannot be re
 
 function makeLocalCommandHarness(input: {
   readonly text: string;
+  readonly runtimeMode?: OrchestrationV2ThreadProjection["thread"]["runtimeMode"];
   readonly previousNativeSession?: boolean;
   readonly previousMessages?: ReadonlyArray<string>;
   readonly logoutFailure?: string;
@@ -177,12 +179,18 @@ function makeLocalCommandHarness(input: {
   /**
    * A side chat whose context targets this run, an earlier run that failed or was cancelled before
    * the provider, or an earlier run that delivered it. `nativeForkFrom` plans a native fork of the
-   * parent. `switchedProvider` puts the earlier run and its context on another provider thread.
+   * parent: `starts-during-fork` starts a parent turn while the fork runs and fails it, and
+   * `fork-fails` fails it with the parent idle. `switchedProvider` puts the earlier run and its
+   * context on another provider thread. `parentActivity` gives the parent a finished run and a
+   * running one after the fork point; a delivered context already sent its first user message.
+   * `failAcceptedRecord` fails the write that records an accepted side chat context.
    */
   readonly sideChat?: {
     readonly contextRun: "current" | "failed" | "cancelled" | "delivered";
-    readonly nativeForkFrom?: "idle" | "busy";
+    readonly nativeForkFrom?: "idle" | "busy" | "starts-during-fork" | "fork-fails";
     readonly switchedProvider?: boolean;
+    readonly parentActivity?: boolean;
+    readonly failAcceptedRecord?: boolean;
   };
 }) {
   const now = DateTime.makeUnsafe("2026-09-04T12:00:00Z");
@@ -253,6 +261,7 @@ function makeLocalCommandHarness(input: {
       worktreePath: null,
       runtimeMode: "full-access",
       lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+      ...(input.runtimeMode === undefined ? {} : { runtimeMode: input.runtimeMode }),
     } as OrchestrationV2ThreadProjection["thread"],
     runs: [
       ...(input.previousNativeSession
@@ -369,7 +378,68 @@ function makeLocalCommandHarness(input: {
       strength: "strong" as const,
     },
   };
-  const parentRecords = {
+  const later = DateTime.makeUnsafe("2026-09-04T12:00:01Z");
+  const parentRun = (ordinal: number, status: "completed" | "running") => ({
+    ...run,
+    id: RunId.make(`side-chat-parent-run-${ordinal}`),
+    threadId: parentThreadId,
+    ordinal,
+    providerThreadId: parentProviderThread.id,
+    status,
+    completedAt: status === "completed" ? later : null,
+  });
+  const parentItem = (
+    id: string,
+    ordinal: number,
+    fields: Record<string, unknown>,
+  ): OrchestrationV2ThreadProjection["turnItems"][number] =>
+    ({
+      id: TurnItemId.make(id),
+      threadId: parentThreadId,
+      runId: RunId.make(`side-chat-parent-run-${ordinal}`),
+      nodeId: null,
+      providerThreadId: parentProviderThread.id,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 0,
+      status: "completed",
+      title: null,
+      startedAt: now,
+      completedAt: null,
+      updatedAt: later,
+      ...fields,
+    }) as never;
+  const parentActivityItems = [
+    parentItem("parent-user-2", 2, {
+      type: "user_message",
+      messageId: MessageId.make("parent-user-2"),
+      text: "Refactor the parser",
+      attachments: [],
+      inputIntent: "message",
+      createdBy: "user",
+      creationSource: "web",
+    }),
+    parentItem("parent-assistant-2", 2, {
+      type: "assistant_message",
+      messageId: MessageId.make("parent-assistant-2"),
+      text: "Parser refactored",
+      streaming: false,
+    }),
+    parentItem("parent-command-3", 3, {
+      type: "command_execution",
+      status: "running",
+      input: "vp test run parser",
+    }),
+    parentItem("parent-assistant-3", 3, {
+      type: "assistant_message",
+      status: "running",
+      messageId: MessageId.make("parent-assistant-3"),
+      text: "Fixing the last parser test",
+      streaming: true,
+    }),
+  ];
+  let parentRecords = {
     ...projection,
     thread: { ...projection.thread, id: parentThreadId },
     runs: [
@@ -395,11 +465,14 @@ function makeLocalCommandHarness(input: {
             },
           ]
         : []),
+      ...(input.sideChat?.parentActivity
+        ? [parentRun(2, "completed"), parentRun(3, "running")]
+        : []),
     ],
     providerThreads: [parentProviderThread],
     attempts: [],
     providerTurns: [],
-    turnItems: [],
+    turnItems: input.sideChat?.parentActivity ? parentActivityItems : [],
   };
   if (input.sideChat !== undefined) {
     const earlierRunId = RunId.make("side-chat-earlier-run");
@@ -435,29 +508,33 @@ function makeLocalCommandHarness(input: {
               },
               run,
             ],
-      contextTransfers:
-        input.sideChat.nativeForkFrom === undefined
-          ? []
-          : [
-              {
-                id: ContextTransferId.make("side-chat-fork"),
-                type: "fork",
-                sourceThreadId: parentThreadId,
-                targetThreadId: threadId,
-                sourcePoint: { threadId: parentThreadId, runId: parentRunId },
-                basePoint: null,
-                sourceProviderInstanceId: newInstanceId,
-                targetProviderInstanceId: newInstanceId,
-                targetRunId: runId,
-                status: "pending",
-                resolution: null,
-                createdBy: "user",
-                error: null,
-                createdAt: now,
-                updatedAt: now,
-                consumedAt: null,
-              },
-            ],
+      contextTransfers: [
+        {
+          id: ContextTransferId.make("side-chat-fork"),
+          type: "fork",
+          sourceThreadId: parentThreadId,
+          targetThreadId: threadId,
+          sourcePoint: { threadId: parentThreadId, runId: parentRunId },
+          basePoint: null,
+          sourceProviderInstanceId: newInstanceId,
+          targetProviderInstanceId: newInstanceId,
+          targetRunId: runId,
+          createdBy: "user",
+          error: null,
+          createdAt: now,
+          updatedAt: now,
+          consumedAt: null,
+          ...(input.sideChat.nativeForkFrom === undefined
+            ? {
+                status: "resolved_portable" as const,
+                resolution: {
+                  strategy: "portable_context" as const,
+                  contextHandoffId: ContextHandoffId.make("side-chat-context"),
+                },
+              }
+            : { status: "pending" as const, resolution: null }),
+        },
+      ],
       contextHandoffs: [
         {
           id: ContextHandoffId.make("side-chat-context"),
@@ -481,7 +558,7 @@ function makeLocalCommandHarness(input: {
                 delivery: {
                   nativeThreadId: "side-chat-native",
                   status: "inline" as const,
-                  itemIds: [],
+                  itemIds: input.sideChat.parentActivity ? [TurnItemId.make("parent-user-2")] : [],
                 },
               }
             : {}),
@@ -561,7 +638,25 @@ function makeLocalCommandHarness(input: {
       strength: "strong" as const,
     },
   };
-  const forkThread = vi.fn(() => Effect.succeed(sideChatThread));
+  const forkFailure = new ProviderAdapter.ProviderAdapterEventStreamError({
+    driver: providerThread.driver,
+    providerSessionId,
+    cause: "thread is busy",
+  });
+  const forkThread = vi.fn(() =>
+    Effect.suspend(() => {
+      const nativeForkFrom = input.sideChat?.nativeForkFrom;
+      if (nativeForkFrom === "starts-during-fork") {
+        parentRecords = {
+          ...parentRecords,
+          runs: [...parentRecords.runs, parentRun(2, "running")],
+        };
+      }
+      return nativeForkFrom === "starts-during-fork" || nativeForkFrom === "fork-fails"
+        ? Effect.fail(forkFailure)
+        : Effect.succeed(sideChatThread);
+    }),
+  );
   const sideChatSession = {
     driver: providerThread.driver,
     providerSession,
@@ -571,7 +666,7 @@ function makeLocalCommandHarness(input: {
     startTurn,
   };
   const open = vi.fn(() =>
-    input.sideChat !== undefined
+    input.sideChat !== undefined && !("openFailure" in input)
       ? Effect.succeed(sideChatSession as never)
       : input.interruptOpen === true
         ? Effect.interrupt
@@ -684,13 +779,26 @@ function makeLocalCommandHarness(input: {
         Layer.mock(EventSink.EventSinkV2)({
           writeIfRunCurrent,
           write: ({ events: incoming }) =>
-            Effect.sync(() => {
-              for (const event of incoming) {
-                events.push(event);
-                projection = ProjectionStore.applyToProjection(projection, event);
-              }
-              return [];
-            }),
+            input.sideChat?.failAcceptedRecord === true &&
+            incoming.some(
+              (event) =>
+                event.type === "context-handoff.updated" &&
+                event.payload.strategy === "manual_context" &&
+                event.payload.delivery?.status === "inline",
+            )
+              ? Effect.fail(
+                  new EventSink.EventSinkWriteError({
+                    eventCount: incoming.length,
+                    cause: "database unavailable",
+                  }),
+                )
+              : Effect.sync(() => {
+                  for (const event of incoming) {
+                    events.push(event);
+                    projection = ProjectionStore.applyToProjection(projection, event);
+                  }
+                  return [];
+                }),
         }),
         IdAllocator.layer,
         FileSystem.layerNoop({}),
@@ -715,9 +823,22 @@ function makeLocalCommandHarness(input: {
                   (m.text.trim().toLowerCase() !== "/compact" || m.attachments.length > 0),
               ),
             }),
-          getThreadRecords: ((id: ThreadId) =>
-            Effect.succeed(
-              id === parentThreadId ? parentRecords : projection,
+          getThreadRecords: ((
+            id: ThreadId,
+            _fields: unknown,
+            filter?: { readonly turnItemRunIds?: ReadonlyArray<RunId | null> },
+          ) =>
+            Effect.sync(() =>
+              id === parentThreadId
+                ? {
+                    ...parentRecords,
+                    turnItems: parentRecords.turnItems.filter(
+                      (item) =>
+                        filter?.turnItemRunIds === undefined ||
+                        filter.turnItemRunIds.includes(item.runId),
+                    ),
+                  }
+                : projection,
             )) as unknown as ProjectionStore.ProjectionStoreV2Shape["getThreadRecords"],
           getTurnStartHistory: () =>
             input.sideChat !== undefined
@@ -746,6 +867,8 @@ function makeLocalCommandHarness(input: {
     forkThread,
     tryHandlePromptCommand,
     events,
+    runId,
+    parentRuns: () => parentRecords.runs,
     oldInstanceId,
     newInstanceId,
     attemptId,
@@ -1066,11 +1189,17 @@ for (const previousMessages of [[], ["/compact", " /COMPACT "]]) {
   );
 }
 
+const firstSideChatContext = ContextHandoffService.makeSideChatContext({
+  parentThreadId: ThreadId.make("side-chat-parent"),
+  digest: [],
+});
+
 effectIt.effect.each([
-  { contextRun: "current", context: "SIDE_CHAT_CONTEXT" },
-  { contextRun: "failed", context: "SIDE_CHAT_CONTEXT" },
-  { contextRun: "cancelled", context: "SIDE_CHAT_CONTEXT" },
-  { contextRun: "failed", switchedProvider: true, context: "SIDE_CHAT_CONTEXT" },
+  { contextRun: "current", context: firstSideChatContext },
+  { contextRun: "failed", context: firstSideChatContext },
+  { contextRun: "cancelled", context: firstSideChatContext },
+  { contextRun: "failed", switchedProvider: true, context: firstSideChatContext },
+  // Amu: a later question gets only new parent activity, here none.
   { contextRun: "delivered", context: "" },
 ] as const)(
   "sends side chat context inline once, for the first turn that reaches the provider: %j",
@@ -1103,10 +1232,17 @@ effectIt.effect.each([
 );
 
 effectIt.effect.each([
-  { nativeForkFrom: "idle", forks: true, transferStatus: "consumed", handoffIds: [] },
+  { nativeForkFrom: "idle", forks: 1, transferStatus: "consumed", handoffIds: [] },
   {
     nativeForkFrom: "busy",
-    forks: false,
+    forks: 0,
+    transferStatus: "resolved_portable",
+    handoffIds: ["side-chat-fork-context"],
+  },
+  // The parent starts a turn between the busy check and the fork, so the provider refuses it.
+  {
+    nativeForkFrom: "starts-during-fork",
+    forks: 1,
     transferStatus: "resolved_portable",
     handoffIds: ["side-chat-fork-context"],
   },
@@ -1121,13 +1257,147 @@ effectIt.effect.each([
 
       yield* harness.start;
 
-      expect(harness.forkThread).toHaveBeenCalledTimes(forks ? 1 : 0);
+      expect(harness.forkThread).toHaveBeenCalledTimes(forks);
       expect(harness.projection().contextTransfers).toMatchObject([
         { id: "side-chat-fork", status: transferStatus },
       ]);
       expect(harness.startTurn.mock.calls[0]?.[0].message.text.includes("PARENT_HISTORY")).toBe(
-        !forks,
+        transferStatus === "resolved_portable",
       );
       expect(harness.projection().providerThreads[0]?.handoffIds).toEqual(handoffIds);
+      // The parent's own run is never touched.
+      expect(harness.parentRuns().map((parentRun) => parentRun.status)).toEqual(
+        nativeForkFrom === "idle" ? ["completed"] : ["completed", "running"],
+      );
     }),
+);
+
+effectIt.effect.each(["approval-required", "auto-accept-edits", "full-access"] as const)(
+  "opens a side chat with its own restricted runtime mode: %s",
+  (runtimeMode) =>
+    Effect.gen(function* () {
+      const harness = makeLocalCommandHarness({
+        text: "What is the main thread doing?",
+        runtimeMode,
+        sideChat: { contextRun: "current" },
+      });
+
+      yield* harness.start;
+
+      // Side chats copy the parent's mode at creation; the provider gets that mode, not a wider one.
+      expect(harness.open).toHaveBeenCalledWith(
+        expect.objectContaining({ runtimePolicy: expect.objectContaining({ runtimeMode }) }),
+      );
+      expect(harness.startRootRun).toHaveBeenCalledWith(
+        expect.objectContaining({ runtimePolicy: expect.objectContaining({ runtimeMode }) }),
+      );
+    }),
+);
+
+effectIt.effect("does not retry a side chat whose provider sign-in expired", () =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({
+      text: "What is the main thread doing?",
+      sideChat: { contextRun: "current" },
+      openFailure: new Error("Sign in to Codex in Settings before you continue."),
+    });
+
+    // The effect worker would retry a failure; a lost sign-in fails the run now instead.
+    yield* harness.startWithRetry;
+
+    expect(harness.open).toHaveBeenCalledOnce();
+    expect(harness.startTurn).not.toHaveBeenCalled();
+    expect(harness.projection().runs.at(-1)?.status).toBe("failed");
+    expect(harness.projection().turnItems).toMatchObject([
+      { type: "error", failure: { message: "Sign in to Codex in Settings before you continue." } },
+    ]);
+  }),
+);
+
+effectIt.effect("fails the side chat turn when a native fork fails with the parent idle", () =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({
+      text: "What is the main thread doing?",
+      sideChat: { contextRun: "current", nativeForkFrom: "fork-fails" },
+    });
+
+    yield* harness.start;
+
+    expect(harness.forkThread).toHaveBeenCalledOnce();
+    expect(harness.startTurn).not.toHaveBeenCalled();
+    expect(harness.projection().runs.at(-1)?.status).toBe("failed");
+    expect(harness.projection().contextTransfers).toMatchObject([
+      { id: "side-chat-fork", status: "pending" },
+    ]);
+  }),
+);
+
+effectIt.effect(
+  "sends a later side chat question only the parent activity since the previous one",
+  () =>
+    Effect.gen(function* () {
+      const harness = makeLocalCommandHarness({
+        text: "How is it going?",
+        sideChat: { contextRun: "delivered", parentActivity: true },
+      });
+      const statusesAtSend: Array<string | undefined> = [];
+      harness.startTurn.mockImplementation(() =>
+        Effect.sync(() => {
+          statusesAtSend.push(
+            harness
+              .projection()
+              .contextHandoffs.find((handoff) => handoff.targetRunId === harness.runId)?.delivery
+              ?.status,
+          );
+        }),
+      );
+
+      yield* harness.start;
+
+      const text = harness.startTurn.mock.calls[0]![0].message.text;
+      expect(text).toContain(
+        "Main thread activity since your previous message in this side chat (the main thread is still running):",
+      );
+      expect(text).not.toContain("You are in a side chat");
+      expect(text).not.toContain("Refactor the parser");
+      expect(text).toContain("- Assistant: Parser refactored");
+      expect(text).toContain("- Command (in progress): vp test run parser");
+      expect(text).toContain("- Assistant (in progress): Fixing the last parser test");
+      expect(text.endsWith("User message:\nHow is it going?")).toBe(true);
+      // Recorded as pending before the send and confirmed after it.
+      expect(statusesAtSend).toEqual(["pending"]);
+      const record = harness
+        .projection()
+        .contextHandoffs.find((handoff) => handoff.targetRunId === harness.runId);
+      expect(record).toMatchObject({
+        strategy: "manual_context",
+        transferId: "side-chat-fork",
+        toProviderThreadId: "new-provider-thread",
+        coveredRunOrdinals: { from: 2, to: 3 },
+        delivery: {
+          nativeThreadId: "side-chat-native",
+          status: "inline",
+          itemIds: ["parent-assistant-2"],
+          omittedItemIds: [],
+        },
+      });
+    }),
+);
+
+effectIt.effect("keeps a side chat context pending when recording its acceptance fails", () =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({
+      text: "How is it going?",
+      sideChat: { contextRun: "delivered", parentActivity: true, failAcceptedRecord: true },
+    });
+
+    yield* harness.start;
+
+    expect(harness.startTurn).toHaveBeenCalledOnce();
+    // A pending record counts as sent, so the next question does not repeat its activity.
+    expect(
+      harness.projection().contextHandoffs.find((handoff) => handoff.targetRunId === harness.runId)
+        ?.delivery,
+    ).toMatchObject({ status: "pending", itemIds: ["parent-assistant-2"] });
+  }),
 );

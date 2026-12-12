@@ -277,3 +277,111 @@ it.effect("inherited history stops at a missing fork ancestor", () =>
     assert.deepEqual(items, []);
   }),
 );
+
+it.effect("a later side chat read skips what an earlier send covered", () =>
+  Effect.gen(function* () {
+    const at = (seconds: number) => DateTime.makeUnsafe(Date.UTC(2026, 0, 1, 0, 0, seconds));
+    const parentThreadId = ThreadId.make("thread:side-chat-read-parent");
+    const run = (ordinal: number, completedAt: number | null) => ({
+      id: RunId.make(`run:parent-${ordinal}`),
+      threadId: parentThreadId,
+      ordinal,
+      status: completedAt === null ? "running" : "completed",
+      activeAttemptId: null,
+      completedAt: completedAt === null ? null : at(completedAt),
+    });
+    const item = (
+      id: string,
+      ordinal: number,
+      fields: { readonly status?: "running" | "completed"; readonly updatedAt: number },
+    ) =>
+      ({
+        ...importedItem({ role: "assistant", id, text: id, ordinal }),
+        threadId: parentThreadId,
+        runId: RunId.make(`run:parent-${ordinal}`),
+        status: fields.status ?? "completed",
+        streaming: fields.status === "running",
+        updatedAt: at(fields.updatedAt),
+      }) as OrchestrationV2TurnItem;
+    const items = [
+      item("settled-run", 2, { updatedAt: 1 }),
+      item("recent-run", 3, { updatedAt: 50 }),
+      item("pending-sent", 4, { updatedAt: 55 }),
+      item("unchanged-progress", 4, { status: "running", updatedAt: 58 }),
+      item("newer-progress", 4, { status: "running", updatedAt: 61 }),
+    ];
+    const requestedRunIds: Array<ReadonlyArray<RunId | null>> = [];
+    const store = {
+      getThreadRecords: (
+        _threadId: ThreadId,
+        fields: ReadonlyArray<string>,
+        filter?: { readonly turnItemRunIds?: ReadonlyArray<RunId | null> },
+      ) =>
+        Effect.sync(() => {
+          if (fields.includes("turnItems")) requestedRunIds.push(filter?.turnItemRunIds ?? []);
+          return {
+            thread: { id: parentThreadId, historyOrigin: "native" },
+            // Run 2 ended more than a minute before the previous read; run 3 within it.
+            runs: [run(1, 0), run(2, -10), run(3, 10), run(4, null)],
+            attempts: [],
+            turnItems: items.filter((candidate) =>
+              (filter?.turnItemRunIds ?? []).includes(candidate.runId),
+            ),
+          };
+        }),
+    } as unknown as Parameters<typeof ContextHandoffService.readSideChatParentActivity>[0];
+
+    const activity = yield* ContextHandoffService.readSideChatParentActivity(store, {
+      parentThreadId,
+      forkRunId: RunId.make("run:parent-1"),
+      sent: [
+        {
+          id: "context-handoff:previous",
+          transferId: ContextTransferId.make("transfer:side-chat"),
+          threadId: ThreadId.make("thread:side-chat"),
+          targetRunId: RunId.make("run:side-chat-1"),
+          fromProviderThreadIds: [],
+          toProviderThreadId: ProviderThreadId.make("provider-thread:side-chat"),
+          coveredRunOrdinals: { from: 3, to: 4 },
+          strategy: "manual_context",
+          status: "ready",
+          summaryMessageId: null,
+          summaryText: "previous",
+          createdByProviderInstanceId: null,
+          // The previous read, whose acceptance was never confirmed.
+          createdAt: at(60),
+          updatedAt: at(60),
+          delivery: {
+            nativeThreadId: "native",
+            status: "pending",
+            itemIds: [TurnItemId.make("turn-item:pending-sent")],
+          },
+        } as never,
+      ],
+    });
+
+    assert.deepEqual(requestedRunIds, [[RunId.make("run:parent-3"), RunId.make("run:parent-4")]]);
+    assert.deepEqual(
+      activity?.items.map((candidate) => candidate.id),
+      [TurnItemId.make("turn-item:recent-run"), TurnItemId.make("turn-item:newer-progress")],
+    );
+    assert.isTrue(activity?.parentRunning);
+
+    const rendered = ContextHandoffService.renderSideChatContext({
+      parentThreadId,
+      digest: activity!.items,
+      parentRunning: true,
+      update: true,
+    });
+    assert.include(rendered.text, "- Assistant: recent-run");
+    assert.include(rendered.text, "- Assistant (in progress): newer-progress");
+    assert.deepEqual(ContextHandoffService.sideChatDeliveredItemIds(rendered.sentItems), [
+      TurnItemId.make("turn-item:recent-run"),
+    ]);
+    assert.equal(
+      ContextHandoffService.renderSideChatContext({ parentThreadId, digest: [], update: true })
+        .text,
+      "",
+    );
+  }),
+);

@@ -253,40 +253,199 @@ function makeForkDeltaSummary(input: {
 }
 
 const SIDE_CHAT_CONTEXT_MAX_CHARS = 8_000;
+const SIDE_CHAT_SETTLED_RUN_MARGIN_MS = 60_000;
 
-/** Oldest first; raw parent items are summarized only until the context cap is reached. */
+const isInProgressItem = (item: OrchestrationV2TurnItem): boolean =>
+  item.status === "pending" ||
+  item.status === "running" ||
+  item.status === "waiting" ||
+  (item.type === "assistant_message" && item.streaming);
+
+/** Amu: also names tool calls, and marks unfinished items so progress reads apart from results. */
+function summarizeSideChatItem(item: OrchestrationV2TurnItem): string | null {
+  const line =
+    summarizeDeltaItem(item) ??
+    (item.type === "dynamic_tool"
+      ? `- Tool: ${compactText(item.toolName ?? item.title ?? "tool")}`
+      : item.type === "web_search"
+        ? `- Web search: ${compactText(item.patterns?.join(", ") || item.title || "search")}`
+        : null);
+  return line === null || !isInProgressItem(item)
+    ? line
+    : line.replace(/^- ([^:]+):/, "- $1 (in progress):");
+}
+
+/**
+ * Oldest first; raw parent items are summarized only until the context cap is reached.
+ * `update` renders a later question's block: no framing, and nothing when no item is new.
+ * `sentItems` are in the text, `truncatedItems` are older ones the cap left out.
+ */
+export function renderSideChatContext(input: {
+  readonly parentThreadId: ThreadId;
+  readonly digest: ReadonlyArray<string | OrchestrationV2TurnItem>;
+  readonly parentRunning?: boolean;
+  readonly update?: boolean;
+}): {
+  readonly text: string;
+  readonly sentItems: ReadonlyArray<OrchestrationV2TurnItem>;
+  readonly truncatedItems: ReadonlyArray<OrchestrationV2TurnItem>;
+} {
+  const framing = input.update
+    ? null
+    : "You are in a side chat beside the main thread. The main thread may still be running in the same worktree. Answer the user's questions; do not continue or redo the main thread's task.";
+  const header = `${
+    input.update
+      ? "Main thread activity since your previous message in this side chat"
+      : "Main thread activity since this side chat's starting point"
+  }${input.parentRunning ? " (the main thread is still running)" : ""}:`;
+  const truncated = "- Earlier items truncated.";
+  const footer = `Use t3_thread_read on thread ${input.parentThreadId} to see the main thread's live state.`;
+  const kept: Array<string> = [];
+  const sentItems: Array<OrchestrationV2TurnItem> = [];
+  let truncatedItems: ReadonlyArray<string | OrchestrationV2TurnItem> = [];
+  // The cap covers the whole block, so the fixed lines are reserved before any digest line.
+  let remaining =
+    SIDE_CHAT_CONTEXT_MAX_CHARS -
+    [...(framing === null ? [] : [framing, ""]), header, truncated, "", footer].join("\n").length;
+  for (let index = input.digest.length - 1; index >= 0; index--) {
+    const item = input.digest[index]!;
+    const line = typeof item === "string" ? item : summarizeSideChatItem(item);
+    if (line === null) continue;
+    if (line.length + 1 > remaining) {
+      truncatedItems = input.digest.slice(0, index + 1);
+      break;
+    }
+    kept.unshift(line);
+    if (typeof item !== "string") sentItems.unshift(item);
+    remaining -= line.length + 1;
+  }
+  const digest =
+    kept.length === 0 ? [] : [header, ...(truncatedItems.length > 0 ? [truncated] : []), ...kept];
+  const text =
+    framing === null
+      ? digest.length === 0
+        ? ""
+        : [...digest, "", footer].join("\n")
+      : [framing, ...(digest.length === 0 ? [] : ["", ...digest]), "", footer].join("\n");
+  return {
+    text,
+    sentItems,
+    truncatedItems: truncatedItems.filter((item) => typeof item !== "string"),
+  };
+}
+
 export function makeSideChatContext(input: {
   readonly parentThreadId: ThreadId;
   readonly digest: ReadonlyArray<string | OrchestrationV2TurnItem>;
 }): string {
-  const framing =
-    "You are in a side chat beside the main thread. The main thread may still be running in the same worktree. Answer the user's questions; do not continue or redo the main thread's task.";
-  const header = "Main thread activity since this side chat's starting point:";
-  const truncated = "- Earlier items truncated.";
-  const footer = `Use t3_thread_read on thread ${input.parentThreadId} to see the main thread's live state.`;
-  const kept: Array<string> = [];
-  let omitted = false;
-  // The cap covers the whole block, so the fixed lines are reserved before any digest line.
-  let remaining =
-    SIDE_CHAT_CONTEXT_MAX_CHARS - [framing, "", header, truncated, "", footer].join("\n").length;
-  for (let index = input.digest.length - 1; index >= 0; index--) {
-    const item = input.digest[index]!;
-    const line = typeof item === "string" ? item : summarizeDeltaItem(item);
-    if (line === null) continue;
-    if (line.length + 1 > remaining) {
-      omitted = true;
-      break;
-    }
-    kept.unshift(line);
-    remaining -= line.length + 1;
-  }
-  return [
-    framing,
-    ...(kept.length === 0 ? [] : ["", header, ...(omitted ? [truncated] : []), ...kept]),
-    "",
-    footer,
-  ].join("\n");
+  return renderSideChatContext(input).text;
 }
+
+/**
+ * Amu: upstream gives a side chat the main thread's activity only with its first question.
+ * Amu sends, with every question, the parent activity this side chat was not sent yet,
+ * including a running parent turn's progress so far.
+ *
+ * Each record's `createdAt` is the time of its read. An item counts as sent once a record
+ * listed it in `delivery` while it was finished; an unfinished one is sent again only after it
+ * changed since the previous read. A parent run that ended well before the previous read was
+ * wholly in that read, so its items are not read again.
+ */
+export const readSideChatParentActivity = Effect.fn(
+  "orchestrationV2.contextHandoff.readSideChatParentActivity",
+)(function* (
+  projectionStore: Pick<ProjectionStoreV2Shape, "getThreadRecords">,
+  input: {
+    readonly parentThreadId: ThreadId;
+    /** The parent run the side chat forked after, absent when it opened during the first run. */
+    readonly forkRunId: RunId | undefined;
+    /** This side chat's context records that were sent, or whose send may have been accepted. */
+    readonly sent: ReadonlyArray<OrchestrationV2ContextHandoff>;
+  },
+) {
+  const parent = yield* projectionStore
+    .getThreadRecords(input.parentThreadId, ["runs", "attempts"])
+    .pipe(Effect.catchTags({ ProjectionStoreThreadNotFoundError: () => Effect.succeed(null) }));
+  if (parent === null) return null;
+  const readAt = yield* DateTime.now;
+  const previousReadAt = input.sent.reduce<number | undefined>((latest, handoff) => {
+    const sentReadAt = DateTime.toEpochMillis(handoff.createdAt);
+    return latest === undefined || sentReadAt > latest ? sentReadAt : latest;
+  }, undefined);
+  const forkOrdinal =
+    input.forkRunId === undefined
+      ? 0
+      : (parent.runs.find((run) => run.id === input.forkRunId)?.ordinal ?? 0);
+  const firstRead = input.sent.length === 0;
+  const runIds = [
+    ...parent.runs
+      .filter(
+        (run) =>
+          run.ordinal > forkOrdinal &&
+          // Queued messages have not reached the main thread yet.
+          run.status !== "queued" &&
+          (previousReadAt === undefined ||
+            run.completedAt === null ||
+            // A run's last events can commit a little after its completion time.
+            DateTime.toEpochMillis(run.completedAt) >=
+              previousReadAt - SIDE_CHAT_SETTLED_RUN_MARGIN_MS),
+      )
+      .map((run) => run.id),
+    ...(firstRead && input.forkRunId === undefined && parent.thread.historyOrigin === "v1_import"
+      ? [null]
+      : []),
+  ];
+  const sentItemIds = new Set(
+    input.sent.flatMap((handoff) => [
+      ...(handoff.delivery?.itemIds ?? []),
+      ...(handoff.delivery?.omittedItemIds ?? []),
+    ]),
+  );
+  // Without a fork run the first question covers the parent's whole history: inherited fork
+  // rows first, so the cap truncates them first.
+  const inherited =
+    firstRead && input.forkRunId === undefined
+      ? yield* readInheritedHandoffItems(projectionStore, parent.thread)
+      : [];
+  const own =
+    runIds.length === 0
+      ? []
+      : visibleConversationItems(
+          parent,
+          (yield* projectionStore.getThreadRecords(input.parentThreadId, ["turnItems"], {
+            turnItemRunIds: runIds,
+          })).turnItems,
+        );
+  const items = [...inherited, ...own].filter(
+    (item) =>
+      !sentItemIds.has(item.id) &&
+      // The previous read had this unfinished item as it is now. A change it missed bumps
+      // `updatedAt` again, so a miss lasts until the item's next update.
+      !(
+        previousReadAt !== undefined &&
+        isInProgressItem(item) &&
+        DateTime.toEpochMillis(item.updatedAt) < previousReadAt
+      ),
+  );
+  return {
+    readAt,
+    items,
+    coveredRunOrdinals: visibleDeltaRunOrdinals(parent, items),
+    parentRunning: parent.runs.some(
+      (run) =>
+        run.status === "preparing" ||
+        run.status === "starting" ||
+        run.status === "running" ||
+        run.status === "waiting",
+    ),
+  };
+});
+
+/** The ids a side chat record lists as sent: finished items only, so unfinished ones are resent. */
+export const sideChatDeliveredItemIds = (
+  items: ReadonlyArray<OrchestrationV2TurnItem>,
+): ReadonlyArray<OrchestrationV2TurnItem["id"]> =>
+  items.filter((item) => !isInProgressItem(item)).map((item) => item.id);
 
 /** Side chat context is prepended to the provider prompt, never replayed as budgeted history. */
 export const isSideChatContextHandoff = (handoff: OrchestrationV2ContextHandoff): boolean =>

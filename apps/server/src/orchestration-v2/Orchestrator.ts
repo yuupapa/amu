@@ -2438,6 +2438,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     >,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
+    /** Marks a side chat archived by its parent's archive. */
+    archivedWithParent = false,
   ) {
     const thread = yield* projectionStore.getThread(command.threadId).pipe(
       Effect.mapError(
@@ -2821,19 +2823,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       markUnreadVisitedAt = DateTime.subtract(latestRunCompletedAt, { milliseconds: 1 });
     }
+    // Each archive or unarchive rewrites the mark, so only the parent's own archive leaves it set.
+    const { archivedWithParent: _archivedWithParent, ...unmarkedThread } = thread;
     const updatedThread: OrchestrationV2AppThread = (() => {
       switch (command.type) {
         case "thread.archive":
           // An archived thread takes no wakes, so its watches end like a settled thread's.
           return {
-            ...thread,
+            ...unmarkedThread,
+            ...(archivedWithParent ? { archivedWithParent: true } : {}),
             archivedAt: now,
             titleRegeneration: null,
             pullRequests: thread.pullRequests?.map((link) => withPullRequestWatch(link, undefined)),
             updatedAt: now,
           };
         case "thread.unarchive":
-          return { ...thread, archivedAt: null, updatedAt: now };
+          return { ...unmarkedThread, archivedAt: null, updatedAt: now };
         case "thread.settle": {
           // Settling is "I'm done with this": it clears a pin the same way it
           // parks the thread (mirrors the v1 decider's settle/pin exclusion).
@@ -3579,6 +3584,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandId: command.commandId,
         commandType: command.type,
         cause: `Thread ${command.sourceThreadId} was deleted.`,
+      });
+    }
+    // Checked under the parent's lock, which its archive also takes, so a side chat cannot slip
+    // in after the archive and stay out of the cascade.
+    if (command.sideChat === true && sourceProjection.thread.archivedAt !== null) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Thread ${command.sourceThreadId} is archived. Unarchive it to start a side chat.`,
       });
     }
     // Without a worktree the fork would run in the project checkout; while setup can still be
@@ -10782,18 +10796,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       case "thread.archive":
       case "thread.unarchive": {
-        const parentArchivedAt = (yield* findThread(command.threadId))?.archivedAt ?? null;
         yield* dispatchThreadMutation(command, events, effects);
-        // Unarchive restores the side chats this parent's archive took, not ones archived before it.
+        // Unarchive restores the side chats this parent's archive took, not ones archived on their
+        // own. Amu: a mark on the side chat records that, since archive times cannot tell a side
+        // chat archived in the same instant or archived again after the cascade.
         for (const threadId of sideChatIds) {
-          const sideChatArchivedAt = (yield* findThread(threadId))?.archivedAt ?? null;
+          const sideChat = yield* findThread(threadId);
           const follows =
             command.type === "thread.archive"
-              ? sideChatArchivedAt === null
-              : sideChatArchivedAt !== null &&
-                parentArchivedAt !== null &&
-                DateTime.toEpochMillis(sideChatArchivedAt) >=
-                  DateTime.toEpochMillis(parentArchivedAt);
+              ? sideChat?.archivedAt === null
+              : sideChat?.archivedAt != null && sideChat.archivedWithParent === true;
           if (!follows) continue;
           yield* dispatchThreadMutation(
             {
@@ -10803,6 +10815,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             },
             events,
             effects,
+            command.type === "thread.archive",
           );
         }
         break;
