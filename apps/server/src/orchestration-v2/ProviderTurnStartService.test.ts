@@ -559,6 +559,11 @@ function makeLocalCommandHarness(input: {
                   nativeThreadId: "side-chat-native",
                   status: "inline" as const,
                   itemIds: input.sideChat.parentActivity ? [TurnItemId.make("parent-user-2")] : [],
+                  itemDigests: input.sideChat.parentActivity
+                    ? ContextHandoffService.sideChatItemDigests(
+                        parentActivityItems.filter((item) => item.id === "parent-user-2"),
+                      )
+                    : [],
                 },
               }
             : {}),

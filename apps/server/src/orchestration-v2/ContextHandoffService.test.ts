@@ -459,24 +459,169 @@ describe("side chat parent activity reads", () => {
     }),
   );
 
-  it.effect("treats ids a record listed before digests as shown", () =>
+  const tool = (
+    name: string,
+    fields: { readonly input: unknown; readonly output?: unknown; readonly updatedAt: number },
+  ) =>
+    ({
+      id: id(name),
+      threadId: parentThreadId,
+      runId: RunId.make("run:parent-2"),
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 2,
+      status: "running",
+      title: null,
+      startedAt: at(0),
+      completedAt: null,
+      updatedAt: at(fields.updatedAt),
+      type: "dynamic_tool",
+      toolName: "search",
+      input: fields.input,
+      ...(fields.output === undefined ? {} : { output: fields.output }),
+    }) as OrchestrationV2TurnItem;
+
+  it.effect("sends a tool call again when data its summary leaves out changes", () =>
     Effect.gen(function* () {
       const { state, store } = makeParent([
         { ordinal: 1, completedAt: 0 },
-        { ordinal: 2, completedAt: 5 },
+        { ordinal: 2, completedAt: null },
       ]);
-      state.items = [item("listed", 2, { updatedAt: 5 }), item("new", 2, { updatedAt: 5 })];
-      const read = yield* ask(
-        store,
-        [record(3, { nativeThreadId: "native", status: "pending", itemIds: [id("listed")] })],
-        6,
+      const sent: Array<OrchestrationV2ContextHandoff> = [];
+      state.items = [tool("tool", { input: { query: "parser", limit: 5 }, updatedAt: 1 })];
+      const first = yield* ask(store, sent, 1);
+      assert.include(first.rendered.text, "- Tool (in progress): search");
+
+      // Same data with its keys in another order and a newer `updatedAt`: not resent.
+      state.items = [tool("tool", { input: { limit: 5, query: "parser" }, updatedAt: 2 })];
+      assert.deepEqual((yield* ask(store, sent, 2)).ids, []);
+
+      // Output arrives: the summary line reads the same, but the item is sent again.
+      state.items = [
+        tool("tool", { input: { query: "parser", limit: 5 }, output: { hits: 3 }, updatedAt: 3 }),
+      ];
+      const withOutput = yield* ask(store, sent, 3);
+      assert.deepEqual(withOutput.ids, [id("tool")]);
+      assert.include(withOutput.rendered.text, "- Tool (in progress): search");
+    }),
+  );
+
+  it.effect("compares an item with the newest record that showed it", () =>
+    Effect.gen(function* () {
+      const { state, store } = makeParent([
+        { ordinal: 1, completedAt: 0 },
+        { ordinal: 2, completedAt: null },
+      ]);
+      const sent: Array<OrchestrationV2ContextHandoff> = [];
+      const progress = (text: string, updatedAt: number) =>
+        item("progress", 2, { status: "running", text, updatedAt });
+      state.items = [progress("step A", 1)];
+      yield* ask(store, sent, 1);
+      state.items = [progress("step B", 2)];
+      yield* ask(store, sent, 2);
+      // Back to what an older record showed: the newest record showed B, so A goes again.
+      state.items = [progress("step A", 3)];
+      assert.deepEqual((yield* ask(store, sent, 3)).ids, [id("progress")]);
+      // Each record lists only what its question showed.
+      assert.deepEqual(
+        sent.map((handoff) => handoff.delivery?.itemDigests?.length),
+        [1, 1, 1],
       );
-      assert.deepEqual(read.ids, [id("new")]);
-      assert.equal(
-        ContextHandoffService.renderSideChatContext({ parentThreadId, digest: [], update: true })
-          .text,
-        "",
-      );
+    }),
+  );
+});
+
+// Run with SIDE_CHAT_BENCH=1 to time one side chat question against a large parent.
+describe.skipIf(process.env.SIDE_CHAT_BENCH !== "1")("side chat parent activity bench", () => {
+  it.effect("diffs 10,000 parent items", () =>
+    Effect.gen(function* () {
+      const at = (seconds: number) => DateTime.makeUnsafe(Date.UTC(2026, 0, 1, 0, 0, seconds));
+      const parentThreadId = ThreadId.make("thread:side-chat-bench-parent");
+      const runId = RunId.make("run:bench-2");
+      const items = Array.from({ length: 10_000 }, (_, index): OrchestrationV2TurnItem => {
+        const base = {
+          id: TurnItemId.make(`turn-item:bench-${index}`),
+          threadId: parentThreadId,
+          runId,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: index,
+          status: "completed" as const,
+          title: null,
+          startedAt: at(0),
+          completedAt: at(1),
+          updatedAt: at(1),
+        };
+        return index % 2 === 0
+          ? {
+              ...base,
+              type: "assistant_message",
+              messageId: MessageId.make(`message:bench-${index}`),
+              text: `answer ${index} ${"x".repeat(600)}`,
+              streaming: false,
+            }
+          : {
+              ...base,
+              type: "dynamic_tool",
+              toolName: "search",
+              input: { query: `query ${index}`, options: { limit: 20, paths: ["a", "b", "c"] } },
+              output: {
+                hits: Array.from({ length: 10 }, (_, hit) => `src/file-${hit}.ts:${index}`),
+              },
+            };
+      });
+      const store = {
+        getThreadRecords: () =>
+          Effect.succeed({
+            thread: { id: parentThreadId, historyOrigin: "native" },
+            runs: [
+              { id: RunId.make("run:bench-1"), ordinal: 1, status: "completed" },
+              { id: runId, ordinal: 2, status: "running" },
+            ],
+            attempts: [],
+            turnItems: items,
+          }),
+      } as unknown as Parameters<typeof ContextHandoffService.readSideChatParentActivity>[0];
+      // 200 earlier questions that each showed 50 items: every item has been shown once.
+      const sent = Array.from({ length: 200 }, (_, question) => ({
+        createdAt: at(10 + question),
+        delivery: {
+          nativeThreadId: "native",
+          status: "inline",
+          itemIds: [],
+          itemDigests: ContextHandoffService.sideChatItemDigests(
+            items.slice(question * 50, question * 50 + 50),
+          ),
+        },
+      })) as unknown as ReadonlyArray<OrchestrationV2ContextHandoff>;
+      const time = (label: string, records: ReadonlyArray<OrchestrationV2ContextHandoff>) =>
+        Effect.gen(function* () {
+          const started = performance.now();
+          const activity = yield* ContextHandoffService.readSideChatParentActivity(store, {
+            parentThreadId,
+            forkRunId: RunId.make("run:bench-1"),
+            sent: records,
+          });
+          const rendered = ContextHandoffService.renderSideChatContext({
+            parentThreadId,
+            digest: activity!.items,
+            update: records.length > 0,
+          });
+          const elapsed = performance.now() - started;
+          process.stderr.write(
+            `${label}: ${elapsed.toFixed(1)} ms, ${activity!.items.length} new items, ${rendered.text.length} chars\n`,
+          );
+        });
+      for (let round = 0; round < 3; round++) {
+        yield* time(`first question (round ${round})`, []);
+        yield* time(`after 200 questions (round ${round})`, sent);
+      }
     }),
   );
 });

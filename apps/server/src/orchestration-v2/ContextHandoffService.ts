@@ -340,19 +340,39 @@ export function makeSideChatContext(input: {
   return renderSideChatContext(input).text;
 }
 
-/** Amu: a short hash of the line a side chat is shown for an item; null when it shows none. */
+// Stable across reads of the same data: object keys sorted, times as epoch milliseconds.
+function stableItemJson(value: unknown): string {
+  if (DateTime.isDateTime(value)) return String(DateTime.toEpochMillis(value));
+  if (Array.isArray(value)) return `[${value.map(stableItemJson).join(",")}]`;
+  if (value !== null && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    return `{${Object.keys(record)
+      .filter((key) => record[key] !== undefined)
+      .toSorted()
+      .map((key) => `${JSON.stringify(key)}:${stableItemJson(record[key])}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+}
+
+/**
+ * Amu: a short hash of an item's data, so a side chat notices any change to it, including tool
+ * input and output its one-line summary leaves out; null when the side chat is shown no line.
+ * `updatedAt` alone changes nothing the side chat sees, so it is left out.
+ */
 export const sideChatItemDigest = (item: OrchestrationV2TurnItem): string | null => {
-  const line = summarizeSideChatItem(item);
-  if (line === null) return null;
-  // Two FNV-1a passes with different offsets: only tells one shown line from another.
+  if (summarizeSideChatItem(item) === null) return null;
+  const { updatedAt: _updatedAt, ...data } = item;
+  const text = stableItemJson(data);
+  // Two FNV-1a passes with different offsets: only tells one version of an item from another.
   let first = 0x811c9dc5;
   let second = 0x01000193;
-  for (let index = 0; index < line.length; index++) {
-    const code = line.charCodeAt(index);
+  for (let index = 0; index < text.length; index++) {
+    const code = text.charCodeAt(index);
     first = Math.imul(first ^ code, 0x01000193);
     second = Math.imul(second ^ code, 0x811c9dc5);
   }
-  return `${(first >>> 0).toString(16).padStart(8, "0")}${(second >>> 0).toString(16).padStart(8, "0")}:${line.length}`;
+  return `${(first >>> 0).toString(16).padStart(8, "0")}${(second >>> 0).toString(16).padStart(8, "0")}:${text.length}`;
 };
 
 /** The `delivery.itemDigests` of a side chat record that showed `items`. */
@@ -371,8 +391,9 @@ export const sideChatItemDigests = (
  *
  * Every parent item after the fork point is read again each time; no time or run state narrows
  * the read, since items keep changing after their run ends. An item is left out only while the
- * latest record that showed it showed the same line (`delivery.itemDigests`), so a changed
- * item is sent again and one the context cap left out is still unsent.
+ * latest record that showed it saw the same data (`delivery.itemDigests`), so a changed item
+ * is sent again and one the context cap left out is still unsent. Each record lists only the
+ * items it showed, so records stay within the context cap however many questions follow.
  */
 export const readSideChatParentActivity = Effect.fn(
   "orchestrationV2.contextHandoff.readSideChatParentActivity",
@@ -402,24 +423,6 @@ export const readSideChatParentActivity = Effect.fn(
       .map((run) => run.id),
     ...(input.forkRunId === undefined && parent.thread.historyOrigin === "v1_import" ? [null] : []),
   ];
-  // The latest record wins: `null` marks a record from before digests, which showed the item
-  // in some form that is no longer known.
-  const shown = new Map<OrchestrationV2TurnItem["id"], string | null>();
-  const records = [...input.sent].toSorted(
-    (left, right) =>
-      DateTime.toEpochMillis(left.createdAt) - DateTime.toEpochMillis(right.createdAt),
-  );
-  for (const handoff of records) {
-    const delivery = handoff.delivery;
-    if (delivery === undefined) continue;
-    if (delivery.itemDigests === undefined) {
-      for (const id of [...delivery.itemIds, ...(delivery.omittedItemIds ?? [])]) {
-        shown.set(id, null);
-      }
-    } else {
-      for (const { itemId, digest } of delivery.itemDigests) shown.set(itemId, digest);
-    }
-  }
   // Without a fork run the side chat covers the parent's whole history: inherited fork rows
   // first, so the cap leaves them out first.
   const inherited =
@@ -435,11 +438,25 @@ export const readSideChatParentActivity = Effect.fn(
             turnItemRunIds: runIds,
           })).turnItems,
         );
-  const items = [...inherited, ...own].filter((item) => {
-    if (!shown.has(item.id)) return true;
-    const digest = shown.get(item.id);
-    return digest !== null && digest !== sideChatItemDigest(item);
-  });
+  const candidates = [...inherited, ...own];
+  // Newest record first, and only the first digest of each current item counts: the scan
+  // stops once every current item has been found.
+  const shown = new Map<OrchestrationV2TurnItem["id"], string>();
+  const digests = new Map(candidates.map((item) => [item.id, sideChatItemDigest(item)]));
+  const candidateIds = new Set(
+    candidates.flatMap((item) => (digests.get(item.id) === null ? [] : [item.id])),
+  );
+  const records = input.sent.toSorted(
+    (left, right) =>
+      DateTime.toEpochMillis(right.createdAt) - DateTime.toEpochMillis(left.createdAt),
+  );
+  for (const handoff of records) {
+    if (shown.size === candidateIds.size) break;
+    for (const { itemId, digest } of handoff.delivery?.itemDigests ?? []) {
+      if (candidateIds.has(itemId) && !shown.has(itemId)) shown.set(itemId, digest);
+    }
+  }
+  const items = candidates.filter((item) => shown.get(item.id) !== digests.get(item.id));
   return {
     readAt,
     items,
