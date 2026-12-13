@@ -6596,6 +6596,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     composerRef,
     () => ({
       focusAtEnd: () => {
+        if (isComposerCollapsedMobile) return expandMobileComposer();
         composerEditorRef.current?.focusAtEnd();
       },
       focusAt: (cursor: number) => {
@@ -6822,6 +6823,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       activePendingProgress,
       composerTerminalContexts,
       insertComposerDraftTerminalContext,
+      isComposerCollapsedMobile,
+      expandMobileComposer,
       insertComposerText,
       insertComposerTextAtEnd,
       promptRef,

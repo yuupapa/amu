@@ -1,3 +1,5 @@
+import { parseReplyChoices } from "./replyChoices";
+import { ReplyChoiceButtons } from "./ReplyChoiceButtons";
 import { ThreadFindTimelineContext } from "./ThreadFindProvider";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import { getCssZoom, unzoomedBoundingClientRect } from "../../lib/cssZoom";
@@ -329,6 +331,7 @@ interface TimelineRowSharedState {
   runs: ReadonlyArray<HandoffTimelineRun>;
   activeThreadEnvironmentId: EnvironmentId;
   onRevertToTurnCount: (targetTurnCount: number, messageId: MessageId) => void;
+  replyTarget: { id: string; choose: (choice: string | null) => void } | null;
   onUseArtifactTemplate: (template: CodexArtifactTemplate) => void;
   /** Sends text an MCP App asked to post, after the user approved it. */
   onSendAppMessage: ((text: string) => Promise<void>) | undefined;
@@ -513,6 +516,7 @@ interface MessagesTimelineProps {
   }) => void;
   supportsConversationRollback: boolean;
   onRevertToTurnCount: (targetTurnCount: number, messageId: MessageId) => void;
+  replyTarget?: TimelineRowSharedState["replyTarget"];
   onUseArtifactTemplate?: (template: CodexArtifactTemplate) => void;
   onSendAppMessage?: (text: string) => Promise<void>;
   onRunShellCommand?: (command: string) => void;
@@ -619,6 +623,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   onRollbackCheckpoint,
   supportsConversationRollback,
   onRevertToTurnCount,
+  replyTarget = null,
   onUseArtifactTemplate = NOOP_USE_ARTIFACT_TEMPLATE,
   onSendAppMessage,
   onRunShellCommand,
@@ -1337,6 +1342,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       findActive,
       onImageExpand,
       onFileOpen,
+      replyTarget,
       onUseArtifactTemplate,
       onSendAppMessage,
       onAppFullscreenChange,
@@ -1375,6 +1381,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       findActive,
       onImageExpand,
       onFileOpen,
+      replyTarget,
       onUseArtifactTemplate,
       onSendAppMessage,
       onAppFullscreenChange,
@@ -2781,7 +2788,10 @@ function AttemptFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "at
 
 function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
   const ctx = use(TimelineRowCtx);
-  const messageText = row.message.text || (row.message.streaming ? "" : "(empty response)");
+  const target = ctx.replyTarget?.id === row.message.id ? ctx.replyTarget : null;
+  const choices = target ? parseReplyChoices(row.message.text) : null;
+  const messageText =
+    choices?.body ?? (row.message.text || (row.message.streaming ? "" : "(empty response)"));
 
   return (
     <>
@@ -2808,6 +2818,9 @@ function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "mess
               onImageExpand={ctx.onImageExpand}
             />
           </AssistantCitationSource>
+          {choices && target && (
+            <ReplyChoiceButtons options={choices.options} onChoose={target.choose} />
+          )}
         </div>
         <AssistantChangedFilesSection
           turnSummary={row.assistantTurnDiffSummary}
@@ -3036,13 +3049,18 @@ function GeneratedImageTimelineRow({
         onImageExpand={ctx.onImageExpand}
       />
       {prompt ? (
-        <p
-          className="mt-1 line-clamp-2 text-xs text-muted-foreground"
-          title={prompt}
-          translate="no"
-        >
-          {prompt}
-        </p>
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <p className="mt-1 line-clamp-2 text-xs text-muted-foreground" translate="no" />
+            }
+          >
+            {prompt}
+          </TooltipTrigger>
+          <TooltipPopup>
+            <span translate="no">{prompt}</span>
+          </TooltipPopup>
+        </Tooltip>
       ) : null}
     </div>
   );

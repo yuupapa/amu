@@ -11511,6 +11511,36 @@ export default function ChatView(props: ChatViewProps) {
     void onRevertToTurnCountRef.current(targetTurnCount, messageId);
   }, []);
 
+  const lastMessage = timelineMessages.at(-1);
+  const replyId =
+    lastMessage?.role === "assistant" &&
+    !lastMessage.streaming &&
+    lastMessage.text.includes("自由入力") &&
+    !paintOnlyDisplayedTimeline &&
+    canOperateThread &&
+    composerMounted &&
+    phase === "ready" &&
+    !isSendBusy &&
+    !activePendingApproval &&
+    !activePendingUserInput &&
+    !showPlanFollowUpPrompt &&
+    !editingQueuedRun
+      ? lastMessage.id
+      : null;
+  const replyTarget = useMemo(
+    () =>
+      replyId
+        ? {
+            id: replyId,
+            choose: (choice: string | null) => {
+              if (choice)
+                composerRef.current?.insertTextAtEnd(choice, { ensureLeadingBoundary: true });
+              else composerRef.current?.focusAtEnd();
+            },
+          }
+        : null,
+    [replyId, composerRef],
+  );
   const pendingSidebarFileDrops = useSidebarPendingFileDropStore((state) => state.pending);
   const consumePendingFileDrop = useSidebarPendingFileDropStore(
     (state) => state.consumePendingFileDrop,
@@ -11995,6 +12025,7 @@ export default function ChatView(props: ChatViewProps) {
             <div className="relative flex min-h-0 flex-1 flex-col bg-background">
               {/* Messages — LegendList handles virtualization and scrolling internally */}
               <MessagesTimeline
+                replyTarget={replyTarget}
                 citationRequest={paintOnlyDisplayedTimeline ? null : citationRequest}
                 citationHistoryLoading={threadDetailLoading}
                 {...(!paintOnlyDisplayedTimeline
