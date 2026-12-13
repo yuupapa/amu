@@ -1250,6 +1250,18 @@ describe("resolveThreadStatusPill", () => {
     ).toMatchObject({ label: "Pending Approval", pulse: false });
   });
 
+  it.each([
+    ["required", "指示待ち"],
+    ["optional", "返信は任意"],
+    ["unavailable", "回答できません"],
+  ] as const)("distinguishes %s responses", (pendingInputMode, label) => {
+    expect(
+      resolveThreadStatusPill({
+        thread: { ...baseThread, hasPendingUserInput: true, pendingInputMode },
+      })?.label,
+    ).toBe(label);
+  });
+
   it("shows awaiting input when plan mode is blocked on user answers", () => {
     expect(
       resolveThreadStatusPill({

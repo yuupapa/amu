@@ -206,6 +206,7 @@ import {
   resolveSidebarThreadSection,
   resolveSidebarRowAccessibility,
   type SidebarDropVerb,
+  pendingInputLabel,
   resolveSidebarThreadStatus,
   resolveThreadLastVisitedAt,
   searchSidebarThreads,
@@ -1353,7 +1354,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: {
             }
           : status === "input"
             ? {
-                label: "Input",
+                label: pendingInputLabel(thread.pendingInputMode),
                 icon: "input" as const,
                 className: "text-indigo-600 dark:text-indigo-300",
               }

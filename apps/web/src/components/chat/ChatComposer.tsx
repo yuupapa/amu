@@ -289,6 +289,7 @@ import { ComposerImageThumbnail } from "./ComposerImageThumbnail";
 import { ComposerPrimaryActions } from "./ComposerPrimaryActions";
 import { ComposerPendingApprovalPanel } from "./ComposerPendingApprovalPanel";
 import { RoutingDecisionCards } from "./RoutingDecisionCards";
+import { codexAudioNotice } from "./codexAudioNotice";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
 import { ComposerPlanFollowUpBanner } from "./ComposerPlanFollowUpBanner";
 import {
@@ -2394,6 +2395,37 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     [selectedProviderEntry],
   );
 
+  const audioNotice = useMemo(
+    () =>
+      !questionAttachmentTarget && composerFiles.length
+        ? codexAudioNotice(
+            composerFiles,
+            (
+              multipleModelSelections ?? [{ instanceId: selectedInstanceId, model: selectedModel }]
+            ).flatMap(({ instanceId, model }) => {
+              const provider = providerInstanceEntries.find((p) => p.instanceId === instanceId);
+              return provider?.driverKind === "codex"
+                ? [
+                    {
+                      model,
+                      supported: provider.models.some(
+                        (m) => m.slug === model && m.supportsAudioInput,
+                      ),
+                    },
+                  ]
+                : [];
+            }),
+          )
+        : null,
+    [
+      questionAttachmentTarget,
+      composerFiles,
+      multipleModelSelections,
+      selectedInstanceId,
+      selectedModel,
+      providerInstanceEntries,
+    ],
+  );
   const composerPromptInjectionState = useMemo(
     () => getComposerPromptInjectionState(prompt),
     [prompt],
@@ -7235,6 +7267,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 </ComposerCommandMenuLayer>
               )}
 
+              {audioNotice && !isComposerApprovalState && (
+                <p role="status" className="mb-2 text-xs text-warning-foreground wrap-anywhere">
+                  {audioNotice}
+                </p>
+              )}
               <div role="status" aria-atomic="true" className="sr-only">
                 {composerSuggestionsVisible && composerMenuItems.length === 0
                   ? isComposerMenuLoading

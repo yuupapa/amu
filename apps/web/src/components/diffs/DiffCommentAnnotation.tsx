@@ -112,8 +112,8 @@ export function DiffCommentAnnotation({
           }
         }}
       />
-      <div className="mt-1.5 flex items-center gap-1">
-        <span className="mr-auto text-3xs text-muted-foreground/70">⌘/Ctrl Enter to send</span>
+      <div className="mt-1.5 flex flex-wrap items-center justify-end gap-1">
+        <span className="mr-auto text-xs text-foreground">⌘/Ctrl Enter to send</span>
         <Button variant="ghost-muted" size="xs" onClick={onCancel}>
           Cancel
         </Button>

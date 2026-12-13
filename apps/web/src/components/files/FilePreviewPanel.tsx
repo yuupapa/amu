@@ -1,4 +1,3 @@
-import { Button } from "../ui/button";
 import { Spinner } from "~/components/ui/spinner";
 import {
   AuthPreviewOperateScope,
@@ -941,16 +940,12 @@ function EditableFileSurface({
               <div className="py-1">
                 {annotation.metadata.entries.map((entry) => (
                   <div key={entry.id}>
-                    {entry.kind === "draft" && (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => submitAnnotationEntry(entry.id, "引用")}
-                      >
-                        選択行をチャットに引用
-                      </Button>
-                    )}
                     <DiffCommentAnnotation
+                      secondaryAction={{
+                        label: "選択行をチャットに引用",
+                        allowEmpty: true,
+                        onAction: (text) => submitAnnotationEntry(entry.id, text || "引用"),
+                      }}
                       kind={entry.kind}
                       rangeLabel={formatFileCommentRange(entry.startLine, entry.endLine)}
                       text={entry.text}

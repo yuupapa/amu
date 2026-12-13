@@ -1372,6 +1372,31 @@ function buildVisibleTurnItems(input: {
   ]);
 }
 
+type PendingShellRequest = OrchestrationV2ThreadProjection["runtimeRequests"][number] & {
+  readonly isSecret?: true;
+};
+
+function summarizePendingRequest(
+  request: PendingShellRequest | null,
+): OrchestrationV2ThreadShell["pendingRuntimeRequest"] {
+  if (!request) return null;
+  const { id, kind, createdAt } = request;
+  if (kind !== "user_input") return { id, kind, createdAt };
+  const capability = request.responseCapability.type;
+  return {
+    id,
+    kind,
+    createdAt,
+    inputMode: request.isSecret
+      ? "required"
+      : capability === "message"
+        ? "optional"
+        : capability === "live"
+          ? "required"
+          : "unavailable",
+  };
+}
+
 /**
  * An agent waiting on a secret is waiting on the user just like a question,
  * so the shell reports it as pending user input. Secret requests have no
@@ -1380,9 +1405,10 @@ function buildVisibleTurnItems(input: {
  */
 function secretRequestAsPendingInput(
   item: OrchestrationV2TurnItem | null,
-): OrchestrationV2ThreadProjection["runtimeRequests"][number] | null {
+): PendingShellRequest | null {
   if (item?.type !== "secret_request" || item.nodeId === null) return null;
   return {
+    isSecret: true,
     id: RuntimeRequestId.make(item.id),
     nodeId: item.nodeId,
     providerTurnId: item.providerTurnId,
@@ -1497,14 +1523,7 @@ export function threadShellFromProjection(
       latestRootProviderFailure(latestRun, projection.turnItems),
       providerSession?.lastError ?? null,
     ),
-    pendingRuntimeRequest:
-      pendingRuntimeRequest === null
-        ? null
-        : {
-            id: pendingRuntimeRequest.id,
-            kind: pendingRuntimeRequest.kind,
-            createdAt: pendingRuntimeRequest.createdAt,
-          },
+    pendingRuntimeRequest: summarizePendingRequest(pendingRuntimeRequest),
     // Thread detail owns message bodies. Keeping them out of shell rows makes
     // initial hydration and streaming updates independent of transcript size.
     latestVisibleMessage: null,
@@ -1605,7 +1624,7 @@ type ShellThreadState = {
   readonly lastError: string | null;
   readonly lastErrorClass: OrchestrationV2ThreadShell["lastErrorClass"];
   readonly usageLimitResetAt: OrchestrationV2ThreadShell["usageLimitResetAt"];
-  readonly pendingRuntimeRequest: OrchestrationV2ThreadProjection["runtimeRequests"][number] | null;
+  readonly pendingRuntimeRequest: PendingShellRequest | null;
   readonly latestUserMessageAt: DateTime.Utc | null;
   readonly latestUserAuthoredMessageAt: DateTime.Utc | null;
   readonly hasActionableProposedPlan: boolean;
@@ -1762,14 +1781,7 @@ function shellFromState(input: {
     lastError: input.state.lastError,
     lastErrorClass: input.state.lastErrorClass,
     usageLimitResetAt: input.state.usageLimitResetAt,
-    pendingRuntimeRequest:
-      input.state.pendingRuntimeRequest === null
-        ? null
-        : {
-            id: input.state.pendingRuntimeRequest.id,
-            kind: input.state.pendingRuntimeRequest.kind,
-            createdAt: input.state.pendingRuntimeRequest.createdAt,
-          },
+    pendingRuntimeRequest: summarizePendingRequest(input.state.pendingRuntimeRequest),
     latestVisibleMessage: null,
     latestUserMessageAt: input.state.latestUserMessageAt,
     latestUserAuthoredMessageAt: input.state.latestUserAuthoredMessageAt,

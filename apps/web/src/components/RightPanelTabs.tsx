@@ -1,3 +1,4 @@
+import { pendingInputLabel } from "./Sidebar.logic";
 import { pullRequestHostOf, type SourceControlProviderKind } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
@@ -772,7 +773,7 @@ function SurfaceIcon({
 function sideChatTabState(shell: EnvironmentThreadShell | null) {
   if (shell === null) return null;
   if (shell.hasPendingApprovals) return "needs approval";
-  if (shell.hasPendingUserInput) return "needs input";
+  if (shell.hasPendingUserInput) return pendingInputLabel(shell.pendingInputMode);
   return threadRuntimeIsActive(shell.runtime) ? "running" : null;
 }
 

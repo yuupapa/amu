@@ -634,13 +634,26 @@ export function buildBulkUnpinContextMenuItem(input: {
   return { id: "unpin", label: `Unpin (${input.pinnedCount})` };
 }
 
+export function pendingInputLabel(mode: SidebarThreadSummary["pendingInputMode"]) {
+  switch (mode) {
+    case "required":
+      return "指示待ち";
+    case "optional":
+      return "返信は任意";
+    case "unavailable":
+      return "回答できません";
+    default:
+      return "Awaiting Input";
+  }
+}
+
 export interface ThreadStatusPill {
   label:
     | "Working"
     | "Connecting"
     | "Completed"
     | "Pending Approval"
-    | "Awaiting Input"
+    | ReturnType<typeof pendingInputLabel>
     | "Waiting"
     | "Plan Ready";
   colorClass: string;
@@ -651,6 +664,9 @@ export interface ThreadStatusPill {
 const THREAD_STATUS_PRIORITY: Record<ThreadStatusPill["label"], number> = {
   "Pending Approval": 5,
   "Awaiting Input": 4,
+  指示待ち: 4,
+  返信は任意: 1.5,
+  回答できません: 1,
   Working: 3,
   Connecting: 3,
   Waiting: 2.5,
@@ -662,6 +678,7 @@ type ThreadStatusInput = Pick<
   SidebarThreadSummary,
   | "hasActionableProposedPlan"
   | "hasPendingApprovals"
+  | "pendingInputMode"
   | "hasPendingUserInput"
   | "interactionMode"
   | "latestRun"
@@ -1188,7 +1205,7 @@ export function resolveThreadStatusPill(input: {
 
   if (thread.hasPendingUserInput) {
     return {
-      label: "Awaiting Input",
+      label: pendingInputLabel(thread.pendingInputMode),
       colorClass: "text-indigo-600 dark:text-indigo-300/90",
       dotClass: "bg-indigo-500 dark:bg-indigo-300/90",
       pulse: false,

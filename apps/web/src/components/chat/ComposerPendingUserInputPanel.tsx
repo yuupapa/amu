@@ -156,16 +156,38 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
     [activeQuestion, responseDisabled, onToggleOption],
   );
 
-  // Keyboard shortcut: number keys 1-9 select corresponding options when focus is
+  const panelRef = useRef<HTMLSpanElement>(null);
+  const chooseCustom = useCallback(() => {
+    if (autoAdvanceTimerRef.current !== null) {
+      window.clearTimeout(autoAdvanceTimerRef.current);
+      autoAdvanceTimerRef.current = null;
+    }
+    onCustomAnswer?.();
+  }, [onCustomAnswer]);
+
+  // Letter shortcuts and legacy number keys select options when focus is
   // outside editable fields. Multi-select prompts toggle options in place; single-
   // select prompts keep the existing auto-advance behavior. Collapsed prompts opt
   // out, since the numbers they refer to are not on screen.
   useEffect(() => {
     if (!activeQuestion || responseDisabled || isCollapsed) return;
     const handler = (event: globalThis.KeyboardEvent) => {
-      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (
+        event.defaultPrevented ||
+        event.repeat ||
+        event.isComposing ||
+        event.keyCode === 229 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey
+      )
+        return;
       const target = event.target;
-      if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
+      if (
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement
+      ) {
         return;
       }
       if (
@@ -174,9 +196,29 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
       ) {
         return;
       }
-      const digit = Number.parseInt(event.key, 10);
-      if (Number.isNaN(digit) || digit < 1 || digit > 9) return;
-      const optionIndex = digit - 1;
+      if (!/^[a-z1-9]$/i.test(event.key)) return;
+      const panel = panelRef.current;
+      if (!panel || !(target instanceof HTMLElement)) return;
+      const scope = panel.closest("[data-pending-question-panel]");
+      if (
+        !scope?.contains(target) &&
+        (target !== document.body ||
+          document.querySelectorAll("[data-pending-user-input-toggle]").length !== 1)
+      )
+        return;
+      const optionIndex = /[1-9]/.test(event.key)
+        ? Number(event.key) - 1
+        : event.key.toUpperCase().charCodeAt(0) - 65;
+      if (
+        optionIndex === activeQuestion.options.length &&
+        optionIndex > 0 &&
+        onCustomAnswer &&
+        activeQuestion.allowCustomAnswer !== false
+      ) {
+        event.preventDefault();
+        chooseCustom();
+        return;
+      }
       if (optionIndex >= activeQuestion.options.length) return;
       const option = activeQuestion.options[optionIndex];
       if (!option) return;
@@ -185,7 +227,14 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
     };
     document.addEventListener("keydown", handler);
     return () => document.removeEventListener("keydown", handler);
-  }, [activeQuestion, handleOptionSelection, isCollapsed, responseDisabled]);
+  }, [
+    activeQuestion,
+    handleOptionSelection,
+    isCollapsed,
+    responseDisabled,
+    chooseCustom,
+    onCustomAnswer,
+  ]);
 
   if (!activeQuestion) {
     return null;
@@ -195,6 +244,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
 
   return (
     <Collapsible
+      data-pending-question-panel=""
       open={!isCollapsed}
       onOpenChange={(open) => {
         setCollapsedQuestionId(open ? null : activeQuestion.id);
@@ -209,14 +259,16 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
       >
         <ComposerBanner.Icon />
         <ComposerBanner.Content>
-          <span role="status" className="shrink-0 font-semibold text-primary">
-            {!canRespond
-              ? "回答できません"
-              : isResponding
-                ? "回答を送信中"
-                : prompt.dismissible
-                  ? "返信は任意"
-                  : "指示待ち"}
+          <span ref={panelRef} role="status" className="shrink-0 font-semibold text-primary">
+            {disabled
+              ? "閲覧のみ"
+              : !canRespond
+                ? "回答できません"
+                : isResponding
+                  ? "回答を送信中"
+                  : prompt.dismissible
+                    ? "返信は任意"
+                    : "指示待ち"}
           </span>
           <span className="min-w-0 truncate font-medium text-muted-foreground">
             {activeQuestion.header}
@@ -241,7 +293,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
               render={<span role="button" tabIndex={0} />}
               aria-label="Dismiss question without answering"
               title="Dismiss question without answering"
-              disabled={isResponding}
+              disabled={disabled || isResponding}
               data-pending-user-input-dismiss
               onClick={(event) => {
                 event.preventDefault();
@@ -274,7 +326,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                 const isSelected =
                   isOptimisticallySelected ||
                   (!customAnswerActive && progress.selectedOptionValues.includes(optionValue));
-                const shortcutKey = index < 9 ? index + 1 : null;
+
                 const className = cn(
                   "group flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left outline-none transition-colors duration-150 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary/25",
                   isSelected
@@ -294,17 +346,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                         <span className="text-secondary-label text-2xs">{option.description}</span>
                       ) : null}
                     </div>
-                    {isSelected ? (
-                      <CheckIcon className="size-3.5 shrink-0 text-primary" />
-                    ) : shortcutKey !== null ? (
-                      <kbd
-                        className={cn(
-                          "flex size-5 shrink-0 items-center justify-center text-3xs font-medium text-muted-foreground tabular-nums",
-                        )}
-                      >
-                        {shortcutKey}
-                      </kbd>
-                    ) : null}
+                    {isSelected ? <CheckIcon className="size-3.5 shrink-0 text-primary" /> : null}
                   </>
                 );
                 return (
@@ -328,13 +370,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                     type="button"
                     disabled={responseDisabled}
                     className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-accent disabled:opacity-50"
-                    onClick={() => {
-                      if (autoAdvanceTimerRef.current !== null) {
-                        window.clearTimeout(autoAdvanceTimerRef.current);
-                        autoAdvanceTimerRef.current = null;
-                      }
-                      onCustomAnswer();
-                    }}
+                    onClick={chooseCustom}
                   >
                     <span className="font-semibold">
                       {choiceLetter(activeQuestion.options.length)}.

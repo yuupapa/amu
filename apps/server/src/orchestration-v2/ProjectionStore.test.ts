@@ -3050,6 +3050,54 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       }),
   );
 
+  it.effect(
+    "keeps required and optional question labels consistent in both shell projections",
+    () =>
+      Effect.gen(function* () {
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const suffix = "shell-input-mode";
+        const threadId = yield* addRolledBackRecoveryCandidate(suffix);
+        const runId = RunId.make(`run:${suffix}:rolled-back`);
+        const nodeId = NodeId.make(`node:${suffix}:rolled-back`);
+        const now = yield* DateTime.now;
+        for (const [responseCapability, expected] of [
+          [
+            { type: "live", providerSessionId: ProviderSessionId.make("session:input-mode") },
+            "required",
+          ],
+          [{ type: "message" }, "optional"],
+          [{ type: "not_resumable", reason: "expired" }, "unavailable"],
+        ] as const) {
+          yield* store.apply({
+            id: EventId.make(`event:input-mode:${expected}`),
+            type: "runtime-request.updated",
+            threadId,
+            runId,
+            nodeId,
+            driver,
+            occurredAt: now,
+            payload: {
+              id: RuntimeRequestId.make("request:input-mode"),
+              nodeId,
+              providerTurnId: null,
+              nativeRequestRef: null,
+              kind: "user_input",
+              status: "pending",
+              responseCapability,
+              createdAt: now,
+              resolvedAt: null,
+            },
+          });
+          const sqlShell = (yield* store.getShellSnapshot()).threads.find((t) => t.id === threadId);
+          const memoryShell = ProjectionStore.threadShellFromProjection(
+            yield* store.getThreadProjection(threadId),
+          );
+          assert.equal(sqlShell?.pendingRuntimeRequest?.inputMode, expected);
+          assert.equal(memoryShell.pendingRuntimeRequest?.inputMode, expected);
+        }
+      }),
+  );
+
   it.effect("selects the latest waiting secret only from active runs", () =>
     Effect.gen(function* () {
       const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
@@ -3109,6 +3157,8 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         const shell = yield* projectionStore.getShellSnapshot();
         const thread = shell.threads.find((candidate) => candidate.id === threadId);
         assert.isDefined(thread);
+        if (thread?.pendingRuntimeRequest)
+          assert.equal(thread.pendingRuntimeRequest.inputMode, "required");
         assert.equal(
           thread?.pendingRuntimeRequest?.id ?? null,
           status === "completed" || status === "rolled_back" ? null : "secret:b",
