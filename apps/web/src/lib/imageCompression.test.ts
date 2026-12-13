@@ -676,3 +676,19 @@ describe("snapshot coordinates after compression", () => {
     expect(resizeSnapShotSource(source)).toBe(source);
   });
 });
+
+describe("original-size attachment preference", () => {
+  it("keeps files at the limit intact and refuses oversized files without resizing", async () => {
+    const file = makeFile(64);
+    const result = await prepareImageForAttachment(file, 64, false);
+    expect(result.ok && result.file).toBe(file);
+    expect(await prepareImageForAttachment(file, 63, false)).toEqual({
+      ok: false,
+      reason: "too-large",
+    });
+    expect(await compressImageForStash(file, 10, false)).toEqual({
+      ok: false,
+      reason: "too-large",
+    });
+  });
+});

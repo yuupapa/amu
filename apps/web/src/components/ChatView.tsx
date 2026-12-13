@@ -474,6 +474,7 @@ import { ExpandedImageDialog } from "./chat/ExpandedImageDialog";
 import { PullRequestThreadDialog } from "./PullRequestThreadDialog";
 import type { AssistantCitationRequest } from "./chat/AssistantCitationSource";
 import { MessagesTimeline, type MessagesTimelineHistoryControls } from "./chat/MessagesTimeline";
+import { ActiveSubagents } from "./chat/ActiveSubagents";
 import { ProviderSubagentBar } from "./chat/ProviderSubagentBar";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
 import { resolveTimelineIsAtEnd, worktreeSetupAgentStarted } from "./chat/MessagesTimeline.logic";
@@ -12177,6 +12178,12 @@ export default function ChatView(props: ChatViewProps) {
                         : undefined
                     }
                   >
+                    {serverProjection && (
+                      <ActiveSubagents
+                        agents={serverProjection.subagents}
+                        onOpen={onOpenRelatedThread}
+                      />
+                    )}
                     {lunaAuto.statusElement}
                     {switchNotice}
                     <ComposerSurface.Shell

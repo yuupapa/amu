@@ -81,6 +81,7 @@ import {
   useTheme,
 } from "../../hooks/useTheme";
 import { resolveThemeHalf, themeSetsInterfaceFont } from "../../themePalette";
+import { useResizeImageAttachments } from "../../hooks/useResizeImageAttachments";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import {
   useScopedSettings,
@@ -1808,6 +1809,19 @@ const ADVANCED_TYPOGRAPHY_TARGET_IDS: ReadonlySet<string> = new Set([
     : []),
 ]);
 
+function ResizeImageAttachmentsRow() {
+  const [resize, setResize] = useResizeImageAttachments();
+  return (
+    <SettingsRow
+      {...searchableSetting("resize-image-attachments")}
+      description="この端末で送信上限を超える画像を縮小します。オフの場合は上限を超える画像を添付できません。HEIC は JPEG に変換します。"
+      control={
+        <Switch checked={resize} onCheckedChange={setResize} aria-label="添付画像の自動縮小" />
+      }
+    />
+  );
+}
+
 /**
  * The two-font view by default - one sans, one monospace, each cascading to
  * every surface it reaches - with an Advanced switch in the section header
@@ -2780,6 +2794,7 @@ export function GeneralSettingsPanel() {
           }
         />
 
+        <ResizeImageAttachmentsRow />
         <SettingsRow
           {...searchableSetting("composer-collapse")}
           description="Rest the composer of an existing thread into a single line when you scroll the conversation. Focus the composer or start typing to expand it again."

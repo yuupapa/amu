@@ -163,7 +163,12 @@ import {
   type ComposerBannerStackContent,
   type ComposerBannerStackItem,
 } from "./ComposerBannerStack";
-import { compressImageForStash, prepareImageForAttachment } from "../../lib/imageCompression";
+import { resizeImageAttachmentsEnabled } from "../../hooks/useResizeImageAttachments";
+import {
+  fitsOriginalStashImage,
+  compressImageForStash,
+  prepareImageForAttachment,
+} from "../../lib/imageCompression";
 import {
   fileAttachmentTooLargeMessage,
   formatAttachmentSize,
@@ -5078,6 +5083,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         ...(file.source ? { source: file.source } : {}),
       });
     }
+    const resize = resizeImageAttachmentsEnabled();
+    if (!resize && images.some((image) => !fitsOriginalStashImage(image.file))) {
+      toastManager.add({
+        type: "error",
+        title: "画像を原寸で一時保存できないため、入力欄に残しました。",
+      });
+      return;
+    }
     // A repeat ⌘S on the *same* still-unencoded snapshot would stash it
     // twice. Guard on the snapshot itself rather than a bare boolean: once
     // the composer has been cleared the user can type something genuinely
@@ -5181,7 +5194,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       const oversizedImageNames: string[] = [];
       const unreadableImageNames: string[] = [];
       for (const image of images) {
-        const result = await compressImageForStash(image.file);
+        const result = await compressImageForStash(image.file, undefined, resize);
         if (!result.ok) {
           // "too large" and "could not be read" are distinct outcomes; the
           // menu and restore toast report them separately.
@@ -6064,17 +6077,19 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       const nextImages: ComposerImageAttachment[] = [];
       let compressionError: string | null = null;
       for (const file of acceptedImages) {
-        // Images over the wire cap are downscaled to fit rather than
-        // refused; files already within it pass through byte-for-byte.
+        const resize = resizeImageAttachmentsEnabled();
         const compressed = await prepareImageForAttachment(
           file,
           PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+          resize,
         );
         if (!compressed.ok) {
           compressionError =
             compressed.reason === "unreadable"
               ? `'${file.name}' could not be read as an image.`
-              : `'${file.name}' is too large to attach, even after compression.`;
+              : !resize
+                ? `${file.name} は送信上限（${PROVIDER_SEND_TURN_MAX_IMAGE_BYTES / 1024 / 1024} MB）を超えています。設定で画像の自動縮小をオンにしてください。`
+                : `'${file.name}' is too large to attach, even after compression.`;
           continue;
         }
         const attachmentFile = compressed.file;

@@ -160,6 +160,10 @@ export function readFileAsDataUrl(file: Blob): Promise<string> {
   });
 }
 
+export function fitsOriginalStashImage(file: File) {
+  return dataUrlLength(file) <= MAX_STASH_IMAGE_DATA_URL_CHARS;
+}
+
 function dataUrlLength(blob: Blob): number {
   return (
     `data:${blob.type || "application/octet-stream"};base64,`.length + 4 * Math.ceil(blob.size / 3)
@@ -391,6 +395,7 @@ async function reencodeWithinBudget(
 export async function compressImageForStash(
   file: File,
   budgetChars: number = MAX_STASH_IMAGE_DATA_URL_CHARS,
+  resize = true,
 ): Promise<CompressStashImageResult> {
   try {
     if (dataUrlLength(file) <= budgetChars) {
@@ -404,6 +409,7 @@ export async function compressImageForStash(
         },
       };
     }
+    if (!resize) return { ok: false, reason: "too-large" };
     const reencoded = await reencodeWithinBudget(file, budgetChars);
     if (!reencoded.ok) {
       return reencoded;
@@ -435,11 +441,12 @@ export async function compressImageForStash(
 export async function compressImageToByteLimit(
   file: File,
   maxBytes: number,
-  options?: { preferredMimeType?: "image/jpeg"; sourceSizeBytes?: number },
+  options?: { resize?: boolean; preferredMimeType?: "image/jpeg"; sourceSizeBytes?: number },
 ): Promise<CompressImageFileResult> {
   if (file.size <= maxBytes) {
     return { ok: true, file, recompressed: false };
   }
+  if (options?.resize === false) return { ok: false, reason: "too-large" };
   if ((options?.sourceSizeBytes ?? file.size) > MAX_COMPRESSIBLE_SOURCE_BYTES) {
     return { ok: false, reason: "too-large" };
   }
@@ -470,9 +477,10 @@ export async function compressImageToByteLimit(
 export async function prepareImageForAttachment(
   file: File,
   maxBytes: number,
+  resize = true,
 ): Promise<CompressImageFileResult> {
   if (!isHeicImageFile(file)) {
-    return compressImageToByteLimit(file, maxBytes);
+    return compressImageToByteLimit(file, maxBytes, { resize });
   }
 
   if (file.size > MAX_COMPRESSIBLE_SOURCE_BYTES) {
@@ -498,6 +506,7 @@ export async function prepareImageForAttachment(
   const result = await compressImageToByteLimit(jpeg, maxBytes, {
     preferredMimeType: "image/jpeg",
     sourceSizeBytes: file.size,
+    resize,
   });
 
   return result.ok ? { ...result, recompressed: true } : result;

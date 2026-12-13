@@ -485,6 +485,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["composer rich text tiptap bold italic markdown styled wysiwyg"],
   },
   {
+    id: "resize-image-attachments",
+    title: "添付画像の自動縮小",
+    to: "/settings/general",
+    searchTerms: ["画像 原寸 解像度 縮小 resize image attachments"],
+  },
+  {
     id: "composer-collapse",
     title: "Collapse composer on scroll",
     to: "/settings/general",
