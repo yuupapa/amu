@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
+  fitsOriginalStashImages,
   createComposerImageThumbnail,
   compressImageForStash,
   compressImageToByteLimit,
@@ -691,4 +692,11 @@ describe("original-size attachment preference", () => {
       reason: "too-large",
     });
   });
+});
+
+it("blocks an oversized batch before clearing the composer, including base64 overhead", () => {
+  const file = makeFile(800000);
+  expect(fitsOriginalStashImages([file, file], 2700000)).toBe(true);
+  expect(fitsOriginalStashImages([file, file, file], 2700000)).toBe(false);
+  expect(fitsOriginalStashImages([makeFile(1000000)], 2700000)).toBe(false);
 });

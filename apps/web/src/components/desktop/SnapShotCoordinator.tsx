@@ -141,12 +141,17 @@ export async function deliverSnapShot(
   updateSnapShotAnimationSource(item.id, item.source);
   const capture = await bridge.readSnapShot(item.id);
   const original = dataUrlToFile(capture.dataUrl, capture.name, capture.mimeType);
+  const resize = resizeImageAttachmentsEnabled();
   const compressed = await compressImageToByteLimit(original, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, {
-    resize: resizeImageAttachmentsEnabled(),
+    resize,
   });
   if (!compressed.ok) {
     finishSnapShotAnimation(item.id);
-    throw new Error("The captured window is too large to attach.");
+    throw new Error(
+      !resize
+        ? "キャプチャが送信上限を超えています。設定で画像の自動縮小をオンにしてください。"
+        : "キャプチャを添付できません。撮影範囲を小さくしてください。",
+    );
   }
   const file = compressed.file;
   const source = resizeSnapShotSource(capture.source, compressed.imageSize);

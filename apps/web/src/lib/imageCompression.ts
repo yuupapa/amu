@@ -160,8 +160,13 @@ export function readFileAsDataUrl(file: Blob): Promise<string> {
   });
 }
 
-export function fitsOriginalStashImage(file: File) {
-  return dataUrlLength(file) <= MAX_STASH_IMAGE_DATA_URL_CHARS;
+export function fitsOriginalStashImages(files: readonly File[], totalBudget: number) {
+  let remaining = totalBudget;
+  return files.every((file) => {
+    const length = dataUrlLength(file);
+    remaining -= length;
+    return length <= MAX_STASH_IMAGE_DATA_URL_CHARS && remaining >= 0;
+  });
 }
 
 function dataUrlLength(blob: Blob): number {

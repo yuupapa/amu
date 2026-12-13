@@ -21,13 +21,21 @@ export const ActiveSubagents = memo(function ActiveSubagents({
   const active = useMemo(() => activeSubagents(agents), [agents]);
   if (!active.length) return null;
   const running = active.filter((agent) => agent.status === "running");
-  const first = running[0] ?? active[0]!;
+  const waiting = active.filter((agent) => agent.status === "waiting");
+  const pending = active.length - running.length - waiting.length;
+  const first = waiting[0] ?? running[0] ?? active[0]!;
   return (
     <details className="mx-2 mb-1 rounded-xl border border-border bg-background text-xs">
-      <summary className="cursor-pointer px-3 py-2 truncate">
-        <span className="font-medium">サブエージェント · 実行中 {running.length}</span>
-        {active.length > running.length && <span> · 待機 {active.length - running.length}</span>}
-        <span className="ms-2 text-muted-foreground">{label(first)}</span>
+      <summary className="cursor-pointer px-3 py-2">
+        <span className="font-medium">サブエージェント</span>
+        {waiting.length > 0 && (
+          <strong className="ms-2 whitespace-nowrap">応答待ち {waiting.length}</strong>
+        )}
+        {running.length > 0 && (
+          <span className="ms-2 whitespace-nowrap">実行中 {running.length}</span>
+        )}
+        {pending > 0 && <span className="ms-2 whitespace-nowrap">開始待ち {pending}</span>}
+        <span className="block truncate text-muted-foreground">{label(first)}</span>
       </summary>
       <ul className="max-h-40 overflow-y-auto border-t border-border">
         {active.map((agent) => {
@@ -35,25 +43,34 @@ export const ActiveSubagents = memo(function ActiveSubagents({
           return (
             <li key={agent.id} className="flex min-w-0 items-center gap-2 px-3 py-1.5">
               <span
-                className={agent.status === "running" ? "text-success" : "text-muted-foreground"}
+                className={
+                  agent.status === "running"
+                    ? "font-medium text-foreground"
+                    : agent.status === "waiting"
+                      ? "font-semibold"
+                      : "text-muted-foreground"
+                }
               >
                 {agent.status === "running"
                   ? "実行中"
                   : agent.status === "pending"
                     ? "開始待ち"
-                    : "待機中"}
+                    : "応答待ち"}
               </span>
-              <button
-                type="button"
-                disabled={!child}
-                className="min-w-0 flex-1 wrap-anywhere text-left enabled:cursor-pointer enabled:hover:underline"
-                onClick={() => child && onOpen(child, "primary")}
-              >
-                {label(agent)}
-              </button>
-              <span className="max-w-1/3 truncate text-muted-foreground">
-                {agent.model ?? agent.driver}
-              </span>
+              {child ? (
+                <button
+                  type="button"
+                  className="min-w-0 flex-1 wrap-anywhere text-left enabled:cursor-pointer enabled:hover:underline"
+                  onClick={() => onOpen(child, "primary")}
+                >
+                  {label(agent)}
+                </button>
+              ) : (
+                <span className="min-w-0 flex-1 wrap-anywhere">
+                  {label(agent)}（個別スレッドなし）
+                </span>
+              )}
+              <span className="max-w-1/3 truncate text-muted-foreground">{agent.model ?? ""}</span>
             </li>
           );
         })}

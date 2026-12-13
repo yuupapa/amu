@@ -1814,7 +1814,7 @@ function ResizeImageAttachmentsRow() {
   return (
     <SettingsRow
       {...searchableSetting("resize-image-attachments")}
-      description="この端末で送信上限を超える画像を縮小します。オフの場合は上限を超える画像を添付できません。HEIC は JPEG に変換します。"
+      description="オフにすると、この端末では10MBを超える画像を添付できません。一時保存の目安は1枚約975KB、合計約2MBです。HEICはJPEGに変換します。"
       control={
         <Switch checked={resize} onCheckedChange={setResize} aria-label="添付画像の自動縮小" />
       }

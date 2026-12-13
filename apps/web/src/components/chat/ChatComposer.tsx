@@ -133,6 +133,7 @@ import {
 } from "../../composerDraftStore";
 import {
   MAX_STASH_ENTRIES,
+  MAX_STASH_ENTRY_ATTACHMENT_CHARS,
   partitionStashAttachments,
   usePromptStashStore,
   type PromptStashEntry,
@@ -165,7 +166,7 @@ import {
 } from "./ComposerBannerStack";
 import { resizeImageAttachmentsEnabled } from "../../hooks/useResizeImageAttachments";
 import {
-  fitsOriginalStashImage,
+  fitsOriginalStashImages,
   compressImageForStash,
   prepareImageForAttachment,
 } from "../../lib/imageCompression";
@@ -5084,10 +5085,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       });
     }
     const resize = resizeImageAttachmentsEnabled();
-    if (!resize && images.some((image) => !fitsOriginalStashImage(image.file))) {
+    if (
+      !resize &&
+      !fitsOriginalStashImages(
+        images.map((image) => image.file),
+        MAX_STASH_ENTRY_ATTACHMENT_CHARS,
+      )
+    ) {
       toastManager.add({
         type: "error",
-        title: "画像を原寸で一時保存できないため、入力欄に残しました。",
+        title:
+          "一時保存の上限を超えたため、画像と文章を入力欄に残しました。画像を減らすか、自動縮小をオンにしてください。",
       });
       return;
     }
@@ -6086,10 +6094,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         if (!compressed.ok) {
           compressionError =
             compressed.reason === "unreadable"
-              ? `'${file.name}' could not be read as an image.`
+              ? `「${file.name}」を画像として読み込めませんでした。`
               : !resize
-                ? `${file.name} は送信上限（${PROVIDER_SEND_TURN_MAX_IMAGE_BYTES / 1024 / 1024} MB）を超えています。設定で画像の自動縮小をオンにしてください。`
-                : `'${file.name}' is too large to attach, even after compression.`;
+                ? `「${file.name}」は送信上限（${PROVIDER_SEND_TURN_MAX_IMAGE_BYTES / 1024 / 1024} MB）を超えています。設定で画像の自動縮小をオンにしてください。`
+                : `「${file.name}」は縮小しても送信上限を超えます。`;
           continue;
         }
         const attachmentFile = compressed.file;
