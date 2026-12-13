@@ -41,7 +41,7 @@ import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as FileSystem from "effect/FileSystem";
 import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp";
-import { resolveAttachmentPathById } from "../../attachmentStore.ts";
+import { resolveAttachmentPath, resolveAttachmentPathById } from "../../attachmentStore.ts";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -1625,6 +1625,7 @@ function codexReplayPreamble(input: {
   readonly prompt: string;
   /** Text the adapter should send, when it differs from what the user typed. */
   readonly sentPrompt?: string;
+  readonly attachments?: ReadonlyArray<{ type: "localAudio"; path: string }>;
 }): Array<CodexReplay.CodexAppServerReplayEntry> {
   return [
     {
@@ -1715,7 +1716,10 @@ function codexReplayPreamble(input: {
         method: "turn/start",
         params: {
           threadId: input.nativeThreadId,
-          input: [{ type: "text", text: input.sentPrompt ?? input.prompt }],
+          input: [
+            { type: "text", text: input.sentPrompt ?? input.prompt },
+            ...(input.attachments ?? []),
+          ],
           cwd: "/workspace",
           model: "gpt-5.4",
           approvalPolicy: "never",
@@ -2083,11 +2087,15 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       Effect.void,
     onRequest: (method: string, params: unknown) => Effect.Effect<void> = () => Effect.void,
     readChildMetadata?: Parameters<typeof withCodexReplayChildMetadata>[2],
+    audio?: { attachmentsDir: string; enabled: boolean },
   ) =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const idAllocator = yield* IdAllocator.IdAllocatorV2;
-      const serverConfig = yield* makeReplayServerConfig(transcript.scenario).pipe(Effect.orDie);
+      const serverConfig = {
+        ...(yield* makeReplayServerConfig(transcript.scenario).pipe(Effect.orDie)),
+        ...(audio ? { attachmentsDir: audio.attachmentsDir } : {}),
+      };
       const continuationRequests: Array<ProviderContinuationRequests.ProviderContinuationRequest> =
         [];
       const clientFactory: CodexAdapterV2.CodexAppServerClientFactoryShape = {
@@ -2125,6 +2133,19 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         instanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
         settings: DEFAULT_CODEX_SETTINGS,
         environment: {},
+        ...(audio
+          ? {
+              models: Effect.succeed([
+                {
+                  slug: CODEX_TEST_MODEL_SELECTION.model,
+                  name: "Test",
+                  isCustom: false,
+                  capabilities: null,
+                  supportsAudioInput: audio.enabled,
+                },
+              ]),
+            }
+          : {}),
         clientFactory,
         crypto: yield* Crypto.Crypto,
         fileSystem,
@@ -2199,6 +2220,111 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         firstTerminal: Deferred.await(firstTerminal),
       };
     });
+
+  const audioBudget = 50 * 1024 * 1024;
+  const mp3 = Buffer.alloc(417);
+  mp3.writeUInt32BE(0xfffb9000);
+  // The ID3v2.4 size covers the 12-byte title frame and excludes both 10-byte wrappers.
+  const taggedMp3 = Buffer.concat([
+    Buffer.from("ID3\x04\0\x10\0\0\0\x0c"),
+    Buffer.from("TIT2\0\0\0\x02\0\0\x03A"),
+    Buffer.from("3DI\x04\0\x10\0\0\0\x0c"),
+    mp3,
+  ]);
+  const webp = Buffer.from("RIFF\x26\0\0\0WEBP".padEnd(46, "\0"));
+  const ogg = Buffer.alloc(28 + 19 + 27);
+  ogg.write("OggS\0\x02");
+  ogg.set([1, 19], 26);
+  ogg.write("OpusHead", 28);
+  ogg.write("OggS", 47);
+  // A generic MP4 brand with the audio handler in moov/trak/mdia after the media.
+  const box = (type: string, data = "") =>
+    "\0\0\0" + String.fromCharCode(8 + data.length) + type + data;
+  const track = (type: string) => box("trak", box("mdia", box("hdlr", "\0".repeat(8) + type)));
+  const m4a = (tracks: string) =>
+    Buffer.from(box("ftyp", "isom\0\0\0\0") + box("mdat") + box("moov", tracks));
+  // A Void pushes Tracks past byte 127 of the unknown-sized (0xff) streaming segment.
+  const webm = (tracks: string) =>
+    Buffer.from(
+      "1a45dfa3874282847765626d18538067ffecfe" + "00".repeat(126) + "1654ae6b" + tracks,
+      "hex",
+    );
+  it.effect.each([
+    { name: "mislabeled.wav", bytes: webp, wavSize: audioBudget, native: 1 },
+    { name: "over-budget.mp3", bytes: mp3, wavSize: audioBudget, native: 0 },
+    { name: "music.MP3", bytes: mp3, wavSize: 46, native: 0, noAudio: true },
+    { name: "footer.mp3", bytes: taggedMp3, wavSize: 46, native: 2 },
+    { name: "chapters.m4a", bytes: m4a(track("soun") + track("text")), wavSize: 46, native: 2 },
+    { name: "video.m4a", bytes: m4a(track("soun") + track("vide")), wavSize: 46, native: 1 },
+    { name: "voice.ogg", bytes: ogg, wavSize: 46, native: 2 },
+    { name: "recording.webm", bytes: webm("85ae83838102"), wavSize: 46, native: 2 },
+    { name: "video.webm", bytes: webm("8aae83838102ae83838101"), wavSize: 46, native: 1 },
+  ])(
+    "sends $native native audio items for a WAV and $name",
+    ({ name, bytes, wavSize, native, noAudio }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const attachmentsDir = yield* fs.makeTempDirectoryScoped();
+        const wav = {
+          type: "file",
+          id: "voice",
+          name: "note.WAV",
+          mimeType: "application/octet-stream",
+          sizeBytes: wavSize,
+        } as const;
+        const file = {
+          ...wav,
+          id: "other",
+          name,
+          sizeBytes: bytes.length,
+        };
+        const path = resolveAttachmentPath({ attachmentsDir, attachment: wav })!;
+        const other = resolveAttachmentPath({ attachmentsDir, attachment: file })!;
+        // Mono 16-bit PCM. Extend the file with silence without allocating 50 MiB.
+        const header = Buffer.from(
+          "524946460000000057415645666d74201000000001000100803e0000007d0000020010006461746100000000",
+          "hex",
+        );
+        header.writeUInt32LE(wavSize - 8, 4);
+        header.writeUInt32LE(wavSize - 44, 40);
+        yield* fs.writeFile(path, header);
+        yield* fs.truncate(path, wavSize);
+        yield* fs.writeFile(other, bytes);
+        const harness = yield* makeCodexReplayHarness(
+          makeCodexReplayTranscript({
+            scenario: "codex-wav",
+            entries: codexReplayPreamble({
+              nativeThreadId: "wav-thread",
+              nativeTurnId: "wav-turn",
+              prompt: `[Attached file "note.WAV" is saved at: ${path}]\n\n[Attached file "${file.name}" is saved at: ${other}]`,
+              attachments: [path, other]
+                .slice(0, native)
+                .map((path) => ({ type: "localAudio", path })),
+            }),
+          }),
+          undefined,
+          undefined,
+          undefined,
+          { attachmentsDir, enabled: !noAudio },
+        );
+        const turn = makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("wav-attempt"),
+          text: "",
+        });
+        yield* harness.runtime.startTurn({
+          ...turn,
+          message: { ...turn.message, attachments: [wav, file] },
+        });
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer, NodeServices.layer),
+        ),
+      ),
+  );
 
   it.effect.each(["supported", "unsupported", "invalid"] as const)(
     "delivers native history with %s app-server protocol",

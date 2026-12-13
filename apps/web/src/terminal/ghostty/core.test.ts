@@ -77,6 +77,14 @@ describe("GhosttyTerminalCore snapshots", () => {
     return core;
   }
 
+  it("keeps wrapped rows separate for terminal search but not copy", async () => {
+    const core = await createCore();
+    core.write("123456789012日本語");
+    core.selectAll();
+    expect(core.selectionText({ unwrap: false })).toContain("123456789012\n日本語");
+    expect(core.selectionText()).toContain("123456789012日本語");
+  });
+
   function createSession(history: string) {
     return applyTerminalAttachStreamEvent(nextTerminalAttachSeedState(), {
       type: "snapshot",

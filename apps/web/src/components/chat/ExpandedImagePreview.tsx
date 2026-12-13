@@ -1,3 +1,5 @@
+import type { ImageAnnotationTarget } from "./ImageAnnotationOverlay";
+import { isHeicImageFile } from "../../lib/imageCompression";
 import type { SnapShotSource } from "@t3tools/contracts";
 
 import type { ComposerFileAttachment } from "../../composerDraftStore";
@@ -24,6 +26,7 @@ export interface ExpandedImageItem {
   src: string | null;
   name: string;
   type?: "video";
+  edit?: ImageAnnotationTarget;
   source?: SnapShotSource;
   autoPlay?: boolean;
   /** Authored remote destination to open when embedding fails, never a generated asset URL. */
@@ -168,6 +171,7 @@ export function attachVideoThumbnail(video: HTMLVideoElement, file: File): () =>
 export function buildExpandedImagePreview(
   images: ReadonlyArray<ChatImageAttachment | ComposerFileAttachment>,
   selectedImageId: string,
+  saveEdit?: (id: string, file: File) => Promise<boolean>,
 ): ExpandedImagePreview | null {
   const selected = images.find((image) => image.id === selectedImageId);
   if (selected?.type === "file" && selected.file && isVideoAttachment(selected)) {
@@ -178,7 +182,7 @@ export function buildExpandedImagePreview(
   }
   const previewableImages = images.flatMap((image) =>
     image.type === "image" && image.previewUrl
-      ? [{ id: image.id, src: image.previewUrl, name: image.name, source: image.source }]
+      ? [{ image, id: image.id, src: image.previewUrl, name: image.name, source: image.source }]
       : [],
   );
   if (previewableImages.length === 0) {
@@ -191,6 +195,19 @@ export function buildExpandedImagePreview(
   return {
     images: previewableImages.map((image) => ({
       src: image.src,
+      ...(saveEdit &&
+      "file" in image.image &&
+      image.image.file instanceof File &&
+      !isHeicImageFile(image.image.file)
+        ? {
+            edit: {
+              file: image.image.file,
+              name: image.name,
+              mimeType: image.image.mimeType,
+              save: async (file: File) => await saveEdit(image.id, file),
+            },
+          }
+        : {}),
       name: image.name,
       ...(image.source?.kind === "snap-shot" ? { source: image.source } : {}),
     })),

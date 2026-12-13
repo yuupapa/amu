@@ -222,6 +222,9 @@ export const CodexDriver: ProviderDriver<CodexSettings, CodexDriverEnv, Path.Pat
           config,
         },
         {
+          models: Effect.suspend(() =>
+            snapshot.getSnapshot.pipe(Effect.map((value) => value.models)),
+          ),
           onUsageLimits: (update) => snapshot.applyUsageLimits(update),
           // Amu: keeps Amu's threads in one folder of the Codex app.
           threadSectionName: "Amu",

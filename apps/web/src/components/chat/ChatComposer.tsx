@@ -1,3 +1,4 @@
+import { Menu, MenuTrigger, MenuPopup, MenuItem } from "../ui/menu";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
 import { useComposerTypingGuard } from "./useComposerTypingGuard";
 import {
@@ -1907,6 +1908,19 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         )
       : null;
   const attachmentDraftTarget = questionAttachmentTarget ?? composerDraftTarget;
+  const saveImageEdit = async (id: string, file: File) => {
+    const prepared = await prepareImageForAttachment(
+      file,
+      PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+      resizeImageAttachmentsEnabled(),
+    );
+    if (!prepared.ok) return false;
+    const store = useComposerDraftStore.getState();
+    if (!store.getComposerDraft(attachmentDraftTarget)?.images.some((image) => image.id === id))
+      return false;
+    releaseAttachmentUpload(id);
+    return store.replaceImageFile(attachmentDraftTarget, id, prepared.file);
+  };
   const attachmentDraft = useComposerThreadDraft(attachmentDraftTarget);
   const attachmentTargetKey = composerTargetKey(attachmentDraftTarget);
   // An import that finishes after a draft change must compare against the draft open *now*, not
@@ -1968,7 +1982,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     () => ({
       environmentId,
       expandImage: (imageId: string) => {
-        const preview = buildExpandedImagePreview(composerImages, imageId);
+        const preview = buildExpandedImagePreview(composerImages, imageId, saveImageEdit);
         if (preview) onExpandImage(preview);
       },
       openFile: setPreviewFileId,
@@ -2524,6 +2538,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     names: new Set(),
   });
   const attachmentInputRef = useRef<HTMLInputElement>(null);
+  const [localDisabled] = useState(isLocalEnvironmentDisabled);
+  const pickFolder = window.desktopBridge?.pickFolder;
+  const canPickFolder =
+    !!pickFolder &&
+    !questionAttachmentTarget &&
+    folderDropTarget({
+      localEnvironmentDisabled: localDisabled,
+      environmentId,
+      primaryEnvironmentId,
+    }) === "local";
   const composerFormRef = useRef<HTMLFormElement>(null);
   const composerSurfaceRef = useRef<HTMLDivElement>(null);
   const providerInputRejectedRef = useRef(false);
@@ -5394,7 +5418,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             aria-label={`Preview ${image.name}`}
             onPointerDown={(event) => event.preventDefault()}
             onClick={() => {
-              const preview = buildExpandedImagePreview(composerImages, image.id);
+              const preview = buildExpandedImagePreview(composerImages, image.id, saveImageEdit);
               if (preview) onExpandImage(preview);
             }}
           >
@@ -6178,6 +6202,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     return true;
   };
 
+  const pickComposerFolder = async () => {
+    if (!canPickFolder || !pickFolder) return;
+    const key = attachmentTargetKeyRef.current;
+    const path = await pickFolder(gitCwd ? { initialPath: gitCwd } : undefined).catch(() => {
+      toastManager.add({ type: "error", title: "フォルダを開けませんでした。" });
+      return null;
+    });
+    if (!path || attachmentTargetKeyRef.current !== key) return;
+    insertComposerTextAtEnd(serializeComposerFileLink(path) + " ", { ensureLeadingBoundary: true });
+    focusComposer();
+  };
   const removeComposerImage = (imageId: string) => {
     const image = composerImagesRef.current.find((candidate) => candidate.id === imageId);
     const referenced = collectInlineContextIds(promptRef.current).includes(
@@ -7310,6 +7345,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                                   const preview = buildExpandedImagePreview(
                                     composerImages,
                                     image.id,
+                                    saveImageEdit,
                                   );
                                   if (!preview) return;
                                   onExpandImage(preview);
@@ -7800,23 +7836,48 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                           });
                         }}
                       />
-                      <Tooltip>
-                        <TooltipTrigger
-                          render={
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon-sm"
-                              onPointerDown={(event) => event.preventDefault()}
-                              onClick={() => attachmentInputRef.current?.click()}
-                              aria-label="Attach files"
-                            />
-                          }
-                        >
-                          <PaperclipIcon />
-                        </TooltipTrigger>
-                        <TooltipPopup>Attach files</TooltipPopup>
-                      </Tooltip>
+                      {canPickFolder ? (
+                        <Menu>
+                          <MenuTrigger
+                            render={
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon-sm"
+                                aria-label="ファイルまたはフォルダを添付"
+                              />
+                            }
+                          >
+                            <PaperclipIcon />
+                          </MenuTrigger>
+                          <MenuPopup align="start" {...composerFloatingLayerProps}>
+                            <MenuItem onClick={() => attachmentInputRef.current?.click()}>
+                              ファイルを添付
+                            </MenuItem>
+                            <MenuItem onClick={() => void pickComposerFolder()}>
+                              フォルダを参照
+                            </MenuItem>
+                          </MenuPopup>
+                        </Menu>
+                      ) : (
+                        <Tooltip>
+                          <TooltipTrigger
+                            render={
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon-sm"
+                                onPointerDown={(event) => event.preventDefault()}
+                                onClick={() => attachmentInputRef.current?.click()}
+                                aria-label="Attach files"
+                              />
+                            }
+                          >
+                            <PaperclipIcon />
+                          </TooltipTrigger>
+                          <TooltipPopup>Attach files</TooltipPopup>
+                        </Tooltip>
+                      )}
                     </>
                   ) : null}
                   <ComposerFooterPrimaryActions

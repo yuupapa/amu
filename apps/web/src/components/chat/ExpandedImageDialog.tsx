@@ -1,3 +1,4 @@
+import { ImageAnnotationOverlay } from "./ImageAnnotationOverlay";
 import {
   memo,
   useCallback,
@@ -73,6 +74,20 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
   preview,
   onClose,
 }: ExpandedImageDialogProps) {
+  const [editing, setEditing] = useState(false);
+  const [editStatus, setEditStatus] = useState({ dirty: false, saving: false });
+  const exitEdit = useCallback(() => {
+    setEditing(false);
+    setEditStatus({ dirty: false, saving: false });
+  }, []);
+  const close = useCallback(() => {
+    if (!editing) {
+      onClose();
+      return;
+    }
+    if (!editStatus.saving && (!editStatus.dirty || window.confirm("書き込みを破棄しますか？")))
+      exitEdit();
+  }, [editing, editStatus, onClose, exitEdit]);
   const [imageOffset, setImageOffset] = useState(0);
   const [failedImageSrc, setFailedImageSrc] = useState<string | null>(null);
   const [accessibilityDetailsSrc, setAccessibilityDetailsSrc] = useState<string | null>(null);
@@ -122,7 +137,12 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
   }, []);
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.defaultPrevented || isContextMenuOpen() || event.target instanceof HTMLVideoElement)
+    if (
+      editing ||
+      event.defaultPrevented ||
+      isContextMenuOpen() ||
+      event.target instanceof HTMLVideoElement
+    )
       return;
     if (zoomableImageRef.current?.pan(event.key)) {
       event.preventDefault();
@@ -144,14 +164,19 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
 
   useEffect(() => {
     const onEscape = (event: globalThis.KeyboardEvent) => {
-      if (event.key !== "Escape" || isContextMenuOpen()) return;
+      if (
+        (editing && event.target instanceof HTMLInputElement) ||
+        event.key !== "Escape" ||
+        isContextMenuOpen()
+      )
+        return;
       event.preventDefault();
       event.stopPropagation();
-      onClose();
+      close();
     };
     window.addEventListener("keydown", onEscape, { capture: true });
     return () => window.removeEventListener("keydown", onEscape, { capture: true });
-  }, [onClose]);
+  }, [close, editing]);
 
   if (!item) return null;
   const mediaLabel = item.type === "video" ? "video" : "image";
@@ -172,7 +197,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open) onClose();
+        if (!open) close();
       }}
     >
       <DialogPopup
@@ -185,11 +210,11 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
         initialFocus={closeButtonRef}
         finalFocus={() => returnFocusTarget}
         onClick={(event) => {
-          if (event.target === event.currentTarget) onClose();
+          if (event.target === event.currentTarget && !editing) close();
         }}
       >
         <DialogTitle className="sr-only">Expanded {mediaLabel} preview</DialogTitle>
-        {preview.images.length > 1 && (
+        {!editing && preview.images.length > 1 && (
           <Button
             type="button"
             size="icon"
@@ -209,7 +234,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
               size="icon-xs"
               variant="media-close"
               className="absolute right-0 -top-10 z-20"
-              onClick={onClose}
+              onClick={close}
               aria-label={`Close ${mediaLabel} preview`}
             >
               <XIcon />
@@ -234,6 +259,16 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
               </ExpandedMediaFailure>
             ) : (
               <ZoomableImage
+                overlay={
+                  editing && item.edit ? (
+                    <ImageAnnotationOverlay
+                      target={item.edit}
+                      onStatusChange={setEditStatus}
+                      onSaved={onClose}
+                      onExit={exitEdit}
+                    />
+                  ) : null
+                }
                 ref={zoomableImageRef}
                 key={`${index}:${item.src}`}
                 src={item.src}
@@ -246,7 +281,16 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                 {item.name}
                 {preview.images.length > 1 ? ` (${index + 1}/${preview.images.length})` : ""}
               </span>
-              {accessibilityDetails && item.source ? (
+              {item.edit && failedImageSrc !== item.src && !showingAccessibilityDetails ? (
+                <Button
+                  size="sm"
+                  variant="overlay"
+                  onClick={() => (editing ? close() : setEditing(true))}
+                >
+                  {editing ? "キャンセル" : "書き込む"}
+                </Button>
+              ) : null}
+              {editing ? null : accessibilityDetails && item.source ? (
                 <Tooltip>
                   <TooltipTrigger
                     render={
@@ -275,7 +319,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
             </div>
           </div>
         </MediaActions>
-        {preview.images.length > 1 && (
+        {!editing && preview.images.length > 1 && (
           <Button
             type="button"
             size="icon"

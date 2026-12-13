@@ -1,3 +1,4 @@
+import { Button } from "../ui/button";
 import { Spinner } from "~/components/ui/spinner";
 import {
   AuthPreviewOperateScope,
@@ -796,7 +797,7 @@ function EditableFileSurface({
             startLine: entry.startLine,
             endLine: entry.endLine,
             text,
-            contents,
+            contents: editedContents ?? contents,
           }),
         );
       }
@@ -817,6 +818,7 @@ function EditableFileSurface({
       addReviewComment,
       composerDraftTarget,
       contents,
+      editedContents,
       lineAnnotations,
       relativePath,
       setSelectedRange,
@@ -938,15 +940,25 @@ function EditableFileSurface({
             renderAnnotation={(annotation) => (
               <div className="py-1">
                 {annotation.metadata.entries.map((entry) => (
-                  <DiffCommentAnnotation
-                    key={entry.id}
-                    kind={entry.kind}
-                    rangeLabel={formatFileCommentRange(entry.startLine, entry.endLine)}
-                    text={entry.text}
-                    onCancel={() => removeAnnotationEntry(entry.id)}
-                    onComment={(text) => submitAnnotationEntry(entry.id, text)}
-                    onDelete={() => removeAnnotationEntry(entry.id)}
-                  />
+                  <div key={entry.id}>
+                    {entry.kind === "draft" && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => submitAnnotationEntry(entry.id, "引用")}
+                      >
+                        選択行をチャットに引用
+                      </Button>
+                    )}
+                    <DiffCommentAnnotation
+                      kind={entry.kind}
+                      rangeLabel={formatFileCommentRange(entry.startLine, entry.endLine)}
+                      text={entry.text}
+                      onCancel={() => removeAnnotationEntry(entry.id)}
+                      onComment={(text) => submitAnnotationEntry(entry.id, text)}
+                      onDelete={() => removeAnnotationEntry(entry.id)}
+                    />
+                  </div>
                 ))}
               </div>
             )}
@@ -1453,6 +1465,19 @@ export default function FilePreviewPanel({
               />
             ) : file.data.truncated || isHostFile || !canWriteFiles ? (
               <SourceFilePreview
+                key={relativePath}
+                onQuote={(range, contents) =>
+                  useComposerDraftStore.getState().addReviewComment(
+                    composerDraftTarget,
+                    buildFileReviewComment({
+                      id: nextFileCommentId(),
+                      filePath: relativePath,
+                      ...normalizeFileCommentRange(range),
+                      text: "引用",
+                      contents,
+                    }),
+                  )
+                }
                 name={relativePath}
                 text={file.data.contents}
                 cacheKey={projectFileCacheKey(cwd, relativePath, file.data.contents)}

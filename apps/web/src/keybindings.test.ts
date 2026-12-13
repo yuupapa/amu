@@ -20,6 +20,7 @@ import {
   modelPickerJumpIndexFromCommand,
   isOpenFavoriteEditorShortcut,
   isTerminalClearShortcut,
+  isTerminalFindShortcut,
   isTerminalCloseShortcut,
   isTerminalNewShortcut,
   isTerminalSplitShortcut,
@@ -1689,4 +1690,15 @@ describe("Usage shortcuts", () => {
       }),
     );
   });
+});
+
+it("uses terminal find shortcuts without taking Ctrl+F from the shell", () => {
+  assert.isTrue(isTerminalFindShortcut(event({ key: "f", metaKey: true }), "MacIntel"));
+  assert.isTrue(
+    isTerminalFindShortcut(event({ key: "F", ctrlKey: true, shiftKey: true }), "Linux"),
+  );
+  assert.isFalse(isTerminalFindShortcut(event({ key: "f", ctrlKey: true }), "Linux"));
+  assert.isFalse(
+    isTerminalFindShortcut(event({ key: "f", metaKey: true, type: "keyup" }), "MacIntel"),
+  );
 });

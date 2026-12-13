@@ -89,7 +89,13 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import { resolveAttachmentPath, resolveAttachmentPathById } from "../../attachmentStore.ts";
+import { codexAudioExtensions, isCodexAudio } from "../../provider/CodexAudio.ts";
+import type { ServerProviderModel } from "@t3tools/contracts";
+import {
+  attachmentFileExtension,
+  resolveAttachmentPath,
+  resolveAttachmentPathById,
+} from "../../attachmentStore.ts";
 import { getCodexServiceTierOptionValue } from "../../codexModelOptions.ts";
 import { ServerConfig } from "../../config.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
@@ -1635,7 +1641,10 @@ export type CodexAdapterV2DriverEnv =
 
 export const createCodexAdapterV2 = (
   { instanceId, environment, enabled, config }: ProviderAdapterDriverCreateInput<CodexSettings>,
-  hooks: Pick<CodexAdapterV2Options, "onUsageLimits" | "resolveRuntime" | "threadSectionName"> = {},
+  hooks: Pick<
+    CodexAdapterV2Options,
+    "models" | "onUsageLimits" | "resolveRuntime" | "threadSectionName"
+  > = {},
 ) =>
   Effect.gen(function* () {
     const clientFactory = yield* CodexAppServerClientFactory;
@@ -1722,6 +1731,7 @@ const layer: Layer.Layer<
 );
 
 export interface CodexAdapterV2Options {
+  readonly models?: Effect.Effect<ReadonlyArray<ServerProviderModel>>;
   readonly instanceId: ProviderInstanceId;
   readonly settings: CodexSettings;
   readonly environment: NodeJS.ProcessEnv;
@@ -3337,12 +3347,24 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             } satisfies CodexSchema.V2TurnStartParams__UserInput;
           });
 
+        // A queued message can outlive the original file size.
+        const nativeAudioBytes = Effect.fn("CodexAdapterV2.nativeAudioBytes")(
+          function* (path: string, extension: string) {
+            const file = yield* fileSystem.open(path);
+            const size = Number((yield* file.stat).size);
+            return (yield* isCodexAudio(file, extension, size)) ? size : 0;
+          },
+          Effect.scoped,
+          Effect.orElseSucceed(() => 0),
+        );
+
         const toCodexInput = (
           turnInput: Pick<
             | ProviderAdapter.ProviderAdapterV2TurnInput
             | ProviderAdapter.ProviderAdapterV2SteerInput,
             "message"
           >,
+          model: string,
         ) =>
           Effect.gen(function* () {
             const inputItems: Array<CodexSchema.V2TurnStartParams__UserInput> = [];
@@ -3358,12 +3380,36 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 text,
               });
             }
-            const attachmentItems = yield* Effect.forEach(
-              turnInput.message.attachments.filter(isProviderNativeImageAttachment),
-              resolveCodexAttachment,
-              { concurrency: 1 },
-            );
-            inputItems.push(...attachmentItems);
+            let sendAudio: boolean | undefined;
+            let audioBytes = 0;
+            for (const attachment of turnInput.message.attachments) {
+              if (isProviderNativeImageAttachment(attachment)) {
+                inputItems.push(yield* resolveCodexAttachment(attachment));
+                continue;
+              }
+              if (attachment.type !== "file") continue;
+              const extension = attachmentFileExtension(attachment.name);
+              if (!codexAudioExtensions.has(extension)) continue;
+              sendAudio ??=
+                adapterOptions.models !== undefined &&
+                (yield* adapterOptions.models).some(
+                  (candidate) => candidate.slug === model && candidate.supportsAudioInput,
+                );
+              if (!sendAudio) continue;
+              const path = resolveAttachmentPath({
+                attachmentsDir: serverConfig.attachmentsDir,
+                attachment,
+              });
+              if (path === null) continue;
+              const size = yield* nativeAudioBytes(path, extension);
+              if (size === 0) continue;
+              audioBytes += size;
+              inputItems.push({ type: "localAudio", path });
+            }
+            // Codex limits each local audio file to 50 MiB. Bound each request to that budget.
+            if (audioBytes > 50 * 1024 * 1024) {
+              return inputItems.filter((item) => item.type !== "localAudio");
+            }
             if (inputItems.length === 0) {
               return yield* toProtocolError("Turn requires non-empty text or attachments.");
             }
@@ -6580,10 +6626,13 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               yield* startNativeTurn(
                 turnInput,
                 command.type === "set"
-                  ? yield* toCodexInput({
-                      ...turnInput,
-                      message: { ...turnInput.message, text: command.objective },
-                    })
+                  ? yield* toCodexInput(
+                      {
+                        ...turnInput,
+                        message: { ...turnInput.message, text: command.objective },
+                      },
+                      turnInput.modelSelection.model,
+                    )
                   : [],
               );
               if (activation.stopped) return;
@@ -6910,7 +6959,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               yield* startNativeTurn(
                 turnInput,
                 turnInput.restartContinuationOfRunId === undefined
-                  ? yield* toCodexInput(turnInput)
+                  ? yield* toCodexInput(turnInput, turnInput.modelSelection.model)
                   : [],
               );
             }).pipe(
@@ -6945,7 +6994,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 );
               }
 
-              const codexInput = yield* toCodexInput(turnInput);
+              const codexInput = yield* toCodexInput(
+                turnInput,
+                activeTurn.input.modelSelection.model,
+              );
               yield* client.request("turn/steer", {
                 expectedTurnId: activeTurn.nativeTurnId,
                 input: codexInput,
