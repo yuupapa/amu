@@ -331,7 +331,7 @@ interface TimelineRowSharedState {
   runs: ReadonlyArray<HandoffTimelineRun>;
   activeThreadEnvironmentId: EnvironmentId;
   onRevertToTurnCount: (targetTurnCount: number, messageId: MessageId) => void;
-  replyTarget: { id: string; choose: (choice: string | null) => void } | null;
+  replyTarget: { id: string; onSend: (choice: string) => void; onCustom: () => void } | null;
   onUseArtifactTemplate: (template: CodexArtifactTemplate) => void;
   /** Sends text an MCP App asked to post, after the user approved it. */
   onSendAppMessage: ((text: string) => Promise<void>) | undefined;
@@ -2819,7 +2819,11 @@ function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "mess
             />
           </AssistantCitationSource>
           {choices && target && (
-            <ReplyChoiceButtons options={choices.options} onChoose={target.choose} />
+            <ReplyChoiceButtons
+              options={choices.options}
+              onSend={target.onSend}
+              onCustom={target.onCustom}
+            />
           )}
         </div>
         <AssistantChangedFilesSection

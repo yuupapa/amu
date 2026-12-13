@@ -7786,9 +7786,8 @@ export default function ChatView(props: ChatViewProps) {
     onOpenRelatedThread,
   ]);
 
-  // Commands such as /compact and /goal clear run as their own turn. The draft
-  // and its attachments stay local.
-  const sendStandaloneCommand = useCallback(
+  // Commands and reply choices send only their own text, leaving the draft and attachments intact.
+  const sendStandaloneMessage = useCallback(
     async (text: string, failureMessage: string) => {
       if (!activeThread || !clientSettingsHydrated || sendInFlightRef.current) return;
       const context = composerRef.current?.getSendContext();
@@ -7893,7 +7892,7 @@ export default function ChatView(props: ChatViewProps) {
             <Button
               size="xs"
               variant="ghost"
-              onClick={() => void sendStandaloneCommand("/goal resume", "Failed to resume goal.")}
+              onClick={() => void sendStandaloneMessage("/goal resume", "Failed to resume goal.")}
             >
               Resume
             </Button>
@@ -7901,14 +7900,14 @@ export default function ChatView(props: ChatViewProps) {
           <Button
             size="xs"
             variant="ghost"
-            onClick={() => void sendStandaloneCommand("/goal clear", "Failed to clear goal.")}
+            onClick={() => void sendStandaloneMessage("/goal clear", "Failed to clear goal.")}
           >
             Clear
           </Button>
         </>
       ),
     };
-  }, [activeGoal, activeThread, isWorking, sendStandaloneCommand]);
+  }, [activeGoal, activeThread, isWorking, sendStandaloneMessage]);
 
   const backgroundWorkBannerItem = useMemo<ComposerBannerStackItem | null>(() => {
     const presentation = presentPendingBackgroundWork(activeBackgroundTasks);
@@ -9048,7 +9047,7 @@ export default function ChatView(props: ChatViewProps) {
   );
   const onCompactContext = () => {
     if (compactDisabled) return;
-    void sendStandaloneCommand("/compact", "Failed to compact context.");
+    void sendStandaloneMessage("/compact", "Failed to compact context.");
   };
 
   const onResume = async () => {
@@ -11516,6 +11515,18 @@ export default function ChatView(props: ChatViewProps) {
     lastMessage?.role === "assistant" &&
     !lastMessage.streaming &&
     lastMessage.text.includes("自由入力") &&
+    isServerThread &&
+    clientSettingsHydrated &&
+    !isConnecting &&
+    !activeEnvironmentUnavailable &&
+    !isEnvironmentChanging &&
+    !threadDetailLoading &&
+    !isRevertingCheckpoint &&
+    !feedbackUploading &&
+    !worktreeSetupBlocksSend &&
+    !projectCloneSendBlockReason &&
+    !isResuming &&
+    !lunaAuto.judging &&
     !paintOnlyDisplayedTimeline &&
     canOperateThread &&
     composerMounted &&
@@ -11532,14 +11543,20 @@ export default function ChatView(props: ChatViewProps) {
       replyId
         ? {
             id: replyId,
-            choose: (choice: string | null) => {
-              if (choice)
-                composerRef.current?.insertTextAtEnd(choice, { ensureLeadingBoundary: true });
-              else composerRef.current?.focusAtEnd();
+            onCustom: focusComposer,
+            onSend: (choice: string) => {
+              const composer = composerRef.current;
+              if (!composer?.getSendContext().providerAvailable) {
+                toastManager.add({ type: "warning", title: "利用できるモデルを選んでください。" });
+                return;
+              }
+              if (composer.validateProviderInput(choice)) {
+                void sendStandaloneMessage(choice, "選択した回答を送信できませんでした。");
+              }
             },
           }
         : null,
-    [replyId, composerRef],
+    [replyId, composerRef, focusComposer, sendStandaloneMessage],
   );
   const pendingSidebarFileDrops = useSidebarPendingFileDropStore((state) => state.pending);
   const consumePendingFileDrop = useSidebarPendingFileDropStore(
