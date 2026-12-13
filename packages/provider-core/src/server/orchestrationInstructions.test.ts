@@ -84,6 +84,8 @@ describe("T3 orchestration provider instructions", () => {
       state: { interactionMode: "default", hasT3Mcp: false },
     });
     assert.include(withoutMcp, "T3 Code interaction mode: Default");
+    assert.include(withoutMcp, "指示待ち");
+    assert.include(withoutMcp, "次の提案（返信は任意）");
     assert.notInclude(withoutMcp, "T3 Code collaborative browser");
     assert.notInclude(withoutMcp, "T3 Code orchestration");
   });

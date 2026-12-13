@@ -6991,6 +6991,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   </ComposerBanner.Row>
                 ) : !isComposerCollapsedMobile && pendingUserInputs.length > 0 ? (
                   <ComposerPendingUserInputPanel
+                    onCustomAnswer={
+                      isComposerCollapsedMobile ? expandMobileComposer : () => focusComposer()
+                    }
                     pendingUserInputs={pendingUserInputs}
                     disabled={!canOperateThread}
                     respondingRequestIds={
@@ -7012,6 +7015,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 ) : isComposerCollapsedMobile && pendingUserInputs.length > 0 ? (
                   <div data-chat-composer-collapsed-controls="true">
                     <ComposerPendingUserInputPanel
+                      onCustomAnswer={
+                        isComposerCollapsedMobile ? expandMobileComposer : () => focusComposer()
+                      }
                       pendingUserInputs={pendingUserInputs}
                       disabled={!canOperateThread}
                       respondingRequestIds={

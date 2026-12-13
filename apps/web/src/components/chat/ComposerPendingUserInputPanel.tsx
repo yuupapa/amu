@@ -10,6 +10,11 @@ import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collaps
 import { cn } from "~/lib/utils";
 import { ComposerBanner } from "./ComposerBanner";
 
+function choiceLetter(index: number): string {
+  const prefix = index < 26 ? "" : choiceLetter(Math.floor(index / 26) - 1);
+  return prefix + String.fromCharCode(65 + (index % 26));
+}
+
 interface PendingUserInputPanelProps {
   pendingUserInputs: PendingUserInput[];
   disabled?: boolean;
@@ -18,6 +23,7 @@ interface PendingUserInputPanelProps {
   questionIndex: number;
   onToggleOption: (questionId: string, optionValue: string) => void;
   onAdvance: () => void;
+  onCustomAnswer?: (() => void) | undefined;
   onDismiss: (requestId: RuntimeRequestId) => void;
 }
 
@@ -29,6 +35,7 @@ export const ComposerPendingUserInputPanel = memo(function ComposerPendingUserIn
   questionIndex,
   onToggleOption,
   onAdvance,
+  onCustomAnswer,
   onDismiss,
 }: PendingUserInputPanelProps) {
   if (pendingUserInputs.length === 0) return null;
@@ -45,6 +52,7 @@ export const ComposerPendingUserInputPanel = memo(function ComposerPendingUserIn
       questionIndex={questionIndex}
       onToggleOption={onToggleOption}
       onAdvance={onAdvance}
+      onCustomAnswer={onCustomAnswer}
       onDismiss={onDismiss}
     />
   );
@@ -58,6 +66,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   questionIndex,
   onToggleOption,
   onAdvance,
+  onCustomAnswer,
   onDismiss,
 }: {
   prompt: PendingUserInput;
@@ -67,6 +76,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   questionIndex: number;
   onToggleOption: (questionId: string, optionValue: string) => void;
   onAdvance: () => void;
+  onCustomAnswer?: (() => void) | undefined;
   onDismiss: (requestId: RuntimeRequestId) => void;
 }) {
   // Message-mode requests remain answerable after their provider turn ends.
@@ -122,13 +132,13 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
         autoAdvanceTimerRef.current = null;
       }
     };
-    if (disabled || activeQuestion?.id === undefined) clearAutoAdvance();
+    if (responseDisabled || activeQuestion?.id === undefined) clearAutoAdvance();
     return clearAutoAdvance;
-  }, [activeQuestion?.id, disabled]);
+  }, [activeQuestion?.id, responseDisabled]);
 
   const handleOptionSelection = useCallback(
     (questionId: string, optionValue: string) => {
-      if (disabled || isResponding) return;
+      if (responseDisabled) return;
       if (activeQuestion?.multiSelect) {
         onToggleOption(questionId, optionValue);
         return;
@@ -143,7 +153,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
         onAdvanceRef.current();
       }, 200);
     },
-    [activeQuestion, disabled, isResponding, onToggleOption],
+    [activeQuestion, responseDisabled, onToggleOption],
   );
 
   // Keyboard shortcut: number keys 1-9 select corresponding options when focus is
@@ -199,7 +209,16 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
       >
         <ComposerBanner.Icon />
         <ComposerBanner.Content>
-          <span className="shrink-0 font-medium text-muted-foreground">
+          <span role="status" className="shrink-0 font-semibold text-primary">
+            {!canRespond
+              ? "回答できません"
+              : isResponding
+                ? "回答を送信中"
+                : prompt.dismissible
+                  ? "返信は任意"
+                  : "指示待ち"}
+          </span>
+          <span className="min-w-0 truncate font-medium text-muted-foreground">
             {activeQuestion.header}
           </span>
           {isCollapsed ? (
@@ -261,13 +280,16 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                   isSelected
                     ? "bg-muted/55 text-foreground"
                     : "bg-transparent text-foreground/85 hover:bg-muted/30",
-                  (disabled || isResponding) && "opacity-50 cursor-not-allowed",
-                  !disabled && !isResponding && "cursor-pointer",
+                  responseDisabled && "opacity-50 cursor-not-allowed",
+                  !responseDisabled && "cursor-pointer",
                 );
                 const content = (
                   <>
+                    <span className="shrink-0 font-semibold">{choiceLetter(index)}.</span>
                     <div className="min-w-0 flex-1 flex flex-col gap-0.5">
-                      <span className="text-sm font-medium">{option.label}</span>
+                      <span className="text-sm font-medium">
+                        {option.label.replace(/[（(]recommended[)）]/gi, "（おすすめ）")}
+                      </span>
                       {option.description && option.description !== option.label ? (
                         <span className="text-secondary-label text-2xs">{option.description}</span>
                       ) : null}
@@ -289,7 +311,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                   <button
                     key={`${activeQuestion.id}:${optionValue}`}
                     type="button"
-                    disabled={disabled || isResponding}
+                    disabled={responseDisabled}
                     onClick={() => {
                       handleOptionSelection(activeQuestion.id, optionValue);
                     }}
@@ -299,6 +321,27 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                   </button>
                 );
               })}
+              {onCustomAnswer &&
+                activeQuestion.options.length > 0 &&
+                activeQuestion.allowCustomAnswer !== false && (
+                  <button
+                    type="button"
+                    disabled={responseDisabled}
+                    className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-accent disabled:opacity-50"
+                    onClick={() => {
+                      if (autoAdvanceTimerRef.current !== null) {
+                        window.clearTimeout(autoAdvanceTimerRef.current);
+                        autoAdvanceTimerRef.current = null;
+                      }
+                      onCustomAnswer();
+                    }}
+                  >
+                    <span className="font-semibold">
+                      {choiceLetter(activeQuestion.options.length)}.
+                    </span>
+                    その他（自由入力）
+                  </button>
+                )}
             </div>
           </ComposerBanner.Body>
         </ComposerBanner.Scroll>

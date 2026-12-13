@@ -25,6 +25,7 @@ it("cancels an answer's pending auto-submit on revocation and resumes after a ne
   const onToggleOption = vi.fn();
   const onAdvance = vi.fn();
   const onDismiss = vi.fn();
+  const onCustomAnswer = vi.fn();
   const prompt = {
     requestId: RuntimeRequestId.make("scoped-answer"),
     createdAt: "2026-09-05T00:00:00.000Z",
@@ -49,6 +50,7 @@ it("cancels an answer's pending auto-submit on revocation and resumes after a ne
       questionIndex={0}
       onToggleOption={onToggleOption}
       onAdvance={onAdvance}
+      onCustomAnswer={onCustomAnswer}
       onDismiss={onDismiss}
     />
   );
@@ -70,12 +72,22 @@ it("cancels an answer's pending auto-submit on revocation and resumes after a ne
     expect(onToggleOption).toHaveBeenCalledWith("approach", "Incremental");
     expect(onAdvance).not.toHaveBeenCalled();
 
+    const other = renderer!.root
+      .findAllByType("button")
+      .find((button) => button.children.includes("その他（自由入力）"));
+    await act(async () => {
+      other!.props.onClick();
+      vi.runAllTimers();
+    });
+    expect(onCustomAnswer).toHaveBeenCalledOnce();
+    expect(onAdvance).not.toHaveBeenCalled();
+    await act(async () => chooseOption());
     await act(async () => renderer!.update(panel(true)));
     await act(async () => {
       chooseOption();
       vi.runAllTimers();
     });
-    expect(onToggleOption).toHaveBeenCalledTimes(1);
+    expect(onToggleOption).toHaveBeenCalledTimes(2);
     expect(onAdvance).not.toHaveBeenCalled();
 
     await act(async () => renderer!.update(panel(false)));
@@ -83,7 +95,7 @@ it("cancels an answer's pending auto-submit on revocation and resumes after a ne
       chooseOption();
       vi.runAllTimers();
     });
-    expect(onToggleOption).toHaveBeenCalledTimes(2);
+    expect(onToggleOption).toHaveBeenCalledTimes(3);
     expect(onAdvance).toHaveBeenCalledTimes(1);
   } finally {
     await act(async () => renderer?.unmount());

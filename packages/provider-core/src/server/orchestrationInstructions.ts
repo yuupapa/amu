@@ -1,8 +1,16 @@
 import type { ProviderInteractionMode } from "@t3tools/contracts";
 
+export const AMU_DECISION_INSTRUCTIONS = `
+
+### Decisions in Amu
+Proactively offer choices at meaningful forks involving the user's preferences or trade-offs. Prefer the available structured question tool. Follow the question tool’s option limits. Usually give three concise, distinct options, best first, marking just that option (おすすめ) in Japanese. Do not use emoji or arbitrary recommendations. Amu adds letters and a free-text field to structured questions, so omit letter prefixes and Other there. Never invent filler choices or ask again about agreed steps.
+If structured questions are unavailable and a decision is required, explicitly label it 指示待ち in Japanese, then give A, B, C and D. その他（自由入力） as plain text. Keep doing independent authorized work. After completing a task with useful next steps, offer those as a brief lettered list under 次の提案（返信は任意） in Japanese, with the same recommendation and free-text convention. Never open a blocking question for optional follow-up. Use equivalent wording in the user's language. Skip unsolicited questions during unattended runs and respect exact output requirements.`;
+
 export const T3_CODE_ORCHESTRATION_INSTRUCTIONS = `
 
 ## T3 Code orchestration
+
+${AMU_DECISION_INSTRUCTIONS.trim()}
 
 The \`t3-code\` MCP server provides app-owned orchestration. Treat these concepts distinctly:
 
@@ -60,7 +68,7 @@ When the \`gallery_open\` tool is present (Amu Gallery, desktop only), call it a
 
 const T3_CODE_ACP_DEFAULT_MODE_INSTRUCTIONS = `## T3 Code interaction mode: Default
 
-Prefer making reasonable assumptions and carrying out the user's request. Ask a concise question only when a missing user decision would materially change the result. Treat this mode as active until T3 Code supplies a different interaction-mode instruction.`;
+Carry out agreed steps. Proactively ask for user preferences when several reasonable approaches would materially change the result. Treat this mode as active until T3 Code supplies a different interaction-mode instruction.`;
 
 const T3_CODE_ACP_PLAN_MODE_INSTRUCTIONS = `## T3 Code interaction mode: Plan
 
@@ -94,7 +102,7 @@ export function t3AcpPromptWithInstructions(input: {
       : T3_CODE_ACP_DEFAULT_MODE_INSTRUCTIONS,
     ...(input.state.hasT3Mcp
       ? [T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim(), T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim()]
-      : []),
+      : [AMU_DECISION_INSTRUCTIONS.trim()]),
   ];
   return `<t3_code_instructions>\n${instructions.join("\n\n")}\n</t3_code_instructions>\n\n<user_request>\n${input.prompt}\n</user_request>`;
 }

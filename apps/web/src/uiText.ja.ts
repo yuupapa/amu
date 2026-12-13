@@ -3285,7 +3285,7 @@ export const japaneseUiText: Readonly<Record<string, string>> = {
   "Unmute tab": "タブのミュートを解除",
   "Mute tab": "タブをミュート",
   "Pending Approval": "承認待ち",
-  "Awaiting Input": "入力待ち",
+  "Awaiting Input": "未回答の質問",
   "Plan Ready": "計画の準備完了",
   "Failed to snooze threads": "スレッドをスヌーズできませんでした",
   "Searching thread messages…": "スレッドのメッセージを検索中…",
