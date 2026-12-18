@@ -110,6 +110,16 @@ const PANEL_CSS = `
 .tab { all: unset; cursor: pointer; padding: 4px 6px 4px 12px; font-weight: 800; display: flex;
   justify-content: space-between; gap: 8px; flex: 1; min-width: max-content; }
 .body { overflow: auto; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+.bar, .body > *, .foot > * { flex: none; }
+.foot { overflow: auto; min-height: min(104px, 25vh); scroll-padding-top: 48px; }
+.foot .sendall { position: sticky; top: 0; z-index: 1; }
+.foot .sendall:disabled { opacity: 1; background: #203e39; color: #a8bdb7; }
+.panel:not(.compact) .body:has(.card) { min-height: min(260px, 38vh); }
+.panel:not(.compact) textarea { min-height: 104px; font-size: 14px; line-height: 1.5; }
+.panel:not(.compact) .body .mini, .panel:not(.compact) .time { min-height: 30px; font-size: 13px; }
+.scenes summary { padding: 5px 0; font-size: 13px; color: #e7edf4; }
+.scenes .chips { max-height: clamp(80px, 100vh - 560px, 180px); overflow: auto; padding: 3px; }
+.scenes .chip { max-width: 100%; overflow-wrap: anywhere; min-height: 30px; }
 .collapsed .body, .collapsed .foot { display: none; }
 .collapsed .bar { border-bottom: 0; }
 .quick { display: none; background: #f2f5f8; color: #121a26; border: 0; border-radius: 6px;
@@ -144,9 +154,9 @@ textarea { width: 100%; background: #0f1622; color: #e7edf4; border: 1px solid #
 .ai { font-size: 12px; color: #b9e6c9; }
 details summary { cursor: pointer; font-size: 12px; color: #9fb0c4; }
 .sendall { width: 100%; background: #2f6f5e; color: #fff; border: 0; border-radius: 8px; padding: 9px; font-weight: 800; }
-.track { position: relative; height: 8px; border-radius: 4px; background: #2a3850; cursor: pointer; margin: 6px 0; }
-.fill { position: absolute; left: 0; top: 0; bottom: 0; background: #e2b25a; border-radius: 4px; }
-.mark { all: unset; position: absolute; top: -4px; width: 4px; height: 16px; background: #39d0b8; border-radius: 2px; cursor: pointer; }
+.track { position: relative; height: 12px; border-radius: 6px; background: #2a3850; cursor: pointer; margin: 6px 0; }
+.fill { position: absolute; left: 0; top: 0; bottom: 0; background: #e2b25a; border-radius: 6px; }
+.mark { all: unset; position: absolute; top: -5px; width: 8px; height: 22px; transform: translateX(-50%); background: #39d0b8; border-radius: 2px; cursor: pointer; }
 .chips { display: flex; gap: 5px; align-items: center; flex-wrap: wrap; font-size: 12px; color: #9fb0c4; }
 .chip { border: 1px solid #33435c; border-radius: 6px; padding: 2px 8px; background: #18233a; color: #e7edf4; font-size: 12px; }
 .chip.on { border-color: #e2b25a; color: #e2b25a; }
@@ -315,8 +325,11 @@ function createSession(initialGeneration: number) {
     speeds.append(button);
     return { rate, button };
   });
+  const sceneMenu = make("details", "scenes");
+  sceneMenu.hidden = true;
   const scenes = make("div", "chips");
-  foot.append(sendAll, confirmNote, track, speeds, scenes);
+  sceneMenu.append(make("summary", undefined, "場面へ移動"), scenes);
+  foot.append(sendAll, confirmNote, track, speeds, sceneMenu);
   panel.append(bar, placeBar, body, foot);
   shadow.append(style, panel);
 
@@ -974,7 +987,9 @@ function createSession(initialGeneration: number) {
     const signature = buttons.map((scene) => `${scene.label}@${scene.start}`).join("|");
     if (signature === sceneSignature) return;
     sceneSignature = signature;
-    scenes.replaceChildren(make("span", undefined, buttons.length === 0 ? "" : "場面へ移動 "));
+    sceneMenu.hidden = buttons.length === 0;
+    if (sceneMenu.hidden) sceneMenu.open = false;
+    scenes.replaceChildren();
     for (const scene of buttons) {
       const button = make("button", "chip", scene.label);
       listen(
