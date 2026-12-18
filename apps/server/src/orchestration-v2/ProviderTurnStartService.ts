@@ -1189,7 +1189,7 @@ export const layer: Layer.Layer<
       // history, whose attachments were not replayed into the replacement thread.
       const nativeContextEstimate = Effect.gen(function* () {
         return sameNativeThread
-          ? (yield* projectionStore.getTurnStartHistory(input.threadId)).reduce((sum, item) => {
+          ? yield* projectionStore.sumTurnStartHistory(input.threadId, (item) => {
               if (
                 item.runId === run.id ||
                 (item.runId !== null &&
@@ -1197,7 +1197,7 @@ export const layer: Layer.Layer<
                   !deliveredItemIds.has(item.id)) ||
                 (item.providerThreadId !== providerThread.id && !deliveredItemIds.has(item.id))
               )
-                return sum;
+                return 0;
               const historical = historicalMessage(item);
               const nativeAttachments =
                 item.type === "user_message" &&
@@ -1210,11 +1210,9 @@ export const layer: Layer.Layer<
                   ? attachmentTokenAllowance(item.attachments)
                   : 0;
               return (
-                sum +
-                (historical === null ? 0 : Buffer.byteLength(historical.text)) +
-                nativeAttachments
+                (historical === null ? 0 : Buffer.byteLength(historical.text)) + nativeAttachments
               );
-            }, 0)
+            })
           : 0;
       });
       const modelContextWindow =

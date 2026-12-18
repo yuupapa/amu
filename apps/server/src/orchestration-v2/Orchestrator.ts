@@ -91,6 +91,7 @@ import {
   ContextHandoffServiceV2,
   readForkHistoryItems,
   readInheritedHandoffItems,
+  withFullHandoffItems,
   visibleConversationItems,
   visibleDeltaRunOrdinals,
 } from "./ContextHandoffService.ts";
@@ -953,18 +954,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   const readHandoffItems = (threadId: ThreadId, runIds?: ReadonlyArray<RunId | null>) =>
     projectionStore
-      .getThreadRecords(
-        threadId,
-        ["turnItems"],
-        runIds === undefined ? undefined : { turnItemRunIds: runIds },
-      )
-      .pipe(
-        Effect.map((records) => records.turnItems),
-        Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
-      );
+      .getHandoffItems(threadId, runIds)
+      .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
 
-  const readInheritedItems = (thread: OrchestrationV2AppThread) =>
-    readInheritedHandoffItems(projectionStore, thread).pipe(
+  // Amu: side chat parent items stay uncompacted; see withFullHandoffItems.
+  const fullHandoffItemsStore = withFullHandoffItems(projectionStore);
+  const readFullHandoffItems = (threadId: ThreadId, runIds?: ReadonlyArray<RunId | null>) =>
+    fullHandoffItemsStore
+      .getHandoffItems(threadId, runIds)
+      .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
+  const readFullInheritedItems = (thread: OrchestrationV2AppThread) =>
+    readInheritedHandoffItems(fullHandoffItemsStore, thread).pipe(
       Effect.mapError((cause) => new OrchestratorProjectionError({ threadId: thread.id, cause })),
     );
 
@@ -5909,12 +5909,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         !sideChatFork || sourceProjection === null
           ? []
           : [
-              ...(sideChatWithoutSource ? yield* readInheritedItems(sourceProjection.thread) : []),
+              ...(sideChatWithoutSource
+                ? yield* readFullInheritedItems(sourceProjection.thread)
+                : []),
               ...(sideChatParentRunIds.length === 0
                 ? []
                 : visibleConversationItems(
                     sourceProjection,
-                    yield* readHandoffItems(sourceProjection.thread.id, sideChatParentRunIds),
+                    yield* readFullHandoffItems(sourceProjection.thread.id, sideChatParentRunIds),
                   )),
             ];
       // The framing note goes in even when the parent has no activity after the fork point.

@@ -845,6 +845,12 @@ function makeLocalCommandHarness(input: {
                   }
                 : projection,
             )) as unknown as ProjectionStore.ProjectionStoreV2Shape["getThreadRecords"],
+          getHandoffItems: (id, runIds) =>
+            Effect.sync(() =>
+              (id === parentThreadId ? parentRecords : projection).turnItems.filter(
+                (item) => runIds === undefined || runIds.includes(item.runId),
+              ),
+            ),
           getTurnStartHistory: () =>
             input.sideChat !== undefined
               ? Effect.succeed([])

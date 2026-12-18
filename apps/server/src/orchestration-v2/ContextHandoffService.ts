@@ -151,21 +151,38 @@ export function visibleConversationItems(
   return items.filter(visible);
 }
 
+type ForkHistoryStore = Pick<ProjectionStoreV2Shape, "getThreadRecords" | "getHandoffItems">;
+
+/**
+ * Amu: side chat parent items feed `delivery.itemDigests`, which later reads compare against full
+ * items, so side chat reads keep uncompacted rows; compacted ones would be resent every question.
+ */
+export const withFullHandoffItems = (
+  projectionStore: Pick<ProjectionStoreV2Shape, "getThreadRecords">,
+): ForkHistoryStore => ({
+  getThreadRecords: projectionStore.getThreadRecords,
+  getHandoffItems: (threadId, runIds) =>
+    projectionStore
+      .getThreadRecords(
+        threadId,
+        ["turnItems"],
+        runIds === undefined ? undefined : { turnItemRunIds: runIds },
+      )
+      .pipe(Effect.map((records) => records.turnItems)),
+});
 type ForkHistorySource = Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "attempts">;
 
 /** Visible rows of `source`'s own runs through `throughRun`, plus its v1 imported rows. */
 const readOwnHistoryItems = Effect.fn("orchestrationV2.contextHandoff.readOwnHistoryItems")(
   function* (
-    projectionStore: Pick<ProjectionStoreV2Shape, "getThreadRecords">,
+    projectionStore: ForkHistoryStore,
     source: ForkHistorySource,
     throughRun: Pick<OrchestrationV2Run, "ordinal">,
   ) {
-    const { turnItems } = yield* projectionStore.getThreadRecords(source.thread.id, ["turnItems"], {
-      turnItemRunIds: [
-        ...source.runs.filter((run) => run.ordinal <= throughRun.ordinal).map((run) => run.id),
-        ...(source.thread.historyOrigin === "v1_import" ? [null] : []),
-      ],
-    });
+    const turnItems = yield* projectionStore.getHandoffItems(source.thread.id, [
+      ...source.runs.filter((run) => run.ordinal <= throughRun.ordinal).map((run) => run.id),
+      ...(source.thread.historyOrigin === "v1_import" ? [null] : []),
+    ]);
     return visibleConversationItems(source, turnItems);
   },
 );
@@ -173,10 +190,7 @@ const readOwnHistoryItems = Effect.fn("orchestrationV2.contextHandoff.readOwnHis
 /** History `thread` shows from its fork ancestors, oldest first. Side chats inherit no rows. */
 export const readInheritedHandoffItems = Effect.fn(
   "orchestrationV2.contextHandoff.readInheritedHandoffItems",
-)(function* (
-  projectionStore: Pick<ProjectionStoreV2Shape, "getThreadRecords">,
-  thread: OrchestrationV2AppThread,
-) {
+)(function* (projectionStore: ForkHistoryStore, thread: OrchestrationV2AppThread) {
   const segments: Array<ReadonlyArray<OrchestrationV2TurnItem>> = [];
   const seen = new Set([thread.id]);
   let current = thread;
@@ -202,7 +216,7 @@ export const readInheritedHandoffItems = Effect.fn(
 export const readForkHistoryItems = Effect.fn(
   "orchestrationV2.contextHandoff.readForkHistoryItems",
 )(function* (
-  projectionStore: Pick<ProjectionStoreV2Shape, "getThreadRecords">,
+  projectionStore: ForkHistoryStore,
   source: ForkHistorySource,
   throughRun: Pick<OrchestrationV2Run, "ordinal">,
 ) {
@@ -427,7 +441,7 @@ export const readSideChatParentActivity = Effect.fn(
   // first, so the cap leaves them out first.
   const inherited =
     input.forkRunId === undefined
-      ? yield* readInheritedHandoffItems(projectionStore, parent.thread)
+      ? yield* readInheritedHandoffItems(withFullHandoffItems(projectionStore), parent.thread)
       : [];
   const own =
     runIds.length === 0

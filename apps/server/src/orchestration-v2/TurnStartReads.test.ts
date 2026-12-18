@@ -16,6 +16,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
+import { HANDOFF_BYTE_CAP } from "@t3tools/provider-core/server/handoffBudget";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
@@ -178,7 +179,7 @@ it.effect.each(["sqlite", "memory"] as const)(
         updatedAt: now,
         type: "command_execution" as const,
         input: "echo history",
-        output: "historical result",
+        output: "old output\n".repeat(10_000) + "historical result",
       };
       yield* store.apply({
         id: EventId.make("item-event"),
@@ -281,8 +282,17 @@ it.effect.each(["sqlite", "memory"] as const)(
       assert.equal(context.messages.find((m) => m.id === messageId)?.text, "Continue");
       assert.isTrue(context.hasConversation);
       assert.deepEqual(context.turnItems, []);
-      assert.deepEqual(yield* store.getTurnStartHistory(threadId), [item]);
-      assert.deepEqual(yield* store.getTurnStartHistory(threadId, [oldRunId]), [item]);
+      const [history] = yield* store.getTurnStartHistory(threadId);
+      assert.ok(history?.type === "command_execution" && history.output !== undefined);
+      // Still over the handoff cap, so selection omits it exactly as it would the full output.
+      assert.equal(history.output, item.output.slice(-(HANDOFF_BYTE_CAP + 1)));
+      assert.deepEqual(yield* store.getTurnStartHistory(threadId, [oldRunId]), [history]);
+      assert.equal(
+        yield* store.sumTurnStartHistory(threadId, (row) =>
+          row.type === "command_execution" ? (row.output?.length ?? 0) : 0,
+        ),
+        item.output.length,
+      );
       assert.deepEqual(yield* store.getTurnStartHistory(threadId, [runId]), []);
       assert.deepEqual(yield* store.getTurnStartHistory(threadId, []), []);
       // Pairing depends on IDs, not payload decoding or item status.
