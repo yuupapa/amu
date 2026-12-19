@@ -46,6 +46,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
+import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -3029,7 +3030,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     ),
   );
 
-  it.effect("preserves T3 context on the wire and restores it after compaction", () =>
+  it.effect("resends T3 context with the next turn after compaction, never during one", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const nativeThreadId = "context-thread";
@@ -3045,6 +3046,15 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           params.additionalContext?.t3_code_orchestration?.value ?? "",
           "delegate_task",
         );
+        const resentParams = {
+          ...params,
+          additionalContext: Object.fromEntries(
+            Object.entries(params.additionalContext ?? {}).map(([key, entry]) => [
+              key,
+              { ...entry, value: `${entry.value}\n` },
+            ]),
+          ),
+        };
         const entries = codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt: "work" });
         const transcript = makeCodexReplayTranscript({
           scenario: "restore-context",
@@ -3069,23 +3079,6 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               },
             },
             {
-              type: "expect_outbound",
-              label: "restore context",
-              frame: {
-                id: 4,
-                method: "thread/inject_items",
-                params: {
-                  threadId: nativeThreadId,
-                  items: Object.entries(params.additionalContext ?? {}).map(([key, entry]) => ({
-                    type: "message",
-                    role: "developer",
-                    content: [{ type: "input_text", text: `<${key}>${entry.value}</${key}>` }],
-                  })),
-                },
-              },
-            },
-            { type: "emit_inbound", label: "restored", frame: { id: 4, result: {} } },
-            {
               type: "emit_inbound",
               label: "done",
               frame: {
@@ -3096,9 +3089,55 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                 },
               },
             },
+            // Codex resends only entries whose value changed, so the first turn
+            // after the compaction changes them and later turns leave them alone.
+            ...["second", "third"].flatMap((turn, index) => [
+              {
+                type: "expect_outbound" as const,
+                label: `${turn} turn`,
+                frame: { id: 4 + index, method: "turn/start", params: resentParams },
+              },
+              {
+                type: "emit_inbound" as const,
+                label: `${turn} turn`,
+                frame: {
+                  id: 4 + index,
+                  result: { turn: makeCodexReplayTurn({ id: turn, status: "inProgress" }) },
+                },
+              },
+              {
+                type: "emit_inbound" as const,
+                label: `${turn} started`,
+                frame: {
+                  method: "turn/started",
+                  params: {
+                    threadId: nativeThreadId,
+                    turn: makeCodexReplayTurn({ id: turn, status: "inProgress" }),
+                  },
+                },
+              },
+              {
+                type: "emit_inbound" as const,
+                label: `${turn} done`,
+                frame: {
+                  method: "turn/completed",
+                  params: {
+                    threadId: nativeThreadId,
+                    turn: makeCodexReplayTurn({ id: turn, status: "completed" }),
+                  },
+                },
+              },
+            ]),
           ],
         });
-        const harness = yield* makeCodexReplayHarness(transcript);
+        const terminals = yield* Queue.unbounded<string>();
+        const requests: Array<string> = [];
+        const harness = yield* makeCodexReplayHarness(
+          transcript,
+          (event) =>
+            event.type === "turn.terminal" ? Queue.offer(terminals, event.status) : Effect.void,
+          (method) => Effect.sync(() => requests.push(method)).pipe(Effect.asVoid),
+        );
         yield* (yield* McpProviderSessions.McpProviderSessions).set({
           environmentId: EnvironmentId.make("test"),
           threadId: harness.threadId,
@@ -3108,17 +3147,23 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           authorizationHeader: "Bearer test",
           browserToolsAvailable: true,
         });
-        yield* harness.runtime.startTurn(
-          makeCodexTestTurnInput({
-            threadId: harness.threadId,
-            providerThread: harness.providerThread,
-            now: yield* DateTime.now,
-            attemptId: RunAttemptId.make("context-attempt"),
-            text: "work",
-          }),
-        );
-        yield* harness.firstTerminal;
-        assert.equal(harness.terminalEvents()[0]?.status, "completed");
+        for (const [index, turn] of ["first", "second", "third"].entries()) {
+          yield* harness.runtime.startTurn({
+            ...makeCodexTestTurnInput({
+              threadId: harness.threadId,
+              providerThread: harness.providerThread,
+              now: yield* DateTime.now,
+              attemptId: RunAttemptId.make(`context-${turn}`),
+              text: "work",
+            }),
+            runOrdinal: index + 1,
+            providerTurnOrdinal: index + 1,
+          });
+          assert.equal(yield* Queue.take(terminals), "completed");
+        }
+        // An item injected while a turn runs is pending input: Codex answers
+        // again, and compacts again without end if it is still over its limit.
+        assert.notInclude(requests, "thread/inject_items");
       }).pipe(
         Effect.provide(
           Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer, NodeServices.layer),

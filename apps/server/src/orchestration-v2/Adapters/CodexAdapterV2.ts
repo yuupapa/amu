@@ -1803,49 +1803,31 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           settings: resolvedRuntime?.config ?? adapterOptions.settings,
           environment: resolvedRuntime?.environment ?? adapterOptions.environment,
         });
-        const additionalContextByThread = yield* Ref.make(
-          new Map<
-            string,
-            NonNullable<CodexTurnStartParamsWithCollaborationMode["additionalContext"]>
-          >(),
-        );
-        // Codex drops client developer messages during compaction but only
-        // resends additionalContext when it changes. Restore the current entries.
-        const restoreAdditionalContext = (threadId: string) =>
-          Effect.gen(function* () {
-            const context = (yield* Ref.get(additionalContextByThread)).get(threadId);
-            if (!context) return;
-            yield* client.request("thread/inject_items", {
-              threadId,
-              // Restored as Codex sent them: application context as developer
-              // input, untrusted context as quoted user-side input.
-              items: Object.entries(context).map(([key, entry]) =>
-                entry.kind === "untrusted"
-                  ? {
-                      type: "message",
-                      role: "user",
-                      content: [
-                        {
-                          type: "input_text",
-                          text: `<external_${key}>${entry.value}</external_${key}>`,
-                        },
-                      ],
-                    }
-                  : {
-                      type: "message",
-                      role: "developer",
-                      content: [{ type: "input_text", text: `<${key}>${entry.value}</${key}>` }],
-                    },
-              ),
-            });
-          }).pipe(
-            Effect.timeout("10 seconds"),
-            Effect.catch((cause) =>
-              Effect.logWarning("Failed to restore Codex additional context after compaction.", {
-                cause,
-              }),
+        // Codex resends an additionalContext entry only when its value changes,
+        // and older versions (0.156) drop the entries during compaction. So the
+        // next turn after a compaction sends them with the trailing newline
+        // toggled. Never inject them when the compaction ends: mid-turn items are
+        // pending input, so Codex answers again, and while the history stays over
+        // the limit every extra answer compacts again, without end.
+        const compactedThreads = new Set<string>();
+        const newlineContextThreads = new Set<string>();
+        const withResendableContext = (
+          params: CodexTurnStartParamsWithCollaborationMode,
+        ): CodexTurnStartParamsWithCollaborationMode => {
+          const { threadId, additionalContext } = params;
+          if (compactedThreads.delete(threadId) && !newlineContextThreads.delete(threadId))
+            newlineContextThreads.add(threadId);
+          if (!additionalContext || !newlineContextThreads.has(threadId)) return params;
+          return {
+            ...params,
+            additionalContext: Object.fromEntries(
+              Object.entries(additionalContext).map(([key, entry]) => [
+                key,
+                { ...entry, value: `${entry.value}\n` },
+              ]),
             ),
-          );
+          };
+        };
         const initialized = yield* Ref.make(false);
         // Threads share this app-server, and Codex rejects a second
         // `initialize`. Callers wait for an in-flight handshake instead of
@@ -5044,12 +5026,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
 
         yield* client.handleServerNotification("item/completed", (payload) =>
           Effect.gen(function* () {
-            if (payload.item.type === "contextCompaction")
-              // The notification callback runs on the input reader. Let it read
-              // the injection response while the session-scoped request waits.
-              yield* restoreAdditionalContext(payload.threadId).pipe(
-                Effect.forkIn(scope, { startImmediately: true }),
-              );
+            if (payload.item.type === "contextCompaction") compactedThreads.add(payload.threadId);
             if (
               (payload.item.type === "subAgentActivity" ||
                 payload.item.type === "collabAgentToolCall") &&
@@ -6528,14 +6505,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               updated.set(threadId, turnInput);
               return updated;
             });
-            yield* Ref.update(additionalContextByThread, (current) => {
-              const next = new Map(current);
-              if (turnStartParams.additionalContext)
-                next.set(threadId, turnStartParams.additionalContext);
-              else next.delete(threadId);
-              return next;
-            });
-            const started = yield* client.request("turn/start", turnStartParams);
+            const started = yield* client.request(
+              "turn/start",
+              withResendableContext(turnStartParams),
+            );
             yield* registerRootTurn({
               turnInput,
               nativeTurnId: started.turn.id,
