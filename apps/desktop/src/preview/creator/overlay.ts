@@ -111,14 +111,15 @@ const PANEL_CSS = `
   justify-content: space-between; gap: 8px; flex: 1; min-width: max-content; }
 .body { overflow: auto; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
 .bar, .body > *, .foot > * { flex: none; }
-.foot { overflow: auto; min-height: min(104px, 25vh); scroll-padding-top: 48px; }
+/* Keep the scene toggle reachable even when the comment list has many cards. */
+.foot { flex: none; overflow: auto; max-height: max(100px, 62vh - 104px); scroll-padding-top: 48px; }
 .foot .sendall { position: sticky; top: 0; z-index: 1; }
 .foot .sendall:disabled { opacity: 1; background: #203e39; color: #a8bdb7; }
-.panel:not(.compact) .body:has(.card) { min-height: min(260px, 38vh); }
+.panel:not(.compact) .body:has(> div > .card, > details[open] .card) { min-height: min(260px, 38vh); }
 .panel:not(.compact) textarea { min-height: 104px; font-size: 14px; line-height: 1.5; }
 .panel:not(.compact) .body .mini, .panel:not(.compact) .time { min-height: 30px; font-size: 13px; }
 .scenes summary { padding: 5px 0; font-size: 13px; color: #e7edf4; }
-.scenes .chips { max-height: clamp(80px, 100vh - 560px, 180px); overflow: auto; padding: 3px; }
+.scenes .chips { max-height: clamp(42px, 62vh - 280px, 180px); overflow: auto; padding: 3px; }
 .scenes .chip { max-width: 100%; overflow-wrap: anywhere; min-height: 30px; }
 .collapsed .body, .collapsed .foot { display: none; }
 .collapsed .bar { border-bottom: 0; }
