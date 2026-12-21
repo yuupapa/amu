@@ -17,6 +17,8 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
+import { amuConnectConfig, checkAmuConnect } from "./lib/amu-connect.mjs";
+
 const REPOSITORY = "yuupapa/amu";
 const ARCH = "arm64";
 const root = NodePath.resolve(import.meta.dirname, "..");
@@ -82,21 +84,29 @@ if (!rustMajor || Number(rustMajor) * 1000 + Number(rustMinor) < 1095) {
 NodeFS.rmSync(out, { recursive: true, force: true });
 NodeFS.mkdirSync(out, { recursive: true });
 
-run("node", [
-  "scripts/build-desktop-artifact.ts",
-  "--platform",
-  "mac",
-  "--target",
-  "zip",
-  "--arch",
-  ARCH,
-  "--output-dir",
-  NodePath.join(out, "build"),
-]);
+run(
+  "node",
+  [
+    "scripts/build-desktop-artifact.ts",
+    "--platform",
+    "mac",
+    "--target",
+    "zip",
+    "--arch",
+    ARCH,
+    "--output-dir",
+    NodePath.join(out, "build"),
+  ],
+  { env: { ...process.env, ...amuConnectConfig() } },
+);
 
 const builtZip = NodePath.join(out, "build", `T3-Code-${version}-${ARCH}.zip`);
 run("/usr/bin/ditto", ["-x", "-k", builtZip, NodePath.join(out, "app")]);
 const app = NodePath.join(out, "app", "Amu.app");
+checkAmuConnect(
+  NodePath.join(app, "Contents/MacOS/Amu"),
+  NodePath.join(app, "Contents/Resources/app.asar/apps/server/dist/bin.mjs"),
+);
 const builtVersion = plist(
   NodePath.join(app, "Contents/Info.plist"),
   ":CFBundleShortVersionString",
