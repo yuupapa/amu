@@ -1213,6 +1213,7 @@ const layerWsCoreRpc = (
   serverBrowser: ServerBrowser.ServerBrowser["Service"],
   /** Records whether this client's messages come from another device. */
   noteRequester: (threadId: ThreadId, messageId: MessageId | null) => Effect.Effect<void>,
+  acceptRequest: (threadId: ThreadId, messageId: MessageId) => Effect.Effect<void>,
 ) =>
   ServerWsCoreRpcGroup.toLayer(
     Effect.gen(function* () {
@@ -1978,6 +1979,11 @@ const layerWsCoreRpc = (
                   ).pipe(Effect.provide(intakeContext)),
                 )
                 .pipe(
+                  Effect.tap(() =>
+                    command.type === "message.dispatch"
+                      ? acceptRequest(command.threadId, command.messageId)
+                      : Effect.void,
+                  ),
                   Effect.tap(() => recordClientCommandAnalytics(command)),
                   Effect.map((result) => ({ sequence: result.sequence })),
                   Effect.mapError((cause) => {
@@ -3362,6 +3368,7 @@ const layerWsRpc = (
       serverBrowser,
       (threadId, messageId) =>
         remoteRequesters.note({ threadId, messageId, remote: !desktopSession }),
+      remoteRequesters.accepted,
     ),
   );
 

@@ -4,8 +4,9 @@
  * this computer's desktop windows, which other clients never list; for these
  * threads they open as a server tab instead, which every client can stream.
  *
- * A message still waiting in the thread's queue does not count, so queueing from
- * the phone never moves what a run started at the desktop opens.
+ * Only a message that reached the agent counts: its run started, or it was
+ * accepted into the running turn. One still being dispatched, queued, or
+ * cancelled before it ran never moves what the running turn opens.
  *
  * Kept in memory: after a restart a thread counts as local until its next message.
  */
@@ -25,7 +26,9 @@ export class RemoteRequesters extends Context.Service<
       readonly messageId: MessageId | null;
       readonly remote: boolean;
     }) => Effect.Effect<void>;
-    /** Where the user's newest message or answer that is not queued came from. */
+    /** The message's dispatch committed. Until then only a started run makes it count. */
+    readonly accepted: (threadId: ThreadId, messageId: MessageId) => Effect.Effect<void>;
+    /** Where the user's newest message or answer that reached the agent came from. */
     readonly isRemote: (threadId: ThreadId) => Effect.Effect<boolean>;
   }
 >()("t3/preview/RemoteRequesters") {}
@@ -33,6 +36,7 @@ export class RemoteRequesters extends Context.Service<
 interface Note {
   readonly messageId: MessageId | null;
   readonly remote: boolean;
+  readonly accepted: boolean;
 }
 
 /** Newest notes kept per thread; far more than a queue holds. */
@@ -47,21 +51,40 @@ export const make = Effect.gen(function* () {
         const notes = notesByThread.get(threadId) ?? [];
         // A thread only ever used at the desktop needs no notes.
         if (!remote && notes.length === 0) return;
-        notesByThread.set(threadId, [...notes, { messageId, remote }].slice(-NOTES_PER_THREAD));
+        notesByThread.set(
+          threadId,
+          [...notes, { messageId, remote, accepted: messageId === null }].slice(-NOTES_PER_THREAD),
+        );
+      }),
+    accepted: (threadId, messageId) =>
+      Effect.sync(() => {
+        const notes = notesByThread.get(threadId);
+        if (notes === undefined) return;
+        notesByThread.set(
+          threadId,
+          notes.map((note) => (note.messageId === messageId ? { ...note, accepted: true } : note)),
+        );
       }),
     isRemote: Effect.fn("RemoteRequesters.isRemote")(function* (threadId) {
       const notes = notesByThread.get(threadId) ?? [];
       if (!notes.some((note) => note.remote)) return false;
-      const queued = yield* threads.getThreadRecords(threadId, ["runs"]).pipe(
+      const reached = yield* threads.getThreadRecords(threadId, ["runs"]).pipe(
         Effect.map(
           ({ runs }) =>
-            new Set(runs.filter((run) => run.status === "queued").map((run) => run.userMessageId)),
+            new Map(
+              runs.map((run) => [
+                run.userMessageId,
+                run.status !== "queued" && !(run.status === "cancelled" && run.startedAt === null),
+              ]),
+            ),
         ),
-        Effect.orElseSucceed(() => new Set<MessageId>()),
+        Effect.orElseSucceed(() => new Map<MessageId, boolean>()),
       );
+      // A message without a run of its own was steered into the running turn.
       return (
-        notes.findLast((note) => note.messageId === null || !queued.has(note.messageId))?.remote ??
-        false
+        notes.findLast((note) =>
+          note.messageId === null ? true : (reached.get(note.messageId) ?? note.accepted),
+        )?.remote ?? false
       );
     }),
   });
