@@ -1949,6 +1949,16 @@ describe("orchestrator MCP toolkit", () => {
               repeatedDelegatedCall.structuredContent,
             ).pipe(Effect.orDie);
             expect(repeatedDelegated.taskId).toBe(delegated.taskId);
+            const simpleRetry = yield* invoke("amu_delegate", {
+              task: delegatedPrompt,
+              providerInstanceId: claudeInstanceId,
+              model: claudeModel,
+              clientRequestId: "delegate-claude-1",
+            });
+            expect(simpleRetry.structuredContent).toMatchObject({
+              taskId: delegated.taskId,
+              childThreadId: delegated.childThreadId,
+            });
             expect(
               (yield* orchestrator.getThreadProjection(parentThreadId)).subagents.filter(
                 (task) => task.id === delegated.taskId,

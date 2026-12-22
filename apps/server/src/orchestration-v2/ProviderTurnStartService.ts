@@ -36,6 +36,7 @@ import {
   contextUsageForHandoff,
   historicalMessage,
   latestNativeContextUsage,
+  needsSwitchCompaction,
 } from "@t3tools/provider-core/server/handoffBudget";
 import { deliverContextHandoffs, withInlineContext } from "./ContextHandoffDelivery.ts";
 import { isActiveRun } from "./CommandPolicy.ts";
@@ -653,6 +654,39 @@ export const layer: Layer.Layer<
           });
           return undefined;
         });
+      // Only started runs reached the provider-thread update below. Queued runs and
+      // failures during session setup cannot establish a new telemetry selection.
+      const measuredContext = latestNativeContextUsage(projection, providerThread);
+      const previousSelection =
+        measuredContext?.modelSelection ??
+        projection.runs.findLast(
+          (source) =>
+            source.ordinal < run.ordinal &&
+            source.startedAt !== null &&
+            source.providerThreadId === providerThread.id,
+        )?.modelSelection;
+      const sameSelection =
+        previousSelection === undefined ||
+        modelSelectionsEqual(previousSelection, run.modelSelection);
+      const reuseTelemetry =
+        sameSelection ||
+        (previousSelection !== undefined &&
+          session.canReuseContextUsage?.(previousSelection, run.modelSelection) === true);
+      const knownModelWindow = session.getModelContextWindow?.(
+        run.modelSelection,
+        resolvedRuntimePolicy.cwd,
+      );
+      const requiresCompaction =
+        providerThread.nativeThreadRef !== null &&
+        previousSelection !== undefined &&
+        (previousSelection.model !== run.modelSelection.model || knownModelWindow !== undefined) &&
+        !reuseTelemetry &&
+        needsSwitchCompaction({
+          previousUsage: measuredContext?.usage ?? providerThread.contextUsage,
+          targetWindow: knownModelWindow,
+          userText: message.text,
+          attachments: message.attachments,
+        });
       let effectiveHandoffs = handoffs;
       let portableForkFallback: OrchestrationV2ContextHandoff | undefined;
       const loadedProviderThread = yield* Effect.gen(function* () {
@@ -813,35 +847,32 @@ export const layer: Layer.Layer<
             handoff.delivery?.nativeThreadId === providerThread.nativeThreadRef?.nativeId &&
             handoff.delivery?.status === "pending",
         );
-        const resumed = yield* Effect.result(
-          uncertainDelivery
-            ? Effect.fail(
-                new ProviderAdapter.ProviderAdapterTurnStartError({
-                  driver: session.driver,
-                  threadId: projection.thread.id,
-                  providerThreadId: providerThread.id,
-                  runId,
-                  cause: "Uncertain native history injection",
-                }),
-              )
-            : session.resumeThread({
-                providerThread,
-                threadId: projection.thread.id,
-                modelSelection: run.modelSelection,
-                runtimePolicy: resolvedRuntimePolicy,
-              }),
-        );
-        if (resumed._tag === "Success") {
-          return resumed.success;
+        const portableSwitch = requiresCompaction && session.compactBeforeTurn === undefined;
+        if (!uncertainDelivery && !portableSwitch) {
+          const resumed = yield* Effect.result(
+            session.resumeThread({
+              providerThread,
+              threadId: projection.thread.id,
+              modelSelection: run.modelSelection,
+              runtimePolicy: resolvedRuntimePolicy,
+            }),
+          );
+          if (resumed._tag === "Success") return resumed.success;
+          yield* Effect.logWarning("Provider resume failed; attempting a fresh native session", {
+            driver: session.driver,
+            providerThreadId: providerThread.id,
+            runId,
+            reason: "resume_failed",
+            errorTag: resumed.failure._tag,
+          });
+        } else {
+          yield* Effect.logInfo("Preparing a fresh native session", {
+            driver: session.driver,
+            providerThreadId: providerThread.id,
+            runId,
+            reason: portableSwitch ? "model_switch_budget" : "uncertain_history_delivery",
+          });
         }
-
-        yield* Effect.logWarning("Provider resume failed; attempting a fresh native session", {
-          driver: session.driver,
-          providerThreadId: providerThread.id,
-          runId,
-          reason: uncertainDelivery ? "uncertain_history_delivery" : "resume_failed",
-          errorTag: resumed.failure._tag,
-        });
         const replacement = yield* loadFromProvider(
           session.ensureThread({
             threadId: projection.thread.id,
@@ -930,44 +961,31 @@ export const layer: Layer.Layer<
         return;
       }
       const now = yield* DateTime.now;
-      // Only started runs reached the provider-thread update below. Queued runs and
-      // failures during session setup cannot establish a new telemetry selection.
-      const measuredContext = latestNativeContextUsage(projection, providerThread);
-      const previousSelection =
-        measuredContext?.modelSelection ??
-        projection.runs.findLast(
-          (source) =>
-            source.ordinal < run.ordinal &&
-            source.startedAt !== null &&
-            source.providerThreadId === providerThread.id,
-        )?.modelSelection;
-      const sameSelection =
-        previousSelection === undefined ||
-        modelSelectionsEqual(previousSelection, run.modelSelection);
       const sameNativeThread =
         loadedProviderThread.nativeThreadRef?.nativeId === providerThread.nativeThreadRef?.nativeId;
       const threadUsage = loadedProviderThread.contextUsage ?? providerThread.contextUsage;
       const previousUsage = measuredContext
         ? { ...threadUsage, ...measuredContext.usage }
         : threadUsage;
-      const reuseTelemetry =
-        sameSelection ||
-        (previousSelection !== undefined &&
-          session.canReuseContextUsage?.(previousSelection, run.modelSelection) === true);
-      const knownModelWindow = session.getModelContextWindow?.(
-        run.modelSelection,
-        resolvedRuntimePolicy.cwd,
-      );
       // Persist before delivery. Keep this native transcript's measured
       // occupancy. A different model drops compaction telemetry and uses the
       // new window when that window is known.
-      const handoffUsage = contextUsageForHandoff({
-        sameNativeThread,
-        sameSelection,
-        reuseTelemetry,
-        previousUsage,
-        knownModelWindow,
-      });
+      const compactFirst = sameNativeThread && requiresCompaction && session.compactBeforeTurn;
+      if (compactFirst) {
+        const compacted = yield* loadFromProvider(
+          compactFirst(loadedProviderThread).pipe(Effect.as(loadedProviderThread)),
+        );
+        if (compacted === undefined || !(yield* isCurrentAttemptInStatus("starting"))) return;
+      }
+      const handoffUsage = compactFirst
+        ? null
+        : contextUsageForHandoff({
+            sameNativeThread,
+            sameSelection,
+            reuseTelemetry,
+            previousUsage,
+            knownModelWindow,
+          });
       const runningProviderThread: OrchestrationV2ProviderThread = {
         ...loadedProviderThread,
         contextUsage: handoffUsage,
@@ -1188,7 +1206,7 @@ export const layer: Layer.Layer<
       // Legacy attempts lack native identity; exclude their explicitly recovered
       // history, whose attachments were not replayed into the replacement thread.
       const nativeContextEstimate = Effect.gen(function* () {
-        return sameNativeThread
+        return sameNativeThread && !compactFirst
           ? yield* projectionStore.sumTurnStartHistory(input.threadId, (item) => {
               if (
                 item.runId === run.id ||

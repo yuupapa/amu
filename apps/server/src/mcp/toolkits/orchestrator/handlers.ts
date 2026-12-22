@@ -21,6 +21,18 @@ const handlers = {
       return yield* service.delegateTask(scope, input);
     }),
   ),
+  amu_delegate: McpToolAccess.actsAsCaller(({ task, providerInstanceId, model, clientRequestId }) =>
+    Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+      return yield* service.delegateTask(scope, {
+        task,
+        target: { providerInstanceId, model },
+        clientRequestId,
+        mode: "async",
+      });
+    }),
+  ),
   worker_start: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;

@@ -230,7 +230,11 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
   const initialDraft = {
     ...buildServerProvider({
-      presentation: { displayName: "Antigravity", showInteractionModeToggle: false },
+      presentation: {
+        displayName: "Antigravity",
+        showInteractionModeToggle: false,
+        supportedRuntimeModes: ["approval-required", "auto-accept-edits", "auto"],
+      },
       enabled: settings.enabled,
       checkedAt,
       models: [],

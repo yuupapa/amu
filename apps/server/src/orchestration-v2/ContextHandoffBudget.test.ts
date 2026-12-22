@@ -19,6 +19,7 @@ import * as Schema from "effect/Schema";
 import {
   contextUsageForHandoff,
   handoffBudget,
+  needsSwitchCompaction,
   historyCost,
   historyResponseItems,
   selectHistory,
@@ -688,4 +689,17 @@ describe("handoff delivery", () => {
       assert.equal(calls, 0);
     }),
   );
+});
+
+it("reserves destination space for the prompt without reusing a larger source window", () => {
+  const input = {
+    previousUsage: { usedTokens: 95_999, maxTokens: 1_000_000 },
+    targetWindow: undefined,
+    userText: "続けて",
+    attachments: [],
+  };
+  assert.isTrue(needsSwitchCompaction(input));
+  assert.isFalse(needsSwitchCompaction({ ...input, targetWindow: 200_000 }));
+  assert.isFalse(needsSwitchCompaction({ ...input, userText: "/compact" }));
+  assert.isFalse(needsSwitchCompaction({ ...input, previousUsage: null }));
 });

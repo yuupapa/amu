@@ -1,4 +1,7 @@
+import * as Schema from "effect/Schema";
 import {
+  ProviderInstanceId,
+  TrimmedNonEmptyString,
   OrchestratorMcpCapabilitiesResult,
   OrchestratorMcpCreateThreadsInput,
   OrchestratorMcpCreateThreadsResult,
@@ -83,6 +86,24 @@ export const DelegateTaskTool = Tool.make("delegate_task", {
   dependencies,
 })
   .annotate(Tool.Title, "Delegate a child task")
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.OpenWorld, true);
+
+// Some ACP clients omit tools with nested model option schemas from their catalog.
+const SimpleDelegateTool = Tool.make("amu_delegate", {
+  description:
+    "Delegate one side chat to a specific provider and model when delegate_task is absent. Use task_status with the returned taskId. Reuse clientRequestId only for retries.",
+  parameters: Schema.Struct({
+    task: OrchestratorMcpDelegateTaskInput.fields.task,
+    providerInstanceId: ProviderInstanceId,
+    model: TrimmedNonEmptyString,
+    clientRequestId: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
+  }),
+  success: OrchestratorMcpDelegateTaskResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
   .annotate(Tool.Destructive, true)
   .annotate(Tool.OpenWorld, true);
 
@@ -362,6 +383,7 @@ const ThreadInterruptTool = Tool.make("t3_thread_interrupt", {
 export const OrchestratorToolkit = Toolkit.make(
   OrchestratorCapabilitiesTool,
   DelegateTaskTool,
+  SimpleDelegateTool,
   WorkerStartTool,
   WorkerDoneTool,
   WorkerIdleTool,

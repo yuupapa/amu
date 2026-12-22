@@ -35,6 +35,11 @@ provider context telemetry. Starting a fresh provider conversation clears prior 
 known model capacity. Changing models or context-window options discards stale usage and compaction
 thresholds.
 
+When you switch models in a long conversation, T3 Code checks the measured usage against the
+destination budget before sending your message. Antigravity and Grok run native `/compact` first
+when space is tight. Other adapters can start a fresh provider conversation with selected history
+in the same thread. The full transcript remains visible in T3 Code.
+
 When no capacity information is available, T3 Code assumes a 128,000-token window. It reserves at
 least 16,000 tokens, or a quarter of the window when larger, for instructions, tools, and subsequent
 work. Images reserve an estimated 8,192 tokens each, independent of their file size; other

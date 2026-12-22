@@ -83,8 +83,8 @@ model ends, select another available model before continuing.
 
 Use Antigravity's native `/plan` command for planning. T3 Code's separate Plan mode
 is unavailable. Tool approvals follow [Permission modes](./permission-modes.md).
-Questions with fixed choices still need one of the offered answers, even in
-**Full access**.
+Threads set to **Full access** run in **Supervised** mode with Antigravity.
+Questions with fixed choices still need one of the offered answers.
 
 T3 Code keeps conversation history and file diffs, but Antigravity cannot rewind
 its conversation. Reverting a thread or editing and resubmitting an earlier turn

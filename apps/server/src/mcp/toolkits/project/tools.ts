@@ -100,6 +100,14 @@ const ProjectCloneTool = Tool.make("t3_project_clone", {
 })
   .annotate(Tool.Destructive, true)
   .annotate(Tool.OpenWorld, true);
+const launchDependencies = [
+  ...shared.dependencies,
+  ThreadLaunchService.ThreadLaunchService,
+  ManagedProjectFolders.ManagedProjectFolders,
+  GitVcsDriver.GitVcsDriver,
+  FileSystem.FileSystem,
+  ServerConfig.ServerConfig,
+];
 const ThreadLaunchTool = Tool.make("t3_thread_launch", {
   ...shared,
   description:
@@ -137,19 +145,27 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
     runId: Schema.NullOr(RunId),
     status: Schema.NullOr(OrchestrationV2RunStatus),
   }),
-  dependencies: [
-    ...shared.dependencies,
-    ThreadLaunchService.ThreadLaunchService,
-    ManagedProjectFolders.ManagedProjectFolders,
-    GitVcsDriver.GitVcsDriver,
-    FileSystem.FileSystem,
-    ServerConfig.ServerConfig,
-  ],
+  dependencies: launchDependencies,
+})
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.OpenWorld, true);
+
+const NewChatTool = Tool.make("amu_new_chat", {
+  ...shared,
+  description:
+    "Open one new top-level chat at the project root when t3_thread_launch is absent. Inherit the current model and permissions. Omit message for an empty chat.",
+  parameters: Schema.Struct({
+    title: TrimmedNonEmptyString,
+    message: Schema.optional(Schema.String.check(Schema.isMaxLength(120000))),
+  }),
+  success: ThreadLaunchTool.successSchema,
+  dependencies: launchDependencies,
 })
   .annotate(Tool.Destructive, true)
   .annotate(Tool.OpenWorld, true);
 
 export const ProjectToolkit = Toolkit.make(
+  NewChatTool,
   ThreadLaunchTool,
   ProjectListTool,
   ProjectReadTool,

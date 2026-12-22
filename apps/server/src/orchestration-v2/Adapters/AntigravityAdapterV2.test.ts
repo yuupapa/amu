@@ -83,7 +83,7 @@ describe("AntigravityAdapterV2 flavor", () => {
       );
     assert.equal(mode("approval-required"), "default");
     assert.equal(mode("auto-accept-edits"), "auto_edit");
-    assert.equal(mode("full-access"), "yolo");
+    assert.equal(mode("full-access"), "default");
   });
 
   it("exposes Antigravity's /compact command through the v2 compaction path", () => {
@@ -135,7 +135,7 @@ const layerSession = Layer.mergeAll(
 );
 
 describe("AntigravityAdapterV2 client file system", () => {
-  it.effect("confines agent file requests to the workspace under full access", () =>
+  const exerciseSession = (compact: boolean) =>
     Effect.gen(function* () {
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const fileSystem = yield* FileSystem.FileSystem;
@@ -145,6 +145,7 @@ describe("AntigravityAdapterV2 client file system", () => {
         new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
       );
       type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+      const prompts: unknown[] = [];
       // effect-acp keeps the last handler registered per method; so does this.
       let readTextFile: Parameters<RuntimeService["handleReadTextFile"]>[0] | undefined;
       let writeTextFile: Parameters<RuntimeService["handleWriteTextFile"]>[0] | undefined;
@@ -167,6 +168,10 @@ describe("AntigravityAdapterV2 client file system", () => {
             Effect.provideService(Crypto.Crypto, crypto),
             Effect.map((runtime): RuntimeService => ({
               ...runtime,
+              prompt: (params) => {
+                prompts.push(params.prompt);
+                return runtime.prompt(params);
+              },
               handleReadTextFile: (handler) =>
                 Effect.sync(() => {
                   readTextFile = handler;
@@ -204,7 +209,13 @@ describe("AntigravityAdapterV2 client file system", () => {
         modelSelection,
         runtimePolicy,
       });
-      yield* session.ensureThread({ threadId, modelSelection, runtimePolicy });
+      const thread = yield* session.ensureThread({ threadId, modelSelection, runtimePolicy });
+      if (compact) {
+        assert.isDefined(session.compactBeforeTurn);
+        yield* session.compactBeforeTurn!(thread);
+        assert.deepEqual(prompts, [[{ type: "text", text: "/compact" }]]);
+        return;
+      }
       if (readTextFile === undefined || writeTextFile === undefined) {
         return yield* Effect.die("Antigravity sessions must serve client file requests");
       }
@@ -279,8 +290,11 @@ describe("AntigravityAdapterV2 client file system", () => {
         context("fs/read_text_file"),
       );
       assert.equal(viaInsideLink.content, "inside");
-    }).pipe(Effect.provide(layerSession), Effect.scoped),
+    }).pipe(Effect.provide(layerSession), Effect.scoped);
+  it.effect("confines agent file requests to the workspace under full access", () =>
+    exerciseSession(false),
   );
+  it.effect("sends only /compact during model switch preflight", () => exerciseSession(true));
 });
 
 describe("AntigravityAdapterV2 workspace changes", () => {

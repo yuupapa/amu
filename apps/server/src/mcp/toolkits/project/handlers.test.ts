@@ -39,7 +39,7 @@ it.effect("attributes a launched thread's first message to the calling thread", 
       projectId,
       providerInstanceId,
       modelSelection,
-      runtimeMode: "full-access",
+      runtimeMode: "approval-required",
       interactionMode: "default",
       activeRunId: "active-run",
       archivedAt: null,
@@ -65,6 +65,7 @@ it.effect("attributes a launched thread's first message to the calling thread", 
       }),
       Layer.mock(ThreadLaunch.ThreadLaunchService)({
         launch: (input) => {
+          expect(input.runtimeMode).toBe("approval-required");
           launchedSender = input.initialMessage?.senderThreadId;
           return Effect.succeed({
             threadId: input.threadId,
@@ -96,6 +97,11 @@ it.effect("attributes a launched thread's first message to the calling thread", 
       .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(layerDependencies));
     expect(result.at(-1)?.result).toMatchObject({ projectId, modelSelection });
     expect(launchedSender).toBe(sourceThreadId);
+    const empty = yield* toolkit
+      .handle("amu_new_chat", { title: "Empty" })
+      .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(layerDependencies));
+    expect(empty.at(-1)?.result).toMatchObject({ projectId, modelSelection, runId: null });
+    expect(launchedSender).toBeUndefined();
   }),
 );
 

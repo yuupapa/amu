@@ -259,7 +259,7 @@ describe("antigravityPermissionMode", () => {
     { runtimeMode: "approval-required", nativeMode: "default" },
     { runtimeMode: "auto", nativeMode: "default" },
     { runtimeMode: "auto-accept-edits", nativeMode: "auto_edit" },
-    { runtimeMode: "full-access", nativeMode: "yolo" },
+    { runtimeMode: "full-access", nativeMode: "default" },
   ] satisfies ReadonlyArray<{ runtimeMode: RuntimeMode; nativeMode: string }>)(
     "maps $runtimeMode to $nativeMode",
     ({ runtimeMode, nativeMode }) => {

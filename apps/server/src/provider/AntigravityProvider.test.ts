@@ -242,6 +242,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
           models: [],
           setup: { canAuthenticate: true, canInstall: true },
           showInteractionModeToggle: false,
+          supportedRuntimeModes: ["approval-required", "auto-accept-edits", "auto"],
           supportsConversationRollback: false,
           supportsTextGeneration: false,
         });

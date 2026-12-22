@@ -35,7 +35,6 @@ session-wide choice, because Grok would remember that command for the whole proj
 ACP Registry agents run their own tools in their own mode; T3 Code answers their approval requests
 by the permission mode. See [ACP Registry permissions](./providers-acp.md#permissions-and-terminals).
 
-Antigravity can still send native approval requests in **Full access**. It only offers remembered
-approvals for actions that support them.
+Antigravity uses **Supervised** when a thread is set to **Full access**.
 
 See the [provider guides](./install.md#providers) for setup and provider-specific limits.

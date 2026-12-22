@@ -137,6 +137,21 @@ export function handoffBudget(input: {
   );
 }
 
+// Never assume a larger source model's capacity on a switch. Without
+// destination metadata use the same conservative allowance as handoffBudget.
+export function needsSwitchCompaction(input: {
+  readonly previousUsage: ThreadTokenUsageSnapshot | null | undefined;
+  readonly targetWindow: number | undefined;
+  readonly userText: string;
+  readonly attachments: ReadonlyArray<ChatAttachment>;
+}) {
+  const used = input.previousUsage?.usedTokens;
+  if (!used || input.userText.trim().toLowerCase() === "/compact") return false;
+  const window = input.targetWindow ?? 128_000;
+  const current = Buffer.byteLength(input.userText) + attachmentTokenAllowance(input.attachments);
+  return used + current >= window - Math.max(16_000, Math.ceil(window / 4));
+}
+
 export function historicalMessage(
   item: OrchestrationV2TurnItem,
 ): OrchestrationV2HistoricalMessage | null {

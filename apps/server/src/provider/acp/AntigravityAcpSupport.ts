@@ -109,10 +109,9 @@ export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(
 
 export function antigravityPermissionMode(runtimeMode: RuntimeMode): string {
   switch (runtimeMode) {
-    case "full-access":
-      return "yolo";
     case "auto-accept-edits":
       return "auto_edit";
+    case "full-access":
     case "auto":
     case "approval-required":
       return "default";

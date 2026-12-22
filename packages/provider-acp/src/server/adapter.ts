@@ -7478,6 +7478,47 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           startTurn,
           ...(flavor.supportsCompaction === true
             ? {
+                compactBeforeTurn: (thread: OrchestrationV2ProviderThread) =>
+                  runtimeTransitionPermit
+                    .withPermit(
+                      Effect.gen(function* () {
+                        const id = yield* nativeThreadId(driver, thread);
+                        if (
+                          (yield* Ref.get(activeSessionId)) !== id ||
+                          (yield* Ref.get(activeTurn)) !== null
+                        ) {
+                          return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+                            driver,
+                            detail: "Cannot compact an inactive or busy ACP session",
+                          });
+                        }
+                        const result = yield* runtime.prompt({
+                          prompt: [{ type: "text", text: "/compact" }],
+                        });
+                        if (result.stopReason !== "end_turn") {
+                          return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+                            driver,
+                            detail: `ACP compaction stopped: ${result.stopReason}`,
+                          });
+                        }
+                        yield* Ref.update(contextUsageBySessionId, (current) => {
+                          const next = new Map(current);
+                          next.delete(id);
+                          return next;
+                        });
+                      }),
+                    )
+                    .pipe(
+                      Effect.mapError(
+                        (cause) =>
+                          new ProviderAdapter.ProviderAdapterResumeThreadError({
+                            driver,
+                            providerSessionId: input.providerSessionId,
+                            providerThreadId: thread.id,
+                            cause,
+                          }),
+                      ),
+                    ),
                 compactThread: (turnInput: ProviderAdapter.ProviderAdapterV2TurnInput) =>
                   startTurn({
                     ...turnInput,
