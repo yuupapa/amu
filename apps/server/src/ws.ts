@@ -1212,7 +1212,7 @@ const layerWsCoreRpc = (
   previewAutomationBroker: PreviewAutomationBroker.PreviewAutomationBroker["Service"],
   serverBrowser: ServerBrowser.ServerBrowser["Service"],
   /** Records whether this client's messages come from another device. */
-  noteRequester: (threadId: ThreadId) => Effect.Effect<void>,
+  noteRequester: (threadId: ThreadId, messageId: MessageId | null) => Effect.Effect<void>,
 ) =>
   ServerWsCoreRpcGroup.toLayer(
     Effect.gen(function* () {
@@ -1956,9 +1956,11 @@ const layerWsCoreRpc = (
               : {}),
           }).pipe(
             Effect.andThen(
-              command.type === "message.dispatch" || command.type === "runtime-request.respond"
-                ? noteRequester(command.threadId)
-                : Effect.void,
+              command.type === "message.dispatch"
+                ? noteRequester(command.threadId, command.messageId)
+                : command.type === "runtime-request.respond"
+                  ? noteRequester(command.threadId, null)
+                  : Effect.void,
             ),
             Effect.andThen(
               startup
@@ -2079,7 +2081,9 @@ const layerWsCoreRpc = (
             "orchestration_v2.project_id": input.projectId,
           }).pipe(
             Effect.andThen(
-              input.threadId === undefined ? Effect.void : noteRequester(input.threadId),
+              input.threadId === undefined
+                ? Effect.void
+                : noteRequester(input.threadId, input.initialMessage?.messageId ?? null),
             ),
             Effect.andThen(
               startup
@@ -2130,8 +2134,12 @@ const layerWsCoreRpc = (
                         Effect.ignore,
                       ),
                   ),
-                  // A launch without an id learns it only now.
-                  Effect.tap((result) => noteRequester(result.projection.thread.id)),
+                  // Clients choose the thread id themselves; one that does not is noted only now.
+                  Effect.tap((result) =>
+                    input.threadId === undefined
+                      ? noteRequester(result.projection.thread.id, null)
+                      : Effect.void,
+                  ),
                   Effect.map((result) => ({
                     ...result,
                     projection: projectThreadProjectionForWire(result.projection),
@@ -3352,7 +3360,8 @@ const layerWsRpc = (
       clientAnalyticsProps,
       previewAutomationBroker,
       serverBrowser,
-      (threadId) => remoteRequesters.note(threadId, !desktopSession),
+      (threadId, messageId) =>
+        remoteRequesters.note({ threadId, messageId, remote: !desktopSession }),
     ),
   );
 

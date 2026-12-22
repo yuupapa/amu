@@ -118,6 +118,7 @@ const harness = (options: HarnessOptions = {}) =>
     });
 
     const threadsLayer = Layer.mock(ThreadManagementService.ThreadManagementService)({
+      getThreadRecords: () => Effect.succeed({ runs: [] } as never),
       getThreadShell: (id) =>
         Effect.succeed(
           id === threadId || id === otherThreadId
@@ -350,7 +351,7 @@ it.layer(NodeServices.layer)("CreatorOpen", (it) => {
     Effect.gen(function* () {
       const h = yield* harness();
       const project = yield* h.hyperframes(NodePath.join(h.work, "promo"));
-      yield* h.requesters.note(threadId, true);
+      yield* h.requesters.note({ threadId, messageId: null, remote: true });
       const opened = yield* h.opener.open({ path: "promo", threadId, openedBy: "agent" });
       expect(opened.view).toBe("stream");
       const tabs = yield* h.previews.list({ threadId });

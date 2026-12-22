@@ -102,6 +102,7 @@ const harness = (options: { readonly enabled?: boolean } = {}) =>
         Layer.provide(
           Layer.mock(ThreadManagementService.ThreadManagementService)({
             getThreadShell: (id) => Effect.succeed(id === threadId ? liveThreadShell(id) : null),
+            getThreadRecords: () => Effect.succeed({ runs: [] } as never),
           }),
         ),
         Layer.provide(
@@ -169,7 +170,7 @@ it.live("streams to the user's other device, and opens its window again back at 
   Effect.scoped(
     Effect.gen(function* () {
       const { opener, previews, requesters } = yield* harness();
-      yield* requesters.note(threadId, true);
+      yield* requesters.note({ threadId, messageId: null, remote: true });
       const remote = yield* opener.open({ threadId, openedBy: "agent" });
       expect(remote.view).toBe("stream");
       const streamed = (yield* previews.list({ threadId })).sessions;
@@ -178,7 +179,7 @@ it.live("streams to the user's other device, and opens its window again back at 
         [remote.tabId, "server", true, undefined],
       ]);
 
-      yield* requesters.note(threadId, false);
+      yield* requesters.note({ threadId, messageId: null, remote: false });
       const local = yield* opener.open({ threadId, openedBy: "agent" });
       expect(local.view).toBe("window");
       const shown = (yield* previews.list({ threadId })).sessions;
