@@ -56,5 +56,7 @@ export type GalleryOpenByUserInput = typeof GalleryOpenByUserInput.Type;
 export const GalleryOpenResult = Schema.Struct({
   tabId: TrimmedNonEmptyString.check(Schema.isMaxLength(128)),
   url: TrimmedNonEmptyString,
+  /** `stream`: a server tab the user's other device streams. `window`: the desktop's own window. */
+  view: Schema.optional(Schema.Literals(["window", "stream"])),
 });
 export type GalleryOpenResult = typeof GalleryOpenResult.Type;

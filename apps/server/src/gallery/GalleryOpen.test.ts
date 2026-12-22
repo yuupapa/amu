@@ -22,6 +22,7 @@ import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as DesktopBrowserChannel from "../preview/DesktopBrowserChannel.ts";
 import * as PreviewManager from "../preview/Manager.ts";
+import * as RemoteRequesters from "../preview/RemoteRequesters.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import * as GalleryOpen from "./GalleryOpen.ts";
 
@@ -97,6 +98,7 @@ const harness = (options: { readonly enabled?: boolean } = {}) =>
         killGraceMs: 500,
       }).pipe(
         Layer.provideMerge(PreviewManager.layer),
+        Layer.provideMerge(RemoteRequesters.layer),
         Layer.provide(
           Layer.mock(ThreadManagementService.ThreadManagementService)({
             getThreadShell: (id) => Effect.succeed(id === threadId ? liveThreadShell(id) : null),
@@ -122,6 +124,7 @@ const harness = (options: { readonly enabled?: boolean } = {}) =>
       url,
       opener: Context.get(context, GalleryOpen.GalleryOpen),
       previews: Context.get(context, PreviewManager.PreviewManager),
+      requesters: Context.get(context, RemoteRequesters.RemoteRequesters),
     };
   });
 
@@ -160,6 +163,30 @@ it.live(
         expect(yield* waitUntil(Effect.map(answers(url), (up) => !up))).toBe(true);
       }),
     ),
+);
+
+it.live("streams to the user's other device, and opens its window again back at the desktop", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { opener, previews, requesters } = yield* harness();
+      yield* requesters.note(threadId, true);
+      const remote = yield* opener.open({ threadId, openedBy: "agent" });
+      expect(remote.view).toBe("stream");
+      const streamed = (yield* previews.list({ threadId })).sessions;
+      // The phone lists only `server` tabs; a Gallery mark would pop out on the desktop instead.
+      expect(streamed.map((tab) => [tab.tabId, tab.runtime, tab.reveal, tab.gallery])).toEqual([
+        [remote.tabId, "server", true, undefined],
+      ]);
+
+      yield* requesters.note(threadId, false);
+      const local = yield* opener.open({ threadId, openedBy: "agent" });
+      expect(local.view).toBe("window");
+      const shown = (yield* previews.list({ threadId })).sessions;
+      expect(shown.map((tab) => [tab.tabId, tab.runtime, tab.gallery])).toEqual([
+        [local.tabId, undefined, { label: "素材ギャラリー" }],
+      ]);
+    }),
+  ),
 );
 
 it.live("is refused while the setting is off", () =>

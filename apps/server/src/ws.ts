@@ -197,6 +197,7 @@ import { makeCreatorWsHandlers } from "./creator/creatorWsHandlers.ts";
 import * as CreatorSender from "./creator/CreatorSender.ts";
 import * as CreatorService from "./creator/CreatorService.ts";
 import * as GalleryOpen from "./gallery/GalleryOpen.ts";
+import * as RemoteRequesters from "./preview/RemoteRequesters.ts";
 import * as ServerBrowser from "./preview/ServerBrowser.ts";
 import * as DeviceService from "./device/DeviceService.ts";
 import { remoteSshDeviceHosts } from "./device/localSshDeviceHost.ts";
@@ -1210,6 +1211,8 @@ const layerWsCoreRpc = (
   clientAnalyticsProps: Readonly<Record<string, unknown>>,
   previewAutomationBroker: PreviewAutomationBroker.PreviewAutomationBroker["Service"],
   serverBrowser: ServerBrowser.ServerBrowser["Service"],
+  /** Records whether this client's messages come from another device. */
+  noteRequester: (threadId: ThreadId) => Effect.Effect<void>,
 ) =>
   ServerWsCoreRpcGroup.toLayer(
     Effect.gen(function* () {
@@ -1953,6 +1956,11 @@ const layerWsCoreRpc = (
               : {}),
           }).pipe(
             Effect.andThen(
+              command.type === "message.dispatch" || command.type === "runtime-request.respond"
+                ? noteRequester(command.threadId)
+                : Effect.void,
+            ),
+            Effect.andThen(
               startup
                 .enqueueCommand(
                   // A retry also restarts the preparation work the launch owns.
@@ -2071,6 +2079,9 @@ const layerWsCoreRpc = (
             "orchestration_v2.project_id": input.projectId,
           }).pipe(
             Effect.andThen(
+              input.threadId === undefined ? Effect.void : noteRequester(input.threadId),
+            ),
+            Effect.andThen(
               startup
                 .enqueueCommand(
                   ThreadMessageIntake.launchThread({
@@ -2119,6 +2130,8 @@ const layerWsCoreRpc = (
                         Effect.ignore,
                       ),
                   ),
+                  // A launch without an id learns it only now.
+                  Effect.tap((result) => noteRequester(result.projection.thread.id)),
                   Effect.map((result) => ({
                     ...result,
                     projection: projectThreadProjectionForWire(result.projection),
@@ -3317,6 +3330,7 @@ const layerWsRpc = (
   galleryOpen: GalleryOpen.GalleryOpen["Service"],
   /** The desktop app's own session on a loopback socket; the Creator surface needs it. */
   desktopSession: boolean,
+  remoteRequesters: RemoteRequesters.RemoteRequesters["Service"],
 ) =>
   Layer.merge(
     ServerWsCreatorRpcGroup.toLayer(
@@ -3338,6 +3352,7 @@ const layerWsRpc = (
       clientAnalyticsProps,
       previewAutomationBroker,
       serverBrowser,
+      (threadId) => remoteRequesters.note(threadId, !desktopSession),
     ),
   );
 
@@ -3357,6 +3372,7 @@ export const layer = Layer.unwrap(
     const creatorSender = yield* CreatorSender.CreatorSender;
     const creatorOpen = yield* CreatorOpen.CreatorOpen;
     const galleryOpen = yield* GalleryOpen.GalleryOpen;
+    const remoteRequesters = yield* RemoteRequesters.RemoteRequesters;
     const serverSelfUpdate = yield* ServerSelfUpdate.ServerSelfUpdate;
     const pullRequests = yield* PullRequestService.PullRequestService;
     const sql = yield* SqlClient.SqlClient;
@@ -3418,6 +3434,7 @@ export const layer = Layer.unwrap(
               creatorOpen,
               galleryOpen,
               isDesktopAppSession(session, deriveAuthClientMetadata({ request }).ipAddress),
+              remoteRequesters,
             ).pipe(
               Layer.provideMerge(RpcSerialization.layerJson),
               // Request fibers run in the handlers' context, so this reporter sees

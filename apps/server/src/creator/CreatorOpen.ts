@@ -29,6 +29,9 @@
  *   binding, close the tab, stop the preview when no other open uses its folder,
  *   remove the review copy.
  * - Opens and releases of one project run one at a time.
+ * - An agent's open for a user on another device is a plain server tab, which
+ *   that device streams (`RemoteRequesters`). It plays the project; comments need
+ *   the desktop's Creator tab.
  */
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
@@ -61,6 +64,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as DesktopBrowserChannel from "../preview/DesktopBrowserChannel.ts";
 import * as PreviewManager from "../preview/Manager.ts";
+import * as RemoteRequesters from "../preview/RemoteRequesters.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { CreatorFileError, openCreatorRoot } from "./creatorFiles.ts";
@@ -212,6 +216,7 @@ export const make = (options: CreatorOpenOptions = {}) =>
     const creator = yield* CreatorService;
     const supervisor = yield* CreatorPreviewSupervisor.CreatorPreviewSupervisor;
     const previews = yield* PreviewManager.PreviewManager;
+    const remoteRequesters = yield* RemoteRequesters.RemoteRequesters;
     const ffprobe = options.ffprobe ?? ((file: string) => runFfprobe(file));
     const afterRelease = options.afterRelease ?? (() => Effect.void);
 
@@ -432,6 +437,8 @@ export const make = (options: CreatorOpenOptions = {}) =>
         });
         undo.push(creator.revoke(binding.bindingId));
 
+        const stream =
+          input.openedBy === "agent" && (yield* remoteRequesters.isRemote(input.threadId));
         let attached = false;
         const snapshot = yield* previews
           .open({
@@ -439,7 +446,9 @@ export const make = (options: CreatorOpenOptions = {}) =>
             url: preview.url,
             // An agent's open asks viewers to show the tab; the user opened it where they look.
             ...(input.openedBy === "agent" ? { reveal: true } : {}),
-            creator: { bindingId: binding.bindingId, label: source.label },
+            ...(stream
+              ? { runtime: "server" }
+              : { creator: { bindingId: binding.bindingId, label: source.label } }),
             beforePublish: (opened) => {
               attached = creator.attachTabNow(binding.bindingId, opened.tabId);
             },
@@ -486,6 +495,7 @@ export const make = (options: CreatorOpenOptions = {}) =>
           projectId,
           epoch: binding.epoch,
           tabId: snapshot.tabId,
+          view: stream ? "stream" : "window",
         } satisfies CreatorOpenResult;
       }).pipe(
         Effect.onError(() =>

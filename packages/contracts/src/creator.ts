@@ -358,6 +358,8 @@ export const CreatorOpenResult = Schema.Struct({
   projectId: CreatorProjectId,
   epoch: CreatorEpoch,
   tabId: TrimmedNonEmptyString.check(Schema.isMaxLength(128)),
+  /** `stream`: a server tab the user's other device streams. `window`: the desktop's own window. */
+  view: Schema.optional(Schema.Literals(["window", "stream"])),
 });
 export type CreatorOpenResult = typeof CreatorOpenResult.Type;
 
