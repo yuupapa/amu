@@ -1,6 +1,8 @@
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeUtil from "node:util";
 import { afterEach, expect, it } from "vite-plus/test";
 import { amuConnectConfig, checkAmuConnect } from "./amu-connect.mjs";
 
@@ -39,4 +41,22 @@ it("rejects a bundle that depends on the build machine for Connect", () => {
     if (previous === undefined) delete process.env.T3CODE_RELAY_URL;
     else process.env.T3CODE_RELAY_URL = previous;
   }
+});
+
+const script = NodePath.join(import.meta.dirname, "amu-connect.mjs");
+const cli = (...args) =>
+  NodeChildProcess.execFileSync(process.execPath, [script, ...args], {
+    encoding: "utf8",
+    stdio: "pipe",
+  });
+
+it("prints the release settings for the Windows workflow", () => {
+  expect(NodeUtil.parseEnv(cli("env"))).toEqual(amuConnectConfig());
+});
+
+it("fails the Windows workflow when the installer lacks Connect", () => {
+  const built = fixture(`console.log("  link   ok\\n  status   ok")`);
+  expect(cli("check", process.execPath, built)).toContain("built in");
+  expect(() => cli("check", process.execPath, fixture(`console.log("unavailable")`))).toThrow();
+  expect(() => cli("check", process.execPath)).toThrow();
 });

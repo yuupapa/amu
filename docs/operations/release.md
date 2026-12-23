@@ -475,6 +475,8 @@ Amu は上の Release ワークフローを使いません。Mac で `node scrip
 
 Mac 版の Info.plist は Amu のものになります。識別子は `local.amu.desktop` で、登録するリンクは `amu` だけです。Web ページの受け先にはならず、使用目的の説明も Amu の名前になります。アプリ内の更新は Resources だけを入れ替えるので、最初に入れたときの Info.plist がずっと残ります。本家の識別子や `t3code`・`http(s)` のリンクが混ざった版を出すと、それを新しく入れた人の Mac に残り続けるので、スクリプトはビルドのあとで Info.plist を確かめ、Amu のものでなければ止まります。設定は `scripts/build-desktop-artifact.ts` の `withAmuMacIdentity` にあります。Windows の appId は `com.yuupapa.amu` のまま変えません。NSIS の更新がこの値で前の版を見つけるためです。
 
+Mac 版にも Windows 版にも、T3 Connect の公開設定（`.env.example` にある 4 つの値）を `scripts/lib/amu-connect.mjs` で組み込みます。どちらもできあがったアプリで `connect` コマンドが使えるかを確かめ、設定が欠けていれば公開の前に止まります。
+
 ワークフローは yuupapa/amu の既定ブランチ `amu` に置いてある版が動きます。ビルドするコミットは入力の `commit` で決まります。`-f dry_run=true` を付けると、リリースには触りません。インストーラーを Actions の成果物として残し、本家 T3 Code の最新版と一緒にランナーへ入れて確かめます。Amu が `Programs\amu` に入ること、5233 番ポートで待ち受けること、データが `%APPDATA%\Amu\runtime` にできて `~/.t3` には書かないこと、本家と同時に起動できること、アンインストールしても Amu のデータと本家が残ることを見ます。
 
 Windows のビルドが失敗したら、`gh run view --repo yuupapa/amu --log-failed` で原因を見て、`gh workflow run amu-windows-release.yml --repo yuupapa/amu -f tag=v<版> -f commit=<sha>` でやり直します。Mac 版だけ先に出す場合は `gh release edit v<版> --repo yuupapa/amu --draft=false --latest` を実行します。Windows の成果物は、あとで同じワークフローを動かせば追加されます。

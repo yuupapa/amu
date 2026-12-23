@@ -188,7 +188,23 @@ jobs:
           else
             echo "Windows signing disabled (missing one or more Azure Trusted Signing secrets)."
           fi
+          # Public T3 Connect identifiers only, as in the Mac build.
+          connect_env="$(node scripts/lib/amu-connect.mjs env)"
+          set -a
+          eval "$connect_env"
+          set +a
           node scripts/build-desktop-artifact.ts "${args[@]}"
+
+      # Checks the shipped payload, so a release cannot go out without Connect.
+      - name: Check T3 Connect is in the installer
+        shell: bash
+        run: |
+          set -euo pipefail
+          7z x -y -o"$RUNNER_TEMP/nsis" release/Amu-*-x64.exe >/dev/null
+          7z x -y -o"$RUNNER_TEMP/amu" "$RUNNER_TEMP/nsis/\$PLUGINSDIR/app-64.7z" >/dev/null
+          node scripts/lib/amu-connect.mjs check \
+            "$RUNNER_TEMP/amu/Amu.exe" \
+            "$RUNNER_TEMP/amu/resources/server.asar/apps/server/dist/bin.mjs"
 
       - name: Keep the installer as a workflow artifact
         if: inputs.dry_run
@@ -269,6 +285,12 @@ jobs:
           if (-not (Test-Path $runtime)) { throw "$runtime was not created." }
           Get-ChildItem $runtime -Depth 0 | Select-Object -ExpandProperty FullName
           if (Test-Path (Join-Path $env:USERPROFILE ".t3")) { throw "Amu wrote to ~/.t3, upstream T3 Code's folder." }
+          # The launcher users run to link this PC; the relay client must support Windows.
+          $status = & (Join-Path $runtime "bin\t3.cmd") connect status --json
+          if ($LASTEXITCODE -ne 0) { throw "connect status exited with $LASTEXITCODE." }
+          $relayClient = ($status | Out-String | ConvertFrom-Json).relayClient
+          if ($relayClient.status -notin @("missing", "available")) { throw "T3 Connect relay client is $($relayClient.status)." }
+          Write-Host "T3 Connect relay client: $($relayClient.status)"
           # Give the window time to render so the screenshot shows the real first screen.
           Start-Sleep -Seconds 20
           Save-Screen "1-amu"

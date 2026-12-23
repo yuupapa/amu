@@ -1,5 +1,9 @@
 // Amu updates replace the whole app. Embed only the public client identifiers,
-// leaving each Mac's link preference and credentials in its runtime directory.
+// leaving each computer's link preference and credentials in its runtime directory.
+//
+// scripts/amu-release.mjs imports this for the Mac build. The Windows workflow runs it:
+//   node scripts/lib/amu-connect.mjs env                   prints KEY=value lines
+//   node scripts/lib/amu-connect.mjs check <exe> <entry>   fails if the build lacks Connect
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeUtil from "node:util";
@@ -33,6 +37,10 @@ export function checkAmuConnect(executable, entry) {
     env: {
       PATH: process.env.PATH,
       HOME: process.env.HOME,
+      // Windows programs need these to start; Node skips them where they are unset.
+      SystemRoot: process.env.SystemRoot,
+      TEMP: process.env.TEMP,
+      USERPROFILE: process.env.USERPROFILE,
       ELECTRON_RUN_AS_NODE: "1",
       NO_COLOR: "1",
     },
@@ -41,5 +49,17 @@ export function checkAmuConnect(executable, entry) {
   });
   if (!/^\s*link\s+/m.test(help) || !/^\s*status\s+/m.test(help)) {
     throw new Error("Amu update lacks built-in T3 Connect support");
+  }
+}
+
+if (import.meta.main) {
+  const [command, executable, entry] = process.argv.slice(2);
+  if (command === "env") {
+    for (const [name, value] of Object.entries(amuConnectConfig())) console.log(`${name}=${value}`);
+  } else if (command === "check" && executable && entry) {
+    checkAmuConnect(executable, entry);
+    console.log("T3 Connect is built in.");
+  } else {
+    throw new Error("Usage: amu-connect.mjs env | check <executable> <server entry>");
   }
 }
