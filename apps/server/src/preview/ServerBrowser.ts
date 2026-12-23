@@ -218,6 +218,8 @@ export class ServerBrowser extends Context.Service<
       readonly maxHeight: number;
       readonly quality: number;
       readonly canOperate: boolean;
+      /** The signed-in client, so its new connection can inherit control from its old one. */
+      readonly clientId?: string;
     }) => Effect.Effect<
       ServerBrowserViewer,
       ServerBrowserTabNotFoundError | ServerBrowserLaunchError,
@@ -266,8 +268,7 @@ interface ViewerState {
   inputAt: number;
   /** Panel bounds, retained in fixed mode; passive viewers never request a size. */
   requestedSize: { width: number; height: number; order: number } | null;
-  /** Attached while another viewer had control, so it takes over when that one disconnects. */
-  awaitsControl: boolean;
+  readonly clientId: string | undefined;
 }
 
 interface EncoderWindow {
@@ -2235,7 +2236,7 @@ const make = Effect.gen(function* () {
         scrolledAt: 0,
         inputAt: 0,
         requestedSize: null,
-        awaitsControl: false,
+        clientId: input.clientId,
       };
       yield* Effect.acquireRelease(
         Effect.sync(() => {
@@ -2244,13 +2245,18 @@ const make = Effect.gen(function* () {
         }),
         () =>
           Effect.promise(async () => {
+            const heldControl = tab.control.controller === viewer.id;
             await tab.control.disconnect(viewer.id, () => releaseViewerInput(viewer, session));
             tab.viewers.delete(viewer);
             // A client that reconnects (a phone does as its layout settles) can attach
             // before its old connection is gone, and would be left without control.
-            const next = [...tab.viewers].findLast((other) => other.awaitsControl);
+            const next =
+              heldControl && tab.control.agentId === null && viewer.clientId !== undefined
+                ? [...tab.viewers].findLast(
+                    (other) => other.canOperate && other.clientId === viewer.clientId,
+                  )
+                : undefined;
             if (next && tab.control.controller === null) {
-              next.awaitsControl = false;
               void tab.control.take(next.id).catch(constVoid);
               pushFileChooser(tab);
             }
@@ -2258,12 +2264,8 @@ const make = Effect.gen(function* () {
             reportLiveTabs();
           }),
       );
-      if (input.canOperate && tab.control.agentId === null) {
-        if (tab.control.controller === null) {
-          yield* Effect.promise(() => tab.control.take(viewer.id));
-        } else {
-          viewer.awaitsControl = true;
-        }
+      if (input.canOperate && tab.control.agentId === null && tab.control.controller === null) {
+        yield* Effect.promise(() => tab.control.take(viewer.id));
       }
       broadcastControl(tab);
       pushFileChooser(tab);
@@ -2350,8 +2352,6 @@ const make = Effect.gen(function* () {
                 await taking;
                 pushFileChooser(tab);
               } else if (message.type === "releaseControl") {
-                // Letting go on purpose leaves the tab free, for an agent too.
-                for (const other of tab.viewers) other.awaitsControl = false;
                 const releasing = tab.control.release(viewer.id, () =>
                   releaseViewerInput(viewer, session),
                 );
@@ -2369,9 +2369,15 @@ const make = Effect.gen(function* () {
                     : {}),
                 });
               } else {
+                const size = tab.page.viewportSize();
                 await tab.control.human(viewer.id, () =>
                   dispatchViewerInput(tab, session, viewer, message),
                 );
+                const resized = tab.page.viewportSize();
+                // Chromium does not always send a frame for a resize, which would leave
+                // the old picture stretched into the new size.
+                if (size?.width !== resized?.width || size?.height !== resized?.height)
+                  void pushStill();
               }
             } catch {
               // Rejected ownership cannot mutate the page; refresh the viewer's controls.

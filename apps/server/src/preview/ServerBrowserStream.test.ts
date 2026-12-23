@@ -146,6 +146,7 @@ it.effect.each([
         maxHeight: 800,
         quality: 70,
         canOperate,
+        clientId: "stream-test",
       },
     ]);
     // In particular, a one-use ticket must never be authenticated a second

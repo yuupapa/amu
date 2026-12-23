@@ -1354,12 +1354,22 @@ it.live("a viewer that reconnects before its old connection ends gets control", 
         outputs.flatMap((output) => (output._tag === "control" ? [output.controller] : [])).at(-1);
       const old = yield* Scope.make();
       yield* browser
-        .attachViewer(viewerInput(opened.tabId, true))
+        .attachViewer({ ...viewerInput(opened.tabId, true), clientId: "phone" })
         .pipe(Effect.provideService(Scope.Scope, old));
-      const viewer = yield* browser.attachViewer(viewerInput(opened.tabId, true));
+      const viewer = yield* browser.attachViewer({
+        ...viewerInput(opened.tabId, true),
+        clientId: "phone",
+      });
+      // Someone else watching must not end up in control, which would lock agents out.
+      const other = yield* browser.attachViewer({
+        ...viewerInput(opened.tabId, true),
+        clientId: "laptop",
+      });
       expect(lastController(yield* Queue.clear(viewer.output))).toBe("another-viewer");
       yield* Scope.close(old, Exit.void);
       expect(lastController(yield* Queue.clear(viewer.output))).toBe("you");
+      yield* viewer.input({ type: "releaseControl" });
+      expect(lastController(yield* Queue.clear(other.output))).toBe("unclaimed");
     }),
   ).pipe(Effect.provide(layer)),
 );
