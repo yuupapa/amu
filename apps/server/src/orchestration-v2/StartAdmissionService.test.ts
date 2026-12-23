@@ -29,6 +29,7 @@ import * as StartAdmission from "./StartAdmissionService.ts";
 
 const providerInstanceId = ProviderInstanceId.make("codex");
 const modelSelection = { instanceId: providerInstanceId, model: "gpt-5" };
+const decodeSettings = Schema.decodeSync(OrchestrationSettings);
 const parentId = ThreadId.make("thread:admission-parent");
 
 const layerDatabase = SqlitePersistence.layerMemory;
@@ -275,7 +276,7 @@ it.effect("a read failure starts the work", () =>
 );
 
 it("start limits default to four runs and waiting on memory", () => {
-  const settings = Schema.decodeUnknownSync(OrchestrationSettings)({});
+  const settings = decodeSettings({});
   assert.equal(settings.maxConcurrentDelegatedRuns, 4);
   assert.isTrue(settings.holdStartsOnMemoryPressure);
 });

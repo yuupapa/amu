@@ -114,6 +114,10 @@ describe("OrchestratorMcpService", () => {
                         ...task,
                         result: null,
                         status: "running" as const,
+                        startHold: {
+                          reason: "memory" as const,
+                          since: DateTime.makeUnsafe("2026-10-03T10:00:00Z"),
+                        },
                       })),
                     }
                   : parentProjection
@@ -166,6 +170,10 @@ describe("OrchestratorMcpService", () => {
         assert.equal(pending.status, "running");
         assert.equal(pending.workState, "waiting_for_children");
         assert.isNull(pending.summary);
+        assert.deepEqual(pending.startHold, {
+          reason: "memory",
+          since: "2026-10-03T10:00:00.000Z",
+        });
         assert.equal(yield* Ref.get(acknowledgementAttempts), 0);
         hasNestedWork = false;
         const error = yield* service.taskStatus(scope, taskId).pipe(Effect.flip);
@@ -174,6 +182,7 @@ describe("OrchestratorMcpService", () => {
         const result = yield* service.taskStatus(scope, taskId);
         assert.equal(result.status, "completed");
         assert.equal(result.summary, "terminal result");
+        assert.isNull(result.startHold);
         assert.equal(result.latestTerminalRunId, childRunId);
         assert.equal(result.latestTerminalStatus, "completed");
         const commandIds = yield* Ref.get(acknowledgementCommandIds);

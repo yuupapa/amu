@@ -1700,6 +1700,13 @@ const make = Effect.gen(function* () {
           : null,
         latestTerminalResultContextTransferId: resultTransferForRun(terminalRun)?.id ?? null,
         waitTimedOut,
+        startHold:
+          task.startHold === undefined || isTerminalTaskStatus(status)
+            ? null
+            : {
+                reason: task.startHold.reason,
+                since: DateTime.formatIso(task.startHold.since),
+              },
         ...(task.worker === undefined
           ? {}
           : {

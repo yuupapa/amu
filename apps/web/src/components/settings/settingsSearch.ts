@@ -166,6 +166,18 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["worker limit concurrent parallel maximum orchestration"],
   },
   {
+    id: "orchestration-max-delegated-runs",
+    title: "Delegated work at once on this computer",
+    to: "/settings/orchestration",
+    searchTerms: ["worker subagent limit concurrent parallel queue all threads orchestration"],
+  },
+  {
+    id: "orchestration-memory-hold",
+    title: "Wait to start work when memory is low",
+    to: "/settings/orchestration",
+    searchTerms: ["memory pressure ram worker subagent hold queue orchestration"],
+  },
+  {
     id: "orchestration-nested-workers",
     title: "Workers may start workers",
     to: "/settings/orchestration",

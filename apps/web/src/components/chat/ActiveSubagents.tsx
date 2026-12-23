@@ -1,7 +1,7 @@
 import { memo, useMemo } from "react";
 import type { OrchestrationV2Subagent, ThreadId } from "@t3tools/contracts";
 import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
-import { activeSubagents } from "./activeSubagentList";
+import { activeSubagents, subagentPhase, subagentStatusLabel } from "./activeSubagentList";
 
 function label(agent: OrchestrationV2Subagent) {
   return (
@@ -20,8 +20,8 @@ export const ActiveSubagents = memo(function ActiveSubagents({
 }) {
   const active = useMemo(() => activeSubagents(agents), [agents]);
   if (!active.length) return null;
-  const running = active.filter((agent) => agent.status === "running");
-  const waiting = active.filter((agent) => agent.status === "waiting");
+  const running = active.filter((agent) => subagentPhase(agent) === "running");
+  const waiting = active.filter((agent) => subagentPhase(agent) === "waiting");
   const pending = active.length - running.length - waiting.length;
   const first = waiting[0] ?? running[0] ?? active[0]!;
   return (
@@ -40,22 +40,19 @@ export const ActiveSubagents = memo(function ActiveSubagents({
       <ul className="max-h-40 overflow-y-auto border-t border-border">
         {active.map((agent) => {
           const child = agent.childThreadId;
+          const phase = subagentPhase(agent);
           return (
             <li key={agent.id} className="flex min-w-0 items-center gap-2 px-3 py-1.5">
               <span
                 className={
-                  agent.status === "running"
+                  phase === "running"
                     ? "font-medium text-foreground"
-                    : agent.status === "waiting"
+                    : phase === "waiting"
                       ? "font-semibold"
                       : "text-muted-foreground"
                 }
               >
-                {agent.status === "running"
-                  ? "実行中"
-                  : agent.status === "pending"
-                    ? "開始待ち"
-                    : "応答待ち"}
+                {subagentStatusLabel(agent)}
               </span>
               {child ? (
                 <button

@@ -64,6 +64,7 @@ const LAUNCH_MODE_OPTIONS: Record<WorkerLaunchMode, { label: string; description
 };
 
 const WORKER_LIMIT_OPTIONS = [1, 2, 3, 4, 5, 6, 7, 8] as const;
+const DELEGATED_RUN_LIMIT_OPTIONS = Array.from({ length: 16 }, (_, index) => index + 1);
 
 type PickerProps = {
   readonly selection: ModelSelection;
@@ -734,6 +735,68 @@ export function OrchestrationSettingsPanel() {
                 ))}
               </SelectPopup>
             </Select>
+          }
+        />
+
+        <SettingsRow
+          serverScoped
+          settingKeys={["orchestration"]}
+          {...searchableSetting("orchestration-max-delegated-runs")}
+          description="The limit across every chat together. Work above it waits its turn and starts by itself."
+          resetAction={
+            orchestration.maxConcurrentDelegatedRuns !== defaults.maxConcurrentDelegatedRuns ? (
+              <SettingResetButton
+                label="delegated work at once"
+                onClick={() =>
+                  updateSettings({
+                    orchestration: {
+                      maxConcurrentDelegatedRuns: defaults.maxConcurrentDelegatedRuns,
+                    },
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Select
+              value={String(orchestration.maxConcurrentDelegatedRuns)}
+              onValueChange={(value) =>
+                updateSettings({ orchestration: { maxConcurrentDelegatedRuns: Number(value) } })
+              }
+            >
+              <SelectTrigger
+                size="sm"
+                className="w-full sm:w-24"
+                aria-label="Delegated work at once on this computer"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                {DELEGATED_RUN_LIMIT_OPTIONS.map((limit) => (
+                  <SelectItem key={limit} hideIndicator value={String(limit)}>
+                    {String(limit)}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+          }
+        />
+
+        <SettingsRow
+          serverScoped
+          settingKeys={["orchestration"]}
+          {...searchableSetting("orchestration-memory-hold")}
+          description="Running work is never stopped. When memory frees up, waiting work starts a little at a time. macOS only."
+          control={
+            <Switch
+              checked={orchestration.holdStartsOnMemoryPressure}
+              onCheckedChange={(checked) =>
+                updateSettings({
+                  orchestration: { holdStartsOnMemoryPressure: Boolean(checked) },
+                })
+              }
+              aria-label="Wait to start work when memory is low"
+            />
           }
         />
 
