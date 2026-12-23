@@ -2504,6 +2504,45 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
     }).pipe(Effect.provide(Layer.fresh(layerEffectOutboxProvided))),
   );
 
+  it.effect("defer returns a claimed effect without spending an attempt", () =>
+    Effect.gen(function* () {
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const threadId = ThreadId.make("thread:effect-defer");
+      const effectId = "effect:effect-defer";
+      const workerId = "defer-worker";
+      const claim = outbox.claimNext({ workerId, leaseDurationMs: 30_000 });
+      const defer = (owner: string) =>
+        outbox.defer({ effectId, workerId: owner, reason: "Held: memory", delayMs: 15_000 });
+      yield* outbox.enqueue([
+        {
+          id: effectId,
+          commandId: CommandId.make("command:effect-defer"),
+          threadId,
+          request: { type: "provider-turn.start", runId: RunId.make("run:effect-defer") },
+        },
+      ]);
+
+      // More holds than the worker's five attempts.
+      for (let hold = 0; hold < 6; hold += 1) {
+        assert.isTrue(Option.isSome(yield* claim));
+        assert.isFalse(yield* defer("another-worker"));
+        assert.isTrue(yield* defer(workerId));
+        assert.isTrue(Option.isNone(yield* claim));
+        yield* TestClock.adjust("15 seconds");
+      }
+      const last = Option.getOrThrow(yield* claim);
+      assert.equal(last.attemptCount, 1);
+
+      yield* outbox.cancelUnsettled({
+        threadId,
+        effectTypes: ["provider-turn.start"],
+        reason: "Stopped while held.",
+      });
+      assert.isFalse(yield* defer(workerId));
+      assert.equal(Option.getOrThrow(yield* outbox.get(effectId)).status, "cancelled");
+    }).pipe(Effect.provide(layerIsolatedOutbox)),
+  );
+
   it.effect("executes a retry at its durable deadline instead of the liveness interval", () =>
     Effect.gen(function* () {
       const outbox = yield* EffectOutbox.EffectOutboxV2;
