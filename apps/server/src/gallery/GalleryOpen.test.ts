@@ -175,9 +175,9 @@ it.live("streams to the user's other device, and opens its window again back at 
       expect(remote.view).toBe("stream");
       const streamed = (yield* previews.list({ threadId })).sessions;
       // The phone lists only `server` tabs; a Gallery mark would pop out on the desktop instead.
-      expect(streamed.map((tab) => [tab.tabId, tab.runtime, tab.reveal, tab.gallery])).toEqual([
-        [remote.tabId, "server", true, undefined],
-      ]);
+      expect(
+        streamed.map((tab) => [tab.tabId, tab.runtime, tab.streamed, tab.reveal, tab.gallery]),
+      ).toEqual([[remote.tabId, "server", true, true, undefined]]);
 
       yield* requesters.note({ threadId, messageId: null, remote: false });
       const local = yield* opener.open({ threadId, openedBy: "agent" });

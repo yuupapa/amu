@@ -266,6 +266,8 @@ interface ViewerState {
   inputAt: number;
   /** Panel bounds, retained in fixed mode; passive viewers never request a size. */
   requestedSize: { width: number; height: number; order: number } | null;
+  /** Attached while another viewer had control, so it takes over when that one disconnects. */
+  awaitsControl: boolean;
 }
 
 interface EncoderWindow {
@@ -305,6 +307,7 @@ interface ServerTab {
    * page; the desktop owns its size, storage, and window.
    */
   readonly desktop: { readonly close: () => Promise<void> } | null;
+  readonly streamed: boolean;
   readonly profileId: string | undefined;
   /** Set when a page in another tab opened this one with `window.open` or a link. */
   readonly openerTabId: string | undefined;
@@ -703,10 +706,11 @@ const make = Effect.gen(function* () {
 
   /**
    * With a desktop app attached, every tab of this server renders there, so a
-   * new tab waits for its `<webview>` instead of launching headless.
+   * new tab waits for its `<webview>` instead of launching headless. A
+   * `streamed` tab does not: the desktop sizes its page to its own hidden panel.
    */
   const desktopRenders = (snapshot: PreviewSessionSnapshot) =>
-    desktopChannel.available
+    desktopChannel.available && !snapshot.streamed
       ? Effect.runPromise(
           desktopChannel.awaitAttached(
             { threadId: snapshot.threadId, tabId: snapshot.tabId },
@@ -786,6 +790,7 @@ const make = Effect.gen(function* () {
       isolatedContext,
       desktop: desktop === null ? null : { close: desktop.close },
       profileId: snapshot.profileId,
+      streamed: snapshot.streamed === true,
       openerTabId: adopted?.openerTabId,
       downloads: [],
       fileChooser: null,
@@ -1134,6 +1139,7 @@ const make = Effect.gen(function* () {
         threadId: opener.threadId,
         ...(/^https?:/i.test(url) ? { url } : {}),
         runtime: "server",
+        ...(opener.streamed ? { streamed: true } : {}),
         ...(opener.profileId === undefined ? {} : { profileId: opener.profileId }),
         // Agent popups stay with the agent and only float when it asks, like its own opens.
         ...(opener.control.agentId === null
@@ -2229,6 +2235,7 @@ const make = Effect.gen(function* () {
         scrolledAt: 0,
         inputAt: 0,
         requestedSize: null,
+        awaitsControl: false,
       };
       yield* Effect.acquireRelease(
         Effect.sync(() => {
@@ -2239,12 +2246,24 @@ const make = Effect.gen(function* () {
           Effect.promise(async () => {
             await tab.control.disconnect(viewer.id, () => releaseViewerInput(viewer, session));
             tab.viewers.delete(viewer);
+            // A client that reconnects (a phone does as its layout settles) can attach
+            // before its old connection is gone, and would be left without control.
+            const next = [...tab.viewers].findLast((other) => other.awaitsControl);
+            if (next && tab.control.controller === null) {
+              next.awaitsControl = false;
+              void tab.control.take(next.id).catch(constVoid);
+              pushFileChooser(tab);
+            }
             broadcastControl(tab);
             reportLiveTabs();
           }),
       );
-      if (input.canOperate && tab.control.agentId === null && tab.control.controller === null) {
-        yield* Effect.promise(() => tab.control.take(viewer.id));
+      if (input.canOperate && tab.control.agentId === null) {
+        if (tab.control.controller === null) {
+          yield* Effect.promise(() => tab.control.take(viewer.id));
+        } else {
+          viewer.awaitsControl = true;
+        }
       }
       broadcastControl(tab);
       pushFileChooser(tab);
@@ -2331,6 +2350,8 @@ const make = Effect.gen(function* () {
                 await taking;
                 pushFileChooser(tab);
               } else if (message.type === "releaseControl") {
+                // Letting go on purpose leaves the tab free, for an agent too.
+                for (const other of tab.viewers) other.awaitsControl = false;
                 const releasing = tab.control.release(viewer.id, () =>
                   releaseViewerInput(viewer, session),
                 );

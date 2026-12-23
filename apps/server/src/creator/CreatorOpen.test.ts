@@ -355,9 +355,9 @@ it.layer(NodeServices.layer)("CreatorOpen", (it) => {
       const opened = yield* h.opener.open({ path: "promo", threadId, openedBy: "agent" });
       expect(opened.view).toBe("stream");
       const tabs = yield* h.previews.list({ threadId });
-      expect(tabs.sessions.map((tab) => [tab.tabId, tab.runtime, tab.creator, tab.reveal])).toEqual(
-        [[opened.tabId, "server", undefined, true]],
-      );
+      expect(
+        tabs.sessions.map((tab) => [tab.tabId, tab.runtime, tab.streamed, tab.creator, tab.reveal]),
+      ).toEqual([[opened.tabId, "server", true, undefined, true]]);
       // Being remote never widens what an agent may open.
       yield* h.hyperframes(NodePath.join(h.outside, "secret"));
       const error = yield* Effect.flip(

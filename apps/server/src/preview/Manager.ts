@@ -57,6 +57,8 @@ export class PreviewManager extends Context.Service<
         readonly creator?: CreatorTabInfo;
         /** Server-internal: marks an Amu Gallery tab, like `creator`. */
         readonly gallery?: GalleryTabInfo;
+        /** Server-internal: keeps a `server` tab out of the desktop app; see the snapshot field. */
+        readonly streamed?: boolean;
         /** Runs before the `opened` event publishes, so subscribers find state keyed by the tab. */
         readonly beforePublish?: (snapshot: PreviewSessionSnapshot) => void;
       },
@@ -236,6 +238,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
         ...(input.reveal === undefined ? {} : { reveal: input.reveal }),
         ...(input.creator === undefined ? {} : { creator: input.creator }),
         ...(input.gallery === undefined ? {} : { gallery: input.gallery }),
+        ...(runtime === "server" && input.streamed ? { streamed: true } : {}),
         updatedAt,
       };
       yield* SynchronizedRef.modifyEffect(stateRef, (state) =>

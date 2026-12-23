@@ -334,7 +334,9 @@ export const make = (options: GalleryOpenOptions = {}) =>
               url,
               // An agent's open asks viewers to show the tab; the user opened it where they look.
               ...(input.openedBy === "agent" ? { reveal: true } : {}),
-              ...(stream ? { runtime: "server" } : { gallery: { label: GALLERY_LABEL } }),
+              ...(stream
+                ? { runtime: "server", streamed: true }
+                : { gallery: { label: GALLERY_LABEL } }),
             })
             .pipe(
               Effect.tapError((cause) =>

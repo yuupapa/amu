@@ -17,7 +17,9 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
+import * as Exit from "effect/Exit";
 import * as Queue from "effect/Queue";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import type { BrowserContext, Page } from "playwright-core";
 import { beforeEach, expect, vi } from "vite-plus/test";
@@ -1315,6 +1317,49 @@ it.live("drives the desktop's own page for a tab the desktop renders", () =>
       while (releasedDesktopTabs.length === 0) yield* Effect.yieldNow;
       expect(releasedDesktopTabs).toEqual([opened.tabId]);
       expect(page.close).not.toHaveBeenCalled();
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.live("runs a streamed tab in its own browser even where the desktop would render it", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const browser = yield* ServerBrowser.ServerBrowser;
+      const manager = yield* Manager.PreviewManager;
+      yield* Effect.yieldNow;
+      desktopRendersNext = true;
+      const opened = yield* manager.open({
+        threadId: scope.thread.threadId,
+        runtime: "server",
+        streamed: true,
+      });
+      const viewer = yield* browser.attachViewer(viewerInput(opened.tabId, true));
+      expect(desktopConnections).toEqual([]);
+      const page = contexts[0]!.page;
+      // The page follows the phone's size, so taps land where they look.
+      yield* viewer.input({ type: "resize", width: 390, height: 844 });
+      expect(page.setViewportSize).toHaveBeenLastCalledWith({ width: 390, height: 844 });
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.live("a viewer that reconnects before its old connection ends gets control", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const browser = yield* ServerBrowser.ServerBrowser;
+      const manager = yield* Manager.PreviewManager;
+      yield* Effect.yieldNow;
+      const opened = yield* manager.open({ threadId: scope.thread.threadId, runtime: "server" });
+      const lastController = (outputs: ReadonlyArray<ServerBrowser.ServerBrowserViewerOutput>) =>
+        outputs.flatMap((output) => (output._tag === "control" ? [output.controller] : [])).at(-1);
+      const old = yield* Scope.make();
+      yield* browser
+        .attachViewer(viewerInput(opened.tabId, true))
+        .pipe(Effect.provideService(Scope.Scope, old));
+      const viewer = yield* browser.attachViewer(viewerInput(opened.tabId, true));
+      expect(lastController(yield* Queue.clear(viewer.output))).toBe("another-viewer");
+      yield* Scope.close(old, Exit.void);
+      expect(lastController(yield* Queue.clear(viewer.output))).toBe("you");
     }),
   ).pipe(Effect.provide(layer)),
 );
