@@ -358,6 +358,8 @@ it.layer(NodeServices.layer)("CreatorOpen", (it) => {
       expect(
         tabs.sessions.map((tab) => [tab.tabId, tab.runtime, tab.streamed, tab.creator, tab.reveal]),
       ).toEqual([[opened.tabId, "server", true, undefined, true]]);
+      // Wide enough for the whole picture; at the phone's own width the editor cuts it off.
+      expect(tabs.sessions[0]?.viewport).toMatchObject({ _tag: "freeform", width: 760 });
       // Being remote never widens what an agent may open.
       yield* h.hyperframes(NodePath.join(h.outside, "secret"));
       const error = yield* Effect.flip(

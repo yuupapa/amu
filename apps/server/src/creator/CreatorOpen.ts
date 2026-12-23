@@ -94,6 +94,12 @@ export class CreatorOpen extends Context.Service<
   }
 >()("t3/creator/CreatorOpen") {}
 
+/**
+ * HyperFrames' editor cuts off the right side of the picture at a phone's width, so a streamed
+ * tab keeps a width it fits in, at a phone's proportions, and the phone scales it down.
+ */
+const STREAMED_VIEWPORT = { _tag: "freeform", width: 760, height: 1440 } as const;
+
 export interface CreatorOpenOptions {
   /** Duration of a video file in seconds; `runFfprobe` by default. */
   readonly ffprobe?: (file: string) => Promise<number>;
@@ -447,7 +453,7 @@ export const make = (options: CreatorOpenOptions = {}) =>
             // An agent's open asks viewers to show the tab; the user opened it where they look.
             ...(input.openedBy === "agent" ? { reveal: true } : {}),
             ...(stream
-              ? { runtime: "server", streamed: true }
+              ? { runtime: "server", streamed: true, viewport: STREAMED_VIEWPORT }
               : { creator: { bindingId: binding.bindingId, label: source.label } }),
             beforePublish: (opened) => {
               attached = creator.attachTabNow(binding.bindingId, opened.tabId);
