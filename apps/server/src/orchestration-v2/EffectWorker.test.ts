@@ -30,6 +30,9 @@ import * as RuntimeRequestService from "./RuntimeRequestService.ts";
 import * as ThreadTitleRegenerationService from "./ThreadTitleRegenerationService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import type { StartDecision } from "./startAdmission.ts";
+import * as StartAdmission from "./StartAdmissionService.ts";
 
 const threadId = ThreadId.make("thread:effect-worker-restart");
 const oldSessionId = ProviderSessionId.make("provider-session:effect-worker-restart:old");
@@ -81,6 +84,7 @@ function layerExecutorFor(input: {
   readonly failFirstStart?: Ref.Ref<boolean>;
   readonly threads?: Partial<ThreadManagementService.ThreadManagementService["Service"]>;
   readonly continueAfterRestart?: boolean;
+  readonly admit?: StartAdmission.StartAdmissionService["Service"]["admit"];
   readonly interrupt?: ProviderTurnControlService.ProviderTurnControlServiceV2Shape["interrupt"];
 }) {
   const record = (event: string) => Ref.update(input.events, (events) => [...events, event]);
@@ -151,6 +155,9 @@ function layerExecutorFor(input: {
     Layer.provide(
       Layer.mergeAll(
         layerDependencies,
+        Layer.succeed(StartAdmission.StartAdmissionService, {
+          admit: input.admit ?? (() => Effect.succeed({ type: "start" })),
+        }),
         Layer.mock(ThreadManagementService.ThreadManagementService)(input.threads ?? {}),
         ServerSettings.layerTest(
           input.continueAfterRestart === true ? { continueThreadsAfterServerUpdate: true } : {},
@@ -835,5 +842,147 @@ it.effect("settles a delegated child once its restart continuation fails for goo
       );
       assert.deepEqual(yield* Ref.get(recovered), [threadId]);
     }).pipe(Effect.provide(layer));
+  }),
+);
+
+const layerOutboxTest = EffectOutbox.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemory));
+const memoryHold = { type: "hold", reason: "memory", delayMs: 15_000 } as const;
+const startEffect = (name: string, effectThreadId: ThreadId) => ({
+  id: `effect:${name}`,
+  commandId: CommandId.make(`command:${name}`),
+  threadId: effectThreadId,
+  request: { type: "provider-turn.start" as const, runId: RunId.make(`run:${name}`) },
+});
+
+it.effect("a held start waits and then runs once", () =>
+  Effect.gen(function* () {
+    const checks = yield* Ref.make(0);
+    const executions = yield* Ref.make(0);
+    const layerWorker = EffectWorker.layerWithOptions({ workerId: "held-start" }).pipe(
+      Layer.provide(
+        Layer.succeed(EffectWorker.OrchestrationEffectExecutorV2, {
+          admit: () =>
+            Ref.updateAndGet(checks, (count) => count + 1).pipe(
+              Effect.map((count) => (count <= 6 ? memoryHold : { type: "start" as const })),
+            ),
+          execute: () => Ref.update(executions, (count) => count + 1),
+        }),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      yield* outbox.enqueue([startEffect("held", ThreadId.make("thread:held"))]);
+      // More holds than the worker's five attempts.
+      for (let hold = 0; hold < 6; hold += 1) {
+        assert.isTrue(yield* worker.runOnce);
+        assert.isFalse(yield* worker.runOnce);
+        assert.equal(yield* Ref.get(executions), 0);
+        yield* TestClock.adjust("15 seconds");
+      }
+      assert.isTrue(yield* worker.runOnce);
+      assert.equal(yield* Ref.get(executions), 1);
+      const settled = Option.getOrThrow(yield* outbox.get("effect:held"));
+      assert.equal(settled.status, "succeeded");
+      assert.equal(settled.attemptCount, 1);
+    }).pipe(Effect.provide(layerWorker.pipe(Layer.provideMerge(layerOutboxTest))));
+  }),
+);
+
+it.effect("a start stopped while held never runs", () =>
+  Effect.gen(function* () {
+    const executions = yield* Ref.make(0);
+    const layerWorker = EffectWorker.layerWithOptions({ workerId: "stopped-start" }).pipe(
+      Layer.provide(
+        Layer.succeed(EffectWorker.OrchestrationEffectExecutorV2, {
+          admit: () => Effect.succeed(memoryHold),
+          execute: () => Ref.update(executions, (count) => count + 1),
+        }),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const heldThread = ThreadId.make("thread:stopped");
+      yield* outbox.enqueue([startEffect("stopped", heldThread)]);
+      yield* worker.runOnce;
+      yield* outbox.cancelUnsettled({
+        threadId: heldThread,
+        effectTypes: ["provider-turn.start"],
+        reason: "Stopped while held.",
+      });
+      yield* TestClock.adjust("1 minute");
+      assert.isFalse(yield* worker.runOnce);
+      assert.equal(yield* Ref.get(executions), 0);
+    }).pipe(Effect.provide(layerWorker.pipe(Layer.provideMerge(layerOutboxTest))));
+  }),
+);
+
+it.effect("a held start leaves other threads running", () =>
+  Effect.gen(function* () {
+    const executed = yield* Ref.make<ReadonlyArray<string>>([]);
+    const heldThread = ThreadId.make("thread:held-first");
+    const layerWorker = EffectWorker.layerWithOptions({ workerId: "other-threads" }).pipe(
+      Layer.provide(
+        Layer.succeed(EffectWorker.OrchestrationEffectExecutorV2, {
+          admit: (effect) =>
+            Effect.succeed(effect.threadId === heldThread ? memoryHold : { type: "start" }),
+          execute: (effect) => Ref.update(executed, (ids) => [...ids, effect.id]),
+        }),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      yield* outbox.enqueue([
+        startEffect("held-first", heldThread),
+        startEffect("other", ThreadId.make("thread:other")),
+      ]);
+      yield* worker.drain();
+      assert.deepEqual(yield* Ref.get(executed), ["effect:other"]);
+    }).pipe(Effect.provide(layerWorker.pipe(Layer.provideMerge(layerOutboxTest))));
+  }),
+);
+
+it.effect("tells the coordinator why a start waits only when the reason changes", () =>
+  Effect.gen(function* () {
+    const events = yield* Ref.make<ReadonlyArray<string>>([]);
+    const reasons = yield* Ref.make<ReadonlyArray<string | null>>([]);
+    const decisions: Array<StartDecision> = [
+      memoryHold,
+      memoryHold,
+      { type: "hold", reason: "limit", delayMs: 5_000 },
+      { type: "start" },
+      { type: "start" },
+    ];
+    const layer = layerExecutorFor({
+      events,
+      admit: () => Effect.sync(() => decisions.shift()!),
+      threads: {
+        getThreadRecords: () =>
+          Effect.succeed({
+            thread: { lineage: { parentThreadId: ThreadId.make("thread:coordinator") } },
+          } as never),
+        dispatch: (command) =>
+          command.type === "delegated_task.start-hold"
+            ? Ref.update(reasons, (all) => [...all, command.reason]).pipe(Effect.as({} as never))
+            : Effect.die("unexpected command"),
+      },
+    });
+    yield* Effect.gen(function* () {
+      const executor = yield* EffectWorker.OrchestrationEffectExecutorV2;
+      const now = yield* DateTime.now;
+      const effect = {
+        ...restartEffect(now, { type: "detach-session" } as never),
+        ...startEffect("reasons", threadId),
+      };
+      for (let check = 0; check < 5; check += 1) yield* executor.admit!(effect);
+      // Only provider starts wait.
+      assert.deepEqual(
+        yield* executor.admit!({ ...effect, request: { type: "terminal.cleanup" } }),
+        { type: "start" },
+      );
+    }).pipe(Effect.provide(layer));
+    assert.deepEqual(yield* Ref.get(reasons), ["memory", "limit", null]);
   }),
 );

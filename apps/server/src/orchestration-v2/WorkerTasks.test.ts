@@ -12,6 +12,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
@@ -361,5 +362,58 @@ it.effect("a side chat beside the coordinator leaves its worker limit and report
     assert.isTrue(Exit.isFailure(impersonated));
     assert.isUndefined((yield* taskFor("second worker")).worker?.report);
     assert.deepEqual((yield* orchestrator.getThreadProjection(sideChatId)).subagents, []);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("start-hold records why a task waits and clears it", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const sink = yield* EventSink.EventSinkV2;
+    yield* startParent;
+    yield* requestTask("held work");
+    const childThreadId = (yield* taskFor("held work")).childThreadId!;
+    const hold = (name: string, reason: "memory" | "limit" | null) =>
+      orchestrator.dispatch({
+        type: "delegated_task.start-hold",
+        commandId: CommandId.make(`hold:${name}`),
+        parentThreadId,
+        childThreadId,
+        reason,
+      });
+
+    yield* hold("memory", "memory");
+    const held = yield* taskFor("held work");
+    assert.equal(held.startHold?.reason, "memory");
+    assert.equal(held.status, "running");
+    // A new reason keeps the time the wait began.
+    yield* TestClock.adjust("30 seconds");
+    yield* hold("limit", "limit");
+    const limited = yield* taskFor("held work");
+    assert.equal(limited.startHold?.reason, "limit");
+    assert.deepEqual(limited.startHold?.since, held.startHold?.since);
+    yield* hold("clear", null);
+    assert.isUndefined((yield* taskFor("held work")).startHold);
+
+    const now = yield* DateTime.now;
+    const finished = {
+      ...(yield* taskFor("held work")),
+      status: "cancelled" as const,
+      completedAt: now,
+    };
+    yield* sink.write({
+      events: [
+        {
+          id: EventId.make("event:held-work-finished"),
+          type: "subagent.updated",
+          threadId: parentThreadId,
+          nodeId: finished.id,
+          occurredAt: now,
+          payload: finished,
+        },
+      ],
+    });
+    yield* Effect.exit(hold("late", "memory"));
+    assert.isUndefined((yield* taskFor("held work")).startHold);
+    assert.equal((yield* taskFor("held work")).status, "cancelled");
   }).pipe(Effect.provide(layerTest)),
 );

@@ -1,6 +1,8 @@
+import type { OrchestrationV2StartHoldReason } from "@t3tools/contracts";
+
 import type { MemoryPressureLevel } from "../resourceTelemetry/MemoryPressure.ts";
 
-export type StartHoldReason = "memory" | "limit";
+export type StartHoldReason = OrchestrationV2StartHoldReason;
 export type StartDecision =
   | { readonly type: "start" }
   | { readonly type: "hold"; readonly reason: StartHoldReason; readonly delayMs: number };

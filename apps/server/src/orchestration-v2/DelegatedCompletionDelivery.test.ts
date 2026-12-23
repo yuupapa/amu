@@ -38,6 +38,7 @@ import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import { continueRestartedRun } from "./RestartContinuation.ts";
+import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
 import * as RuntimeLayer from "./runtimeLayer.ts";
 import * as ProviderTurnStartServiceTestkit from "./ProviderTurnStartService.testkit.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -1779,3 +1780,90 @@ it.layer(layerTest)("delegated tasks across a server restart", (it) => {
     }),
   );
 });
+
+// Held starts are not restored after a restart: the coordinator is told instead.
+it.effect("a task held at restart reports cancelled to its coordinator", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const recovery = yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService;
+    const now = yield* DateTime.now;
+    const threadId = ThreadId.make("thread:held-restart-parent");
+    const runId = RunId.make("run:held-restart-parent");
+    const rootNodeId = NodeId.make("node:held-restart-root");
+    yield* seedParentWithTerminalTask({
+      threadId,
+      projectId: ProjectId.make("project:held-restart"),
+      runId,
+      rootNodeId,
+      taskId: NodeId.make("node:held-restart-settled"),
+      deliveryState: "delivered",
+      now,
+    });
+    const sink = yield* EventSink.EventSinkV2;
+    yield* sink.write({
+      events: [
+        {
+          id: EventId.make("event:held-restart-root"),
+          type: "node.updated",
+          threadId,
+          runId,
+          nodeId: rootNodeId,
+          occurredAt: now,
+          payload: {
+            id: rootNodeId,
+            threadId,
+            runId,
+            parentNodeId: null,
+            rootNodeId,
+            kind: "root_turn",
+            status: "running",
+            countsForRun: true,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            runtimeRequestId: null,
+            checkpointScopeId: null,
+            startedAt: now,
+            completedAt: null,
+          },
+        },
+      ],
+    });
+    yield* orchestrator.dispatch({
+      type: "delegated_task.request",
+      commandId: CommandId.make("command:held-restart-request"),
+      parentThreadId: threadId,
+      parentRunId: runId,
+      parentNodeId: rootNodeId,
+      task: "Held at restart.",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      completionWake: "always",
+      createdBy: "agent",
+      creationSource: "mcp",
+    });
+    const taskFor = orchestrator
+      .getThreadProjection(threadId)
+      .pipe(
+        Effect.map((projection) =>
+          projection.subagents.find((task) => task.prompt === "Held at restart.")!,
+        ),
+      );
+    yield* orchestrator.dispatch({
+      type: "delegated_task.start-hold",
+      commandId: CommandId.make("command:held-restart-hold"),
+      parentThreadId: threadId,
+      childThreadId: (yield* taskFor).childThreadId!,
+      reason: "memory",
+    });
+
+    yield* recovery.reconcile("startup");
+    yield* orchestrator.recoverDelegatedTasks;
+
+    const task = yield* taskFor;
+    assert.equal(task.status, "cancelled");
+    assert.isUndefined(task.startHold);
+    assert.equal(task.completionDelivery?.state, "claimed");
+  }).pipe(Effect.provide(layerTest)),
+);

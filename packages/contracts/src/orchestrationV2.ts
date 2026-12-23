@@ -714,6 +714,10 @@ export const OrchestrationV2SubagentWorker = Schema.Struct({
 });
 export type OrchestrationV2SubagentWorker = typeof OrchestrationV2SubagentWorker.Type;
 
+/** Why delegated work has not started its provider yet. */
+export const OrchestrationV2StartHoldReason = Schema.Literals(["memory", "limit"]);
+export type OrchestrationV2StartHoldReason = typeof OrchestrationV2StartHoldReason.Type;
+
 export const OrchestrationV2Subagent = Schema.Struct({
   id: NodeId,
   threadId: ThreadId,
@@ -739,6 +743,11 @@ export const OrchestrationV2Subagent = Schema.Struct({
   completionDelivery: Schema.optional(OrchestrationV2DelegatedCompletionTaskDelivery),
   // Present only on tasks started with worker_start; absent on legacy rows.
   worker: Schema.optional(OrchestrationV2SubagentWorker),
+  // Present while an accepted app-owned task waits for memory or a free slot.
+  // Its status stays "running": it is still live work its coordinator awaits.
+  startHold: Schema.optional(
+    Schema.Struct({ reason: OrchestrationV2StartHoldReason, since: Schema.DateTimeUtc }),
+  ),
   status: Schema.Literals([
     "idle",
     "pending",
@@ -2150,6 +2159,12 @@ export const OrchestrationV2SubagentWorkerJson = OrchestrationV2SubagentWorker.m
 
 export const OrchestrationV2SubagentJson = OrchestrationV2Subagent.mapFields((fields) => ({
   ...fields,
+  startHold: Schema.optional(
+    Schema.Struct({
+      reason: OrchestrationV2StartHoldReason,
+      since: Schema.DateTimeUtcFromString,
+    }),
+  ),
   startedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
   completedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
   updatedAt: Schema.DateTimeUtcFromString,
@@ -3151,6 +3166,14 @@ export const OrchestrationV2Command = Schema.Union([
     parentThreadId: ThreadId,
     taskId: NodeId,
     completionWake: Schema.Literals(["always", "settled_only"]),
+  }),
+  /** Server-made: records why a delegated thread's start waits. Null once it starts. */
+  Schema.Struct({
+    type: Schema.Literal("delegated_task.start-hold"),
+    commandId: CommandId,
+    parentThreadId: ThreadId,
+    childThreadId: ThreadId,
+    reason: Schema.NullOr(OrchestrationV2StartHoldReason),
   }),
   Schema.Struct({
     type: Schema.Literal("delegated_task.completion-delivery.acknowledge"),
