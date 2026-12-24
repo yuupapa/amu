@@ -21,6 +21,7 @@ import * as SchemaTransformation from "effect/SchemaTransformation";
 import { Argument, Flag } from "effect/cli";
 import * as CliError from "effect/cli/CliError";
 
+import { assertIsolatedStorage } from "./serverIsolation.ts";
 import { readBootstrapEnvelope } from "../bootstrap.ts";
 import * as ServerConfig from "../config.ts";
 import { expandHomePath, resolveBaseDir } from "../os-jank.ts";
@@ -257,6 +258,7 @@ export const resolveServerConfig = (
     readonly startupPresentation?: ServerConfig.StartupPresentation;
     readonly forceAutoBootstrapProjectFromCwd?: boolean;
     readonly rejectRunningServer?: boolean;
+    readonly isolateStorage?: boolean;
   },
 ) =>
   Effect.gen(function* () {
@@ -325,14 +327,43 @@ export const resolveServerConfig = (
         resolveOptionPrecedence(explicitBaseDir, Option.fromUndefinedOr(bootstrap?.t3Home)),
       ),
     );
+    // A supervisor's home is a storage boundary. Never silently replace it with
+    // an inherited environment value from a different running instance.
+    if (
+      options?.isolateStorage &&
+      bootstrap?.t3Home !== undefined &&
+      (!bootstrap.t3Home.trim() ||
+        path.relative(yield* resolveBaseDir(bootstrap.t3Home), baseDir) !== "")
+    ) {
+      return yield* new CliError.UserError({
+        cause:
+          "Bootstrap t3Home conflicts with --base-dir or T3CODE_HOME. Use the same isolated directory for all three.",
+      });
+    }
+    if (
+      options?.isolateStorage &&
+      bootstrapFd !== undefined &&
+      !bootstrap?.t3Home &&
+      !Option.getOrUndefined(normalizedFlags.baseDir)?.trim()
+    ) {
+      return yield* new CliError.UserError({
+        cause: "Development bootstrap requires t3Home or --base-dir.",
+      });
+    }
     const rawCwd = Option.getOrElse(normalizedFlags.cwd, () => process.cwd());
     const cwd = path.resolve(yield* expandHomePath(rawCwd.trim()));
     const derivedPaths = yield* ServerConfig.deriveServerPaths(baseDir, devUrl, {
       baseDirIsExplicit: Option.isSome(explicitBaseDir),
     });
+    if (options?.isolateStorage) {
+      yield* Effect.try({
+        try: () => assertIsolatedStorage(derivedPaths.dbPath),
+        catch: (cause) => new CliError.UserError({ cause: String(cause) }),
+      });
+    }
     // An interactive CLI must not start over a discovered server. Lifetime locking
     // and supervisor handoff are separate; this preflight cannot arbitrate two starts.
-    if (options?.rejectRunningServer && mode === "web") {
+    if (options?.isolateStorage || (options?.rejectRunningServer && mode === "web")) {
       const runtime = yield* readPersistedServerRuntimeState(derivedPaths.serverRuntimeStatePath);
       if (Option.isSome(runtime) && runtime.value.pid > 0 && isProcessAlive(runtime.value.pid)) {
         return yield* new CliError.UserError({

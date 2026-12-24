@@ -210,9 +210,26 @@ const bootstrap = NodeCrypto.randomUUID();
 function startServer() {
   const server = NodeChildProcess.spawn(
     process.execPath,
-    ["apps/server/src/bin.ts", "start", "--bootstrap-fd", "3", "--log-level", "debug"],
+    [
+      "apps/server/src/bin.ts",
+      "start",
+      "--base-dir",
+      home,
+      "--bootstrap-fd",
+      "3",
+      "--log-level",
+      "debug",
+    ],
     {
       cwd: root,
+      env: {
+        // Run from inside the app, this inherits the live server's settings and credentials.
+        ...Object.fromEntries(
+          Object.entries(process.env).filter(([name]) => !/^(T3|AMU_)/.test(name)),
+        ),
+        T3CODE_HOME: home,
+        NODE_ENV: "test",
+      },
       detached: true,
       stdio: ["ignore", "pipe", "pipe", "pipe"],
     },

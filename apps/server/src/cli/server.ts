@@ -9,6 +9,7 @@ import * as CliError from "effect/cli/CliError";
 import * as ServerConfig from "../config.ts";
 import { runServer } from "../server.ts";
 import { type CliServerFlags, resolveServerConfig, sharedServerCommandFlags } from "./config.ts";
+import { requiresIsolatedStorage } from "./serverIsolation.ts";
 
 const encodeCommand = Schema.encodeEffect(Schema.fromJsonString(Schema.String));
 
@@ -22,7 +23,10 @@ const runServerCommand = (
 ) =>
   Effect.gen(function* () {
     const logLevel = yield* GlobalFlag.LogLevel;
-    const config = yield* resolveServerConfig(flags, logLevel, options);
+    const config = yield* resolveServerConfig(flags, logLevel, {
+      ...options,
+      isolateStorage: requiresIsolatedStorage(),
+    });
     return yield* runServer.pipe(Effect.provideService(ServerConfig.ServerConfig, config));
   });
 
