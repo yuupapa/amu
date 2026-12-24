@@ -22,12 +22,19 @@ export class StartAdmissionService extends Context.Service<
     readonly admit: (input: {
       readonly threadId: ThreadId;
       readonly runId: RunId;
+      /**
+       * The start replaces this run's live provider turn. It adds no provider, and
+       * holding it would leave the old turn working on outdated instructions.
+       */
+      readonly replacesRunning?: boolean;
     }) => Effect.Effect<StartDecision>;
   }
 >()("t3/orchestration-v2/StartAdmissionService") {}
 
 const START: StartDecision = { type: "start" };
-const LIVE_STATUSES: ReadonlySet<string> = new Set(["starting", "running", "waiting"]);
+// "waiting" only awaits its checkpoint: the turn is over, and a failed capture
+// would otherwise keep the slot for good.
+const LIVE_STATUSES: ReadonlySet<string> = new Set(["starting", "running"]);
 
 const make = Effect.gen(function* () {
   const projections = yield* ProjectionStoreV2;
@@ -69,13 +76,34 @@ const make = Effect.gen(function* () {
     return messages.some((message) => message.createdBy === "user") ? null : thread.lineage;
   });
 
+  /** A person's message queues behind the thread's active run, so holding that run holds the person. */
+  const isPersonWaiting = Effect.fn("StartAdmissionService.isPersonWaiting")(function* (
+    threadId: ThreadId,
+  ) {
+    const { runs } = yield* projections.getThreadRecords(threadId, ["runs"]);
+    const messageIds = runs
+      .filter((run) => run.status === "queued" && run.queueHeld !== true)
+      .map((run) => run.userMessageId);
+    if (messageIds.length === 0) return false;
+    const { messages } = yield* projections.getThreadRecords(threadId, ["messages"], {
+      messageIds,
+    });
+    return messages.some((message) => message.createdBy === "user");
+  });
+
   const decide = Effect.fn("StartAdmissionService.decide")(function* (input: {
     readonly threadId: ThreadId;
     readonly runId: RunId;
+    readonly replacesRunning?: boolean;
   }) {
     const lineage = yield* isDelegated(input.threadId, input.runId);
-    // A retried start already has its slot.
-    if (lineage === null || started.has(input.runId)) return START;
+    if (lineage === null) return START;
+    if (input.replacesRunning === true) {
+      started.add(input.runId);
+      return START;
+    }
+    // A retried start keeps its slot, but its provider is not running yet.
+    const hasSlot = started.has(input.runId);
     const nested =
       lineage.parentThreadId !== null &&
       (yield* projections.getThreadRecords(lineage.parentThreadId, [])).thread.lineage
@@ -88,18 +116,21 @@ const make = Effect.gen(function* () {
     if (level === "warning" || level === "critical") lastPressureAt = now;
     const waiting = [...held];
     const place = waiting.indexOf(input.runId);
-    const decision = decideStart({
+    const planned = decideStart({
       pressure: level,
       holdOnPressure: orchestration.holdStartsOnMemoryPressure,
       live: started.size,
       olderHeld: place === -1 ? waiting.length : place,
       limit: orchestration.maxConcurrentDelegatedRuns,
-      nested,
+      exemptFromLimit: nested || hasSlot,
       msSincePressure: lastPressureAt === null ? null : now - lastPressureAt,
-      msSinceStart: lastStartAt === null ? null : now - lastStartAt,
+      // Its own first attempt must not count as the previous start.
+      msSinceStart: hasSlot || lastStartAt === null ? null : now - lastStartAt,
     });
+    const decision =
+      planned.type === "hold" && (yield* isPersonWaiting(input.threadId)) ? START : planned;
     if (decision.type === "hold") {
-      held.add(input.runId);
+      if (!hasSlot) held.add(input.runId);
     } else {
       held.delete(input.runId);
       started.add(input.runId);

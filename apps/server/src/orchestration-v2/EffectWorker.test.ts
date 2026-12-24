@@ -986,3 +986,25 @@ it.effect("tells the coordinator why a start waits only when the reason changes"
     assert.deepEqual(yield* Ref.get(reasons), ["memory", "limit", null]);
   }),
 );
+
+it.effect("a restart replaces a running provider only on its first attempt", () =>
+  Effect.gen(function* () {
+    const events = yield* Ref.make<ReadonlyArray<string>>([]);
+    const asked = yield* Ref.make<ReadonlyArray<boolean | undefined>>([]);
+    const layer = layerExecutorFor({
+      events,
+      admit: (input) =>
+        Ref.update(asked, (all) => [...all, input.replacesRunning]).pipe(
+          Effect.as({ type: "start" as const }),
+        ),
+    });
+    yield* Effect.gen(function* () {
+      const executor = yield* EffectWorker.OrchestrationEffectExecutorV2;
+      const now = yield* DateTime.now;
+      const effect = restartEffect(now, { type: "detach-session" } as never);
+      yield* executor.admit!({ ...effect, attemptCount: 1 });
+      yield* executor.admit!({ ...effect, attemptCount: 2 });
+    }).pipe(Effect.provide(layer));
+    assert.deepEqual(yield* Ref.get(asked), [true, false]);
+  }),
+);

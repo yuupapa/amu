@@ -10,7 +10,7 @@ const idle: Input = {
   live: 0,
   olderHeld: 0,
   limit: 4,
-  nested: false,
+  exemptFromLimit: false,
   msSincePressure: null,
   msSinceStart: null,
 };
@@ -30,8 +30,8 @@ const cases: ReadonlyArray<readonly [string, Partial<Input>, StartDecision]> = [
   ["a full machine", { live: 4 }, limit],
   ["the last slot with older work waiting", { live: 3, olderHeld: 1 }, limit],
   // Its parent holds a slot while it waits, so counting it could deadlock both.
-  ["work started by delegated work", { live: 4, nested: true }, start],
-  ["nested work under a warning", { live: 4, nested: true, pressure: "warning" }, memory],
+  ["work started by delegated work", { live: 4, exemptFromLimit: true }, start],
+  ["nested work under a warning", { live: 4, exemptFromLimit: true, pressure: "warning" }, memory],
 ];
 
 it.each(cases)("decides %s", (_name, change, expected) => {

@@ -169,6 +169,53 @@ const setStatus = Effect.fn(function* (
   });
 });
 
+/** A message sent to a thread whose earlier run has not started yet. */
+const queueMessage = Effect.fn(function* (behind: OrchestrationV2Run, createdBy: "user" | "agent") {
+  const sink = yield* EventSink.EventSinkV2;
+  const now = yield* DateTime.now;
+  const { threadId } = behind;
+  const runId = RunId.make(`${behind.id}:${createdBy}`);
+  const messageId = MessageId.make(`${behind.userMessageId}:${createdBy}`);
+  yield* sink.write({
+    events: [
+      {
+        id: EventId.make(`event:${runId}:message`),
+        type: "message.updated",
+        threadId,
+        occurredAt: now,
+        payload: {
+          createdBy,
+          creationSource: createdBy === "user" ? "web" : "mcp",
+          id: messageId,
+          threadId,
+          runId,
+          nodeId: null,
+          role: "user",
+          text: "next",
+          attachments: [],
+          streaming: false,
+          createdAt: now,
+          updatedAt: now,
+        },
+      },
+      {
+        id: EventId.make(`event:${runId}:run`),
+        type: "run.created",
+        threadId,
+        runId,
+        occurredAt: now,
+        payload: {
+          ...behind,
+          id: runId,
+          ordinal: createdBy === "agent" ? 2 : 3,
+          userMessageId: messageId,
+          status: "queued",
+        },
+      },
+    ],
+  });
+});
+
 const limitHold = { type: "hold", reason: "limit", delayMs: 5_000 } as const;
 
 it.effect("a burst of delegated starts never passes the limit", () =>
@@ -243,6 +290,72 @@ it.effect("work waits while memory is tight and starts once it recovers", () =>
       assert.deepEqual(yield* admission.admit(second), { type: "start" });
     }).pipe(Effect.provide(layerFor(4, Ref.get(pressure))));
   }),
+);
+
+it.effect("a person's queued message releases the held run in front of it", () =>
+  Effect.gen(function* () {
+    const admission = yield* StartAdmission.StartAdmissionService;
+    yield* seed("admission-parent", { parent: null });
+    const [first, second] = yield* Effect.all([seed("a"), seed("b")]);
+    const memoryHold = { type: "hold", reason: "memory", delayMs: 15_000 } as const;
+    assert.deepEqual(yield* admission.admit(first), memoryHold);
+    yield* queueMessage(first.run, "agent");
+    assert.deepEqual(yield* admission.admit(first), memoryHold);
+    yield* queueMessage(first.run, "user");
+    assert.deepEqual(yield* admission.admit(first), { type: "start" });
+    // Another thread's work still waits.
+    assert.deepEqual(yield* admission.admit(second), memoryHold);
+  }).pipe(Effect.provide(layerFor(4, Effect.succeed("critical")))),
+);
+
+it.effect("a retried start keeps its slot but still waits while memory is tight", () =>
+  Effect.gen(function* () {
+    const pressure = yield* Ref.make<MemoryPressureLevel>("normal");
+    yield* Effect.gen(function* () {
+      const admission = yield* StartAdmission.StartAdmissionService;
+      yield* seed("admission-parent", { parent: null });
+      const [first, second] = yield* Effect.all([seed("a"), seed("b")]);
+      assert.deepEqual(yield* admission.admit(first), { type: "start" });
+      assert.deepEqual(yield* admission.admit(second), limitHold);
+      yield* Ref.set(pressure, "critical");
+      assert.deepEqual(yield* admission.admit(first), {
+        type: "hold",
+        reason: "memory",
+        delayMs: 15_000,
+      });
+      yield* Ref.set(pressure, "normal");
+      yield* TestClock.adjust("1 minute");
+      assert.deepEqual(yield* admission.admit(second), limitHold);
+      assert.deepEqual(yield* admission.admit(first), { type: "start" });
+    }).pipe(Effect.provide(layerFor(1, Ref.get(pressure))));
+  }),
+);
+
+it.effect("a restart in place is never held but takes a slot", () =>
+  Effect.gen(function* () {
+    const admission = yield* StartAdmission.StartAdmissionService;
+    yield* seed("admission-parent", { parent: null });
+    const [first, second, third] = yield* Effect.all([seed("a"), seed("b"), seed("c")]);
+    yield* admission.admit(first);
+    assert.deepEqual(yield* admission.admit({ ...second, replacesRunning: true }), {
+      type: "start",
+    });
+    yield* setStatus(first.run, "completed");
+    assert.deepEqual(yield* admission.admit(third), limitHold);
+  }).pipe(Effect.provide(layerFor(1))),
+);
+
+it.effect("a run whose turn is over frees its slot before its checkpoint", () =>
+  Effect.gen(function* () {
+    const admission = yield* StartAdmission.StartAdmissionService;
+    yield* seed("admission-parent", { parent: null });
+    const [first, second] = yield* Effect.all([seed("a"), seed("b")]);
+    yield* admission.admit(first);
+    yield* setStatus(first.run, "running");
+    assert.deepEqual(yield* admission.admit(second), limitHold);
+    yield* setStatus(first.run, "waiting");
+    assert.deepEqual(yield* admission.admit(second), { type: "start" });
+  }).pipe(Effect.provide(layerFor(1))),
 );
 
 it.effect("a message from a person is never held", () =>

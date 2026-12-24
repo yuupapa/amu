@@ -20,8 +20,8 @@ export function decideStart(input: {
   /** Runs that have waited longer than this one; they take free slots first. */
   readonly olderHeld: number;
   readonly limit: number;
-  /** Started by another delegated run, which keeps its own slot while it waits. */
-  readonly nested: boolean;
+  /** Already has a slot, or was started by a delegated run that keeps its own while it waits. */
+  readonly exemptFromLimit: boolean;
   readonly msSincePressure: number | null;
   readonly msSinceStart: number | null;
 }): StartDecision {
@@ -35,7 +35,7 @@ export function decideStart(input: {
       input.msSinceStart < MEMORY_RECHECK_MS;
     if (tight || recovering) return { type: "hold", reason: "memory", delayMs: MEMORY_RECHECK_MS };
   }
-  if (!input.nested && input.live + input.olderHeld >= input.limit) {
+  if (!input.exemptFromLimit && input.live + input.olderHeld >= input.limit) {
     return { type: "hold", reason: "limit", delayMs: LIMIT_RECHECK_MS };
   }
   return { type: "start" };

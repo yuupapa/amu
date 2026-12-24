@@ -134,11 +134,17 @@ export const layerExecutor: Layer.Layer<
       );
     return OrchestrationEffectExecutorV2.of({
       admit: (effect) => {
-        if (effect.request.type !== "provider-turn.start") {
+        const { request } = effect;
+        if (request.type !== "provider-turn.start" && request.type !== "provider-turn.restart") {
           return Effect.succeed({ type: "start" });
         }
         return startAdmission
-          .admit({ threadId: effect.threadId, runId: effect.request.runId })
+          .admit({
+            threadId: effect.threadId,
+            runId: request.runId,
+            // The first attempt stops the old turn, so a retry starts from nothing.
+            replacesRunning: request.type === "provider-turn.restart" && effect.attemptCount <= 1,
+          })
           .pipe(
             Effect.tap((decision) => {
               const reason = decision.type === "hold" ? decision.reason : null;
