@@ -948,6 +948,7 @@ it.effect("tells the coordinator why a start waits only when the reason changes"
   Effect.gen(function* () {
     const events = yield* Ref.make<ReadonlyArray<string>>([]);
     const reasons = yield* Ref.make<ReadonlyArray<string | null>>([]);
+    let savedReason: string | null = null;
     const decisions: Array<StartDecision> = [
       memoryHold,
       memoryHold,
@@ -962,10 +963,19 @@ it.effect("tells the coordinator why a start waits only when the reason changes"
         getThreadRecords: () =>
           Effect.succeed({
             thread: { lineage: { parentThreadId: ThreadId.make("thread:coordinator") } },
+            subagents: savedReason === null ? [] : [{ childThreadId: threadId, startHold: {} }],
           } as never),
         dispatch: (command) =>
           command.type === "delegated_task.start-hold"
-            ? Ref.update(reasons, (all) => [...all, command.reason]).pipe(Effect.as({} as never))
+            ? Ref.update(reasons, (all) => [...all, command.reason]).pipe(
+                Effect.tap(() =>
+                  Effect.sync(() => {
+                    assert.equal(command.runId, RunId.make("run:reasons"));
+                    savedReason = command.reason;
+                  }),
+                ),
+                Effect.as({} as never),
+              )
             : Effect.die("unexpected command"),
       },
     });
@@ -987,6 +997,47 @@ it.effect("tells the coordinator why a start waits only when the reason changes"
   }),
 );
 
+it.effect("a start after a server restart clears a wait saved before it", () =>
+  Effect.gen(function* () {
+    const events = yield* Ref.make<ReadonlyArray<string>>([]);
+    const cleared = yield* Ref.make<ReadonlyArray<string>>([]);
+    const otherChild = ThreadId.make("thread:never-held");
+    // A new executor remembers no waits; only the saved task still shows one.
+    const layer = layerExecutorFor({
+      events,
+      admit: () => Effect.succeed({ type: "start" as const }),
+      threads: {
+        getThreadRecords: () =>
+          Effect.succeed({
+            thread: { lineage: { parentThreadId: ThreadId.make("thread:coordinator") } },
+            subagents: [
+              { childThreadId: threadId, startHold: { reason: "memory" } },
+              { childThreadId: otherChild },
+            ],
+          } as never),
+        dispatch: (command) =>
+          command.type === "delegated_task.start-hold" && command.reason === null
+            ? Ref.update(cleared, (all) => [...all, command.childThreadId]).pipe(
+                Effect.as({} as never),
+              )
+            : Effect.die("unexpected command"),
+      },
+    });
+    yield* Effect.gen(function* () {
+      const executor = yield* EffectWorker.OrchestrationEffectExecutorV2;
+      const now = yield* DateTime.now;
+      const effect = {
+        ...restartEffect(now, { type: "detach-session" } as never),
+        ...startEffect("continued", threadId),
+      };
+      yield* executor.admit!(effect);
+      // A child that never waited costs its coordinator no command.
+      yield* executor.admit!({ ...effect, id: "effect:never-held", threadId: otherChild });
+    }).pipe(Effect.provide(layer));
+    assert.deepEqual(yield* Ref.get(cleared), [threadId]);
+  }),
+);
+
 it.effect("a restart replaces a running provider only on its first attempt", () =>
   Effect.gen(function* () {
     const events = yield* Ref.make<ReadonlyArray<string>>([]);
@@ -997,6 +1048,10 @@ it.effect("a restart replaces a running provider only on its first attempt", () 
         Ref.update(asked, (all) => [...all, input.replacesRunning]).pipe(
           Effect.as({ type: "start" as const }),
         ),
+      threads: {
+        getThreadRecords: () =>
+          Effect.succeed({ thread: { lineage: { parentThreadId: null } } } as never),
+      },
     });
     yield* Effect.gen(function* () {
       const executor = yield* EffectWorker.OrchestrationEffectExecutorV2;

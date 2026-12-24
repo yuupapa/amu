@@ -1850,11 +1850,13 @@ it.effect("a task held at restart reports cancelled to its coordinator", () =>
           projection.subagents.find((task) => task.prompt === "Held at restart.")!,
         ),
       );
+    const childThreadId = (yield* taskFor).childThreadId!;
     yield* orchestrator.dispatch({
       type: "delegated_task.start-hold",
       commandId: CommandId.make("command:held-restart-hold"),
       parentThreadId: threadId,
-      childThreadId: (yield* taskFor).childThreadId!,
+      childThreadId,
+      runId: (yield* orchestrator.getThreadProjection(childThreadId)).runs[0]!.id,
       reason: "memory",
     });
 

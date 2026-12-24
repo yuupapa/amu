@@ -372,12 +372,14 @@ it.effect("start-hold records why a task waits and clears it", () =>
     yield* startParent;
     yield* requestTask("held work");
     const childThreadId = (yield* taskFor("held work")).childThreadId!;
+    const runId = (yield* orchestrator.getThreadProjection(childThreadId)).runs[0]!.id;
     const hold = (name: string, reason: "memory" | "limit" | null) =>
       orchestrator.dispatch({
         type: "delegated_task.start-hold",
         commandId: CommandId.make(`hold:${name}`),
         parentThreadId,
         childThreadId,
+        runId,
         reason,
       });
 
@@ -415,5 +417,60 @@ it.effect("start-hold records why a task waits and clears it", () =>
     yield* Effect.exit(hold("late", "memory"));
     assert.isUndefined((yield* taskFor("held work")).startHold);
     assert.equal((yield* taskFor("held work")).status, "cancelled");
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("start-hold marks the follow-up whose run waits, not a later one", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const sink = yield* EventSink.EventSinkV2;
+    yield* startParent;
+    yield* requestTask("original work");
+    const original = yield* taskFor("original work");
+    const childThreadId = original.childThreadId!;
+    const now = yield* DateTime.now;
+    yield* sink.write({
+      events: [
+        {
+          id: EventId.make("event:original-work-finished"),
+          type: "subagent.updated",
+          threadId: parentThreadId,
+          nodeId: original.id,
+          occurredAt: now,
+          payload: { ...original, status: "completed", result: "Done.", completedAt: now },
+        },
+      ],
+    });
+    for (const text of ["first follow-up", "second follow-up"]) {
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "agent",
+        creationSource: "mcp",
+        commandId: CommandId.make(`followup:${text}`),
+        threadId: childThreadId,
+        senderThreadId: parentThreadId,
+        messageId: MessageId.make(`message:${text}`),
+        text,
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+      });
+    }
+    const child = yield* orchestrator.getThreadProjection(childThreadId);
+    const first = yield* taskFor("first follow-up");
+    const hold = (name: string, reason: "limit" | null) =>
+      orchestrator.dispatch({
+        type: "delegated_task.start-hold",
+        commandId: CommandId.make(`hold-follow-up:${name}`),
+        parentThreadId,
+        childThreadId,
+        runId: child.runs.find((run) => run.delegatedTaskId === first.id)!.id,
+        reason,
+      });
+
+    yield* hold("limit", "limit");
+    assert.equal((yield* taskFor("first follow-up")).startHold?.reason, "limit");
+    assert.isUndefined((yield* taskFor("second follow-up")).startHold);
+    yield* hold("clear", null);
+    assert.isUndefined((yield* taskFor("first follow-up")).startHold);
   }).pipe(Effect.provide(layerTest)),
 );

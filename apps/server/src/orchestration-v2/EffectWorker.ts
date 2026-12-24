@@ -1,4 +1,4 @@
-import { CommandId, type ThreadId } from "@t3tools/contracts";
+import { CommandId, type RunId, type ThreadId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -115,16 +115,26 @@ export const layerExecutor: Layer.Layer<
     const startAdmission = yield* StartAdmissionService.StartAdmissionService;
     const heldReasons = new Map<string, StartHoldReason>();
     // Display only: a coordinator that cannot be told still gets the same decision.
-    const recordStartHold = (threadId: ThreadId, reason: StartHoldReason | null) =>
+    const recordStartHold = (threadId: ThreadId, runId: RunId, reason: StartHoldReason | null) =>
       Effect.gen(function* () {
         const { parentThreadId } = (yield* threads.getThreadRecords(threadId, [])).thread.lineage;
         if (parentThreadId === null) return;
+        if (reason === null) {
+          // The saved task decides, not heldReasons: a wait recorded before a
+          // server restart is cleared by the continuation's start.
+          const { subagents } = yield* threads.getThreadRecords(parentThreadId, ["subagents"]);
+          const waits = subagents.some(
+            (task) => task.childThreadId === threadId && task.startHold !== undefined,
+          );
+          if (!waits) return;
+        }
         const now = DateTime.toEpochMillis(yield* DateTime.now);
         yield* threads.dispatch({
           type: "delegated_task.start-hold",
           commandId: CommandId.make(`command:start-hold:${threadId}:${reason ?? "started"}:${now}`),
           parentThreadId,
           childThreadId: threadId,
+          runId,
           reason,
         });
       }).pipe(
@@ -149,10 +159,10 @@ export const layerExecutor: Layer.Layer<
             Effect.tap((decision) => {
               const reason = decision.type === "hold" ? decision.reason : null;
               // Checks repeat every few seconds; only a change is worth an event.
-              if ((heldReasons.get(effect.id) ?? null) === reason) return Effect.void;
+              if (reason !== null && heldReasons.get(effect.id) === reason) return Effect.void;
               if (reason === null) heldReasons.delete(effect.id);
               else heldReasons.set(effect.id, reason);
-              return recordStartHold(effect.threadId, reason);
+              return recordStartHold(effect.threadId, request.runId, reason);
             }),
           );
       },

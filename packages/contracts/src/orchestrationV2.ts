@@ -3173,6 +3173,8 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     parentThreadId: ThreadId,
     childThreadId: ThreadId,
+    /** The child's run that waits or starts. */
+    runId: RunId,
     reason: Schema.NullOr(OrchestrationV2StartHoldReason),
   }),
   Schema.Struct({

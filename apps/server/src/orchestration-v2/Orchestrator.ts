@@ -7251,10 +7251,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           (cause) => new OrchestratorProjectionError({ threadId: command.parentThreadId, cause }),
         ),
       );
-    // A follow-up in the same child thread is a later task of its own.
-    const task = subagents.findLast(
+    const child = yield* projectionStore
+      .getThreadRecords(command.childThreadId, ["runs"])
+      .pipe(
+        Effect.mapError(
+          (cause) => new OrchestratorProjectionError({ threadId: command.childThreadId, cause }),
+        ),
+      );
+    // A follow-up in the same child thread is a task of its own, named by its
+    // run. Runs without one belong to the task that created the thread.
+    const taskId =
+      child.runs.find((run) => run.id === command.runId)?.delegatedTaskId ??
+      (child.thread.forkedFrom?.type === "node" ? child.thread.forkedFrom.nodeId : undefined);
+    const task = subagents.find(
       (candidate) =>
         candidate.origin === "app_owned" &&
+        candidate.id === taskId &&
         candidate.childThreadId === command.childThreadId &&
         !isTerminalDelegatedTaskStatus(candidate.status),
     );
