@@ -38,6 +38,7 @@ import {
   latestNativeContextUsage,
   needsSwitchCompaction,
 } from "@t3tools/provider-core/server/handoffBudget";
+import { BotContext } from "../amu/bots/BotContext.ts";
 import { deliverContextHandoffs, withInlineContext } from "./ContextHandoffDelivery.ts";
 import { isActiveRun } from "./CommandPolicy.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -131,6 +132,7 @@ export const layer: Layer.Layer<
     const fileSystem = yield* FileSystem.FileSystem;
     const gitWorkflow = yield* GitWorkflowService.GitWorkflowService;
     const projects = yield* ProjectService.ProjectService;
+    const botContext = yield* Effect.serviceOption(BotContext);
     const providerAuth = yield* ProviderAuthService.ProviderAuthService;
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
@@ -1362,6 +1364,10 @@ export const layer: Layer.Layer<
                     createdAt: yield* DateTime.now,
                   }),
                 ];
+          const profile =
+            compact || Option.isNone(botContext)
+              ? ""
+              : yield* botContext.value.forTurn(projection.thread.projectId);
           const delivery = yield* deliverContextHandoffs({
             handoffs: [...effectiveHandoffs, ...retryHandoff],
             deferInline: compact,
@@ -1371,7 +1377,7 @@ export const layer: Layer.Layer<
                 tokenCap,
                 modelContextWindow,
                 // The note is sent with the user text, so it spends the same allowance.
-                userText: restartNote === "" ? userText : `${restartNote}\n\n${userText}`,
+                userText: [restartNote, profile, userText].filter(Boolean).join("\n\n"),
                 attachments: message.attachments,
                 providerThread: budgetProviderThread,
                 nativeContextEstimate:
@@ -1403,7 +1409,7 @@ export const layer: Layer.Layer<
               delivery: { ...sideChat.delivery, status: "pending" },
             });
           }
-          const context = [delivery.context, sideChatContext, restartNote]
+          const context = [delivery.context, sideChatContext, restartNote, profile]
             .filter((part) => part !== "")
             .join("\n\n");
           // A note continuation has no turn to resume; its text is the prompt.

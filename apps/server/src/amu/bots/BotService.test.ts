@@ -12,6 +12,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as ServerConfig from "../../config.ts";
 import * as GitWorkflow from "../../git/GitWorkflowService.ts";
@@ -39,6 +40,7 @@ import * as Settings from "../../serverSettings.ts";
 import * as Terminals from "../../terminal/Manager.ts";
 import * as Text from "../../textGeneration/TextGeneration.ts";
 import * as Paths from "../../workspace/WorkspacePaths.ts";
+import * as BotContext from "./BotContext.ts";
 import * as Bots from "./BotService.ts";
 
 const database = Sqlite.layerMemory;
@@ -117,6 +119,7 @@ const services = Layer.mergeAll(
 );
 const layer = OrchestratorMcp.layer.pipe(
   Layer.provideMerge(Bots.layer),
+  Layer.provideMerge(BotContext.layer),
   Layer.provideMerge(Schedules.layer),
   Layer.provideMerge(Launch.layer.pipe(Layer.provideMerge(services))),
   Layer.provideMerge(database),
@@ -354,5 +357,116 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32" || process.getu
         );
       }).pipe(Effect.ensuring(fs.chmod(bot.workspaceRoot, 0o700).pipe(Effect.orDie)));
       assert.equal(yield* bots.openHome(bot.id), bot.homeThreadId);
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect("supplies current role and memory only for registered Bot projects", () =>
+  Effect.gen(function* () {
+    const bots = yield* Bots.BotService;
+    const context = yield* BotContext.BotContext;
+    const fs = yield* FileSystem.FileSystem;
+    const workspaceRoot = yield* fs.makeTempDirectoryScoped();
+    for (const name of ["AGENTS.md", "CLAUDE.md"])
+      yield* fs.writeFileString(workspaceRoot + "/" + name, "user instructions");
+    const bot = yield* bots.create({ ...input, workspaceRoot });
+    assert.include(yield* context.forTurn(bot.id), input.soul);
+    const { revision } = yield* bots.readProfile(bot.id);
+    yield* bots.writeProfile({
+      botId: bot.id,
+      revision,
+      soul: "編集した役割",
+      memory: "編集した記録",
+    });
+    const next = yield* context.forTurn(bot.id);
+    assert.include(next, "編集した役割");
+    assert.include(next, "編集した記録");
+    assert.notInclude(next, input.soul);
+    for (const name of ["AGENTS.md", "CLAUDE.md"])
+      assert.equal(yield* fs.readFileString(workspaceRoot + "/" + name), "user instructions");
+    yield* bots.remove(bot.id);
+    assert.equal(yield* context.forTurn(bot.id), "");
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "restores an adopted project on detach, respecting independent edits and updating the home title",
+  () =>
+    Effect.gen(function* () {
+      const bots = yield* Bots.BotService;
+      const projects = yield* Projects.ProjectService;
+      const manager = yield* Threads.ThreadManagementService;
+      const original = yield* bots.create(input);
+      yield* bots.remove(original.id);
+      const modelSelection = { ...input.modelSelection, model: "alternative" };
+      const adopt = (clientRequestId: string) =>
+        bots.create({
+          ...input,
+          clientRequestId,
+          name: "登録名",
+          workspaceRoot: original.workspaceRoot,
+          modelSelection,
+        });
+      const bot = yield* adopt("adopt");
+      yield* bots.update({
+        botId: bot.id,
+        name: "別名",
+        modelSelection: { ...modelSelection, model: "third" },
+      });
+      const home = yield* bots.openHome(bot.id);
+      assert.equal((yield* manager.getThreadShell(home))?.title, "別名");
+      yield* bots.remove(bot.id);
+      const current = () => projects.getById(bot.id).pipe(Effect.map(Option.getOrThrow));
+      assert.equal((yield* current()).title, input.name);
+      assert.deepEqual((yield* current()).defaultModelSelection, input.modelSelection);
+      yield* adopt("again");
+      yield* projects.update({
+        projectId: bot.id,
+        title: "後から指定",
+        commandId: CommandId.make("edited"),
+      });
+      yield* bots.remove(bot.id);
+      assert.equal((yield* current()).title, "後から指定");
+      assert.deepEqual((yield* current()).defaultModelSelection, input.modelSelection);
+      yield* adopt("again-2");
+      yield* projects.update({
+        projectId: bot.id,
+        defaultModelSelection: null,
+        commandId: CommandId.make("cleared"),
+      });
+      yield* bots.remove(bot.id);
+      assert.equal((yield* current()).title, "後から指定");
+      assert.isNull((yield* current()).defaultModelSelection);
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "rolls back the original project and only newly prepared files on failed registration",
+  () =>
+    Effect.gen(function* () {
+      const bots = yield* Bots.BotService;
+      const projects = yield* Projects.ProjectService;
+      const sql = yield* SqlClient.SqlClient;
+      const fs = yield* FileSystem.FileSystem;
+      const original = yield* bots.create(input);
+      yield* bots.remove(original.id);
+      const workspaceRoot = original.workspaceRoot;
+      yield* fs.rename(workspaceRoot + "/SOUL.md", workspaceRoot + "/saved.md");
+      // Simulate a failure after the metadata commit by invalidating hydration.
+      yield* sql`CREATE TRIGGER fail_registration AFTER UPDATE ON projection_projects
+   WHEN NEW.title='fail' BEGIN DELETE FROM amu_bots WHERE project_id=NEW.project_id; END`;
+      yield* Effect.flip(
+        bots.create({
+          ...input,
+          name: "fail",
+          workspaceRoot,
+          clientRequestId: "fail",
+          modelSelection: { ...input.modelSelection, model: "other" },
+        }),
+      );
+      const project = Option.getOrThrow(yield* projects.getById(original.id));
+      assert.equal(project.title, original.name);
+      assert.deepEqual(project.defaultModelSelection, original.modelSelection);
+      assert.isFalse(yield* fs.exists(workspaceRoot + "/SOUL.md"));
+      assert.equal(yield* fs.readFileString(workspaceRoot + "/saved.md"), input.soul);
     }).pipe(Effect.provide(layer)),
 );

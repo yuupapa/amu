@@ -108,6 +108,7 @@ export class BotError extends Schema.TaggedError<BotError>()("BotError", {
     "database",
     "unsupported",
   ]),
+  file: Schema.optionalKey(Schema.String),
   cause: Schema.optionalKey(Schema.Defect()),
 }) {
   override get message(): string {
@@ -117,9 +118,14 @@ export class BotError extends Schema.TaggedError<BotError>()("BotError", {
       case "conflict":
         return "役割か記憶が変更されました。最新の内容を読み込んでから、もう一度編集してください。";
       case "unsafe":
-        return "安全のため、このファイルやリンクは開けません。";
+        return this.file
+          ? this.file + " がリンクまたは想定外の種類です。ファイルとフォルダを確認してください。"
+          : "安全のため、このファイルやリンクは開けません。";
       case "files":
-        return "Bot のファイルにアクセスできません。フォルダの権限を確認してください。";
+        return (
+          (this.file ?? "Bot のファイル") +
+          " にアクセスできません。フォルダの権限を確認してください。"
+        );
       case "invalid":
         return "Bot の設定を確認してください。";
       case "not-found":

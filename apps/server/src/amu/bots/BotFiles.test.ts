@@ -117,7 +117,10 @@ it.layer(BotFiles.layer.pipe(Layer.provideMerge(NodeServices.layer)))("BotFiles"
       const soul = path.join(root, "SOUL.md");
       yield* fs.rename(soul, outside);
       yield* fs.symlink(outside, soul);
-      expect((yield* Effect.flip(files.read(root))).reason).toBe("unsafe");
+      const error = yield* Effect.flip(files.read(root));
+      expect(error.reason).toBe("unsafe");
+      expect(error.message).toContain("SOUL.md");
+      expect((yield* Effect.flip(files.context(root))).message).toContain("SOUL.md");
       expect((yield* Effect.flip(files.write(root, { revision, soul: "bad" }))).reason).toBe(
         "unsafe",
       );
@@ -137,4 +140,47 @@ it.layer(BotFiles.layer.pipe(Layer.provideMerge(NodeServices.layer)))("BotFiles"
       expect(yield* fs.exists(path.join(input.stateDir, "skills"))).toBe(false);
     }),
   );
+
+  it.effect("leaves a user's later edits in place on registration failure", () =>
+    Effect.gen(function* () {
+      const { files, fs, path, input } = yield* setup;
+      const { root, rollback } = yield* files.begin({ ...input, workspaceRoot: input.stateDir });
+      const edited = path.join(root, "MEMORY.md");
+      yield* fs.writeFileString(edited, "登録中に書いた文");
+      yield* rollback;
+      expect(yield* fs.readFileString(edited)).toBe("登録中に書いた文");
+      expect(yield* fs.readDirectory(root)).toEqual(["MEMORY.md"]);
+    }),
+  );
+  for (const name of [
+    "SOUL.md",
+    "MEMORY.md",
+    "AGENTS.md",
+    "CLAUDE.md",
+    ".agents",
+    ".agents/skills",
+    ".claude",
+    ".claude/skills",
+  ]) {
+    it.effect.skipIf(!symlinksSupported)(
+      "preflights " + name + " without leaving partial files",
+      () =>
+        Effect.gen(function* () {
+          const { files, fs, path, input } = yield* setup;
+          const workspaceRoot = path.join(input.stateDir, "workspace");
+          const dest = path.join(workspaceRoot, name);
+          yield* fs.makeDirectory(path.dirname(dest), { recursive: true });
+          const outside = path.join(input.stateDir, "outside");
+          if (name.endsWith(".md")) yield* fs.writeFileString(outside, "untouched");
+          else yield* fs.makeDirectory(outside);
+          yield* fs.symlink(outside, dest);
+          const before = yield* fs.readDirectory(workspaceRoot, { recursive: true });
+          const error = yield* Effect.flip(files.prepare({ ...input, workspaceRoot }));
+          expect(error.message).toContain(name);
+          expect(yield* fs.readDirectory(workspaceRoot, { recursive: true })).toEqual(before);
+          if (name.endsWith(".md")) expect(yield* fs.readFileString(outside)).toBe("untouched");
+          else expect(yield* fs.readDirectory(outside)).toEqual([]);
+        }),
+    );
+  }
 });

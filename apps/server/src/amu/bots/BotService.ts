@@ -35,6 +35,8 @@ import { lookAroundPrompt, lookAroundTaskId, managingLookAround } from "./lookAr
 import * as Launch from "../../orchestration-v2/ThreadLaunchService.ts";
 import * as Threads from "../../orchestration-v2/ThreadManagementService.ts";
 import * as Projects from "../../project/ProjectService.ts";
+import { ensureBotRegistry } from "./BotContext.ts";
+import * as Defaults from "./BotProjectDefaults.ts";
 import * as Files from "./BotFiles.ts";
 
 interface Row {
@@ -78,6 +80,7 @@ const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const { stateDir } = yield* ServerConfig.ServerConfig;
   const files = yield* Files.BotFiles;
+  const defaults = yield* Defaults.make;
   const projects = yield* Projects.ProjectService;
   const launch = yield* Launch.ThreadLaunchService;
   const threads = yield* Threads.ThreadManagementService;
@@ -87,11 +90,7 @@ const make = Effect.gen(function* () {
   const lock = yield* Semaphore.make(1);
   const version = yield* SubscriptionRef.make(0);
   const changed = SubscriptionRef.update(version, (n) => n + 1);
-  // Keep the fork's tables out of upstream's numbered migration sequence.
-  yield* sql`CREATE TABLE IF NOT EXISTS amu_bots (
-    project_id TEXT PRIMARY KEY, create_request_id TEXT NOT NULL UNIQUE, home_thread_id TEXT, runtime_mode TEXT NOT NULL,
-    look_around_task_id TEXT, created_at TEXT NOT NULL
-  )`.pipe(Effect.mapError(databaseError));
+  yield* ensureBotRegistry(sql);
 
   const hydrate = Effect.fn("BotService.hydrate")(function* (
     row: Row,
@@ -172,7 +171,7 @@ const make = Effect.gen(function* () {
         );
       if (prior) return yield* find(prior.project_id);
       const id = yield* uuid;
-      const workspaceRoot = yield* files.prepare({ ...input, id, stateDir });
+      const { root: workspaceRoot, rollback } = yield* files.begin({ ...input, id, stateDir });
       const { project, created } = yield* projects
         .bootstrap({
           commandId: yield* command,
@@ -180,7 +179,10 @@ const make = Effect.gen(function* () {
           title: input.name,
           workspaceRoot,
         })
-        .pipe(Effect.mapError(serviceError));
+        .pipe(
+          Effect.mapError(serviceError),
+          Effect.onError(() => rollback),
+        );
       const projectId = project.id;
       const home = ThreadId.make(yield* uuid);
       const createdAt = DateTime.formatIso(yield* DateTime.now);
@@ -194,6 +196,7 @@ const make = Effect.gen(function* () {
         VALUES (${projectId},${input.clientRequestId},${home},${input.runtimeMode},${createdAt})`.pipe(
           Effect.mapError(databaseError),
         );
+        if (!created) yield* defaults.capture(project, input);
         yield* projects
           .update({
             projectId,
@@ -209,7 +212,16 @@ const make = Effect.gen(function* () {
             yield* sql`DELETE FROM amu_bots WHERE project_id=${projectId} AND home_thread_id=${home}`.pipe(
               Effect.ignore,
             );
+            if (!created)
+              yield* defaults
+                .restore(projectId, yield* command, input.clientRequestId)
+                .pipe(
+                  Effect.catch((cause) =>
+                    Effect.logError("Could not restore Bot project defaults", { projectId, cause }),
+                  ),
+                );
             yield* discardUnused(home);
+            yield* rollback;
             if (created)
               yield* projects.delete({ projectId, commandId: yield* command }).pipe(Effect.ignore);
           }),
@@ -333,6 +345,15 @@ const make = Effect.gen(function* () {
           Effect.mapError(databaseError),
         );
       }
+      if (shell && input.name && shell.title !== input.name)
+        yield* threads
+          .dispatch({
+            type: "thread.metadata.update",
+            threadId: shell.id,
+            commandId: yield* command,
+            title: input.name,
+          })
+          .pipe(Effect.mapError(serviceError));
       if (shell && input.modelSelection)
         yield* threads
           .dispatch({
@@ -342,7 +363,7 @@ const make = Effect.gen(function* () {
             modelSelection: input.modelSelection,
           })
           .pipe(Effect.mapError(serviceError));
-      if (input.name || input.modelSelection)
+      if (input.name || input.modelSelection) {
         yield* projects
           .update({
             projectId: bot.id,
@@ -351,6 +372,8 @@ const make = Effect.gen(function* () {
             ...(input.modelSelection ? { defaultModelSelection: input.modelSelection } : {}),
           })
           .pipe(Effect.mapError(serviceError));
+        yield* defaults.track(input);
+      }
       const updated = yield* find(bot.id);
       if (updated.lookAround.enabled && (input.modelSelection || input.name))
         return yield* configureLookAround(updated, { botId: bot.id, enabled: true });
@@ -366,6 +389,7 @@ const make = Effect.gen(function* () {
         Effect.mapError(databaseError),
       );
       if (row?.look_around_task_id) yield* disableLookAround(row.look_around_task_id);
+      yield* defaults.restore(id, yield* command);
       yield* sql`DELETE FROM amu_bots WHERE project_id=${id}`.pipe(Effect.mapError(databaseError));
       yield* changed;
     },

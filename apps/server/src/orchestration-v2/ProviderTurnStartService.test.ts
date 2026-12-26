@@ -30,6 +30,7 @@ import * as Schema from "effect/Schema";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
+import { BotContext } from "../amu/bots/BotContext.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import { withInlineContext } from "./ContextHandoffDelivery.ts";
 import * as EventSink from "./EventSink.ts";
@@ -1417,4 +1418,27 @@ effectIt.effect("keeps a side chat context pending when recording its acceptance
       itemIds: ["parent-assistant-2", "parent-command-3", "parent-assistant-3"],
     });
   }),
+);
+
+effectIt.effect(
+  "delivers the latest Bot profile with a side chat without saving it to the transcript",
+  () =>
+    Effect.gen(function* () {
+      const harness = makeLocalCommandHarness({
+        text: "依頼本文",
+        sideChat: { contextRun: "current" },
+      });
+      yield* harness.start.pipe(
+        Effect.provideService(
+          BotContext,
+          BotContext.of({ forTurn: () => Effect.succeed("今回の役割と記憶") }),
+        ),
+      );
+      const text = harness.startTurn.mock.calls[0]?.[0].message.text;
+      expect(text).toContain("今回の役割と記憶");
+      expect(text).toContain("依頼本文");
+      expect(
+        harness.projection().messages.some((message) => message.text.includes("今回の役割と記憶")),
+      ).toBe(false);
+    }),
 );
