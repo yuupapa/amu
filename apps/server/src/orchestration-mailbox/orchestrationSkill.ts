@@ -92,6 +92,9 @@ and finish with exactly one \`worker_done\`, then stop.
 3. **End your turn.** "Tell me when it's done" still means end your turn. Amu
    wakes you when a worker reports, asks, or sends a note.
 
+\`startHold\` in a result means the task is accepted and waits for memory or a
+free slot on this machine. It starts by itself; do not start it again.
+
 Never poll, loop on \`task_status\`, or sleep while waiting. Amu wakes you.
 Never make worktrees yourself; \`worker_start\` makes them.
 

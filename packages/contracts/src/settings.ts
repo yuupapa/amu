@@ -1114,6 +1114,10 @@ export type WorkerLaunchMode = typeof WorkerLaunchMode.Type;
 
 export const MaxConcurrentWorkers = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 8 }));
 
+export const MaxConcurrentDelegatedRuns = Schema.Int.check(
+  Schema.isBetween({ minimum: 1, maximum: 16 }),
+);
+
 /**
  * Amu: how worker_start picks and runs workers. The worker CLI is chosen in
  * this order: the coordinator's explicit target, the role's entry, the
@@ -1131,6 +1135,12 @@ export const OrchestrationSettings = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed("app" as const)),
   ),
   maxConcurrentWorkers: MaxConcurrentWorkers.pipe(Schema.withDecodingDefault(Effect.succeed(4))),
+  /** Delegated runs working at once across every thread. More than this wait their turn. */
+  maxConcurrentDelegatedRuns: MaxConcurrentDelegatedRuns.pipe(
+    Schema.withDecodingDefault(Effect.succeed(4)),
+  ),
+  /** Delegated runs wait to start while the operating system reports memory pressure. */
+  holdStartsOnMemoryPressure: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   allowWorkersToStartWorkers: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
   ),
@@ -1523,6 +1533,8 @@ export const ServerSettingsPatch = Schema.Struct({
       workerRoleModelSelections: Schema.optionalKey(Schema.Array(WorkerRoleModelSelection)),
       workerLaunchMode: Schema.optionalKey(WorkerLaunchMode),
       maxConcurrentWorkers: Schema.optionalKey(MaxConcurrentWorkers),
+      maxConcurrentDelegatedRuns: Schema.optionalKey(MaxConcurrentDelegatedRuns),
+      holdStartsOnMemoryPressure: Schema.optionalKey(Schema.Boolean),
       allowWorkersToStartWorkers: Schema.optionalKey(Schema.Boolean),
       closeFinishedWorkerTerminals: Schema.optionalKey(Schema.Boolean),
       routingLearning: Schema.optionalKey(Schema.Boolean),

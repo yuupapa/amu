@@ -490,6 +490,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "delegated_task.request":
     case "delegated_task.worker-report":
     case "delegated_task.wake-policy":
+    case "delegated_task.start-hold":
     case "delegated_task.completion-delivery.acknowledge":
     case "delegated_task.completion-delivery.dispose":
     case "thread.created.record":
@@ -7247,6 +7248,62 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     });
   });
 
+  const dispatchDelegatedTaskStartHold = Effect.fn(
+    "orchestrationV2.dispatch.delegatedTaskStartHold",
+  )(function* (
+    command: Extract<OrchestrationV2Command, { readonly type: "delegated_task.start-hold" }>,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+  ) {
+    const { subagents } = yield* projectionStore
+      .getThreadRecords(command.parentThreadId, ["subagents"])
+      .pipe(
+        Effect.mapError(
+          (cause) => new OrchestratorProjectionError({ threadId: command.parentThreadId, cause }),
+        ),
+      );
+    const child = yield* projectionStore
+      .getThreadRecords(command.childThreadId, ["runs"])
+      .pipe(
+        Effect.mapError(
+          (cause) => new OrchestratorProjectionError({ threadId: command.childThreadId, cause }),
+        ),
+      );
+    // A follow-up in the same child thread is a task of its own, named by its
+    // run. Runs without one belong to the task that created the thread.
+    const taskId =
+      child.runs.find((run) => run.id === command.runId)?.delegatedTaskId ??
+      (child.thread.forkedFrom?.type === "node" ? child.thread.forkedFrom.nodeId : undefined);
+    const task = subagents.find(
+      (candidate) =>
+        candidate.origin === "app_owned" &&
+        candidate.id === taskId &&
+        candidate.childThreadId === command.childThreadId &&
+        !isTerminalDelegatedTaskStatus(candidate.status),
+    );
+    if (task === undefined || (task.startHold?.reason ?? null) === command.reason) return;
+    const now = yield* DateTime.now;
+    const { startHold, ...started } = task;
+    yield* emit(
+      events,
+      command,
+    )({
+      type: "subagent.updated",
+      threadId: command.parentThreadId,
+      ...(task.runId === null ? {} : { runId: task.runId }),
+      nodeId: task.id,
+      driver: task.driver,
+      providerInstanceId: task.providerInstanceId,
+      occurredAt: now,
+      payload: {
+        ...started,
+        ...(command.reason === null
+          ? {}
+          : { startHold: { reason: command.reason, since: startHold?.since ?? now } }),
+        updatedAt: now,
+      },
+    });
+  });
+
   const dispatchDelegatedTaskWakePolicy = Effect.fn(
     "orchestrationV2.dispatch.delegatedTaskWakePolicy",
   )(function* (
@@ -10191,6 +10248,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const updatedTask: OrchestrationV2Subagent = {
         ...task,
         providerThreadId: childRun.providerThreadId,
+        startHold: undefined,
         status: terminalStatus,
         result: result.text,
         completedAt: now,
@@ -11016,6 +11074,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       case "delegated_task.wake-policy":
         yield* dispatchDelegatedTaskWakePolicy(command, events);
+        break;
+      case "delegated_task.start-hold":
+        yield* dispatchDelegatedTaskStartHold(command, events);
         break;
       case "delegated_task.completion-delivery.acknowledge":
       case "delegated_task.completion-delivery.dispose":

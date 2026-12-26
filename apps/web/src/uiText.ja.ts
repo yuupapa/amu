@@ -4282,6 +4282,12 @@ export const japaneseUiText: Readonly<Record<string, string>> = {
   "Workers at once": "同時に動かすワーカー数",
   "How many workers one coordinator can run at the same time. More start only after one finishes.":
     "1つの指示役が同時に動かせるワーカーの数です。上限に達したら、どれかが終わってから次を起動します。",
+  "Delegated work at once on this computer": "このパソコン全体で同時に動かす作業数",
+  "The limit across every chat together. Work above it waits its turn and starts by itself.":
+    "すべての会話を合わせた上限です。超えた分は順番を待ち、空くと自動で始まります。",
+  "Wait to start work when memory is low": "メモリが足りないときは開始を待つ",
+  "Running work is never stopped. When memory frees up, waiting work starts a little at a time. macOS only.":
+    "動いている作業は止めません。余裕が戻ると、待っていた作業を少しずつ始めます。macOS のみ対応しています。",
   "Workers may start workers": "ワーカーがワーカーを起動する",
   "Off keeps workers from starting their own workers. Turn on only for tasks that need another layer.":
     "オフにすると、ワーカーは自分のワーカーを起動できません。もう一段の分担が必要な作業のときだけオンにしてください。",
@@ -4297,6 +4303,7 @@ export const japaneseUiText: Readonly<Record<string, string>> = {
   "Worker CLI not saved": "ワーカー CLI を保存できませんでした",
   "worker launch mode": "ワーカーの起動方法",
   "workers at once": "同時に動かすワーカー数",
+  "delegated work at once": "同時に動かす作業数",
   Waiting: "返事待ち",
   Reported: "報告済み",
   "No report": "報告なし",

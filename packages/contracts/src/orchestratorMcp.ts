@@ -30,6 +30,7 @@ import {
   OrchestrationV2Actor,
   OrchestrationV2CreationSource,
   OrchestrationV2RunStatus,
+  OrchestrationV2StartHoldReason,
   OrchestrationV2TurnItemStatus,
   OrchestrationV2WorkerWorkspace,
 } from "./orchestrationV2.ts";
@@ -252,6 +253,12 @@ export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
   waitTimedOut: Schema.Boolean.annotate({
     description:
       "True only on that mode=wait call when timeoutMs elapsed. The timeout does not cancel the child. Later task_status reads return false and use status for liveness.",
+  }),
+  startHold: Schema.NullOr(
+    Schema.Struct({ reason: OrchestrationV2StartHoldReason, since: Schema.String }),
+  ).annotate({
+    description:
+      "Set while the start waits for memory or a free slot on this machine. startHold means the task is accepted and will start by itself; do not start it again or poll.",
   }),
   worker: Schema.optional(
     OrchestratorMcpTaskWorker.annotate({
@@ -492,6 +499,7 @@ export type OrchestratorMcpCreateThreadsResult = typeof OrchestratorMcpCreateThr
 export const OrchestratorMcpThreadStatus = Schema.Union([
   Schema.Literal("idle"),
   OrchestrationV2RunStatus,
+  OrchestrationV2StartHoldReason,
 ]);
 export type OrchestratorMcpThreadStatus = typeof OrchestratorMcpThreadStatus.Type;
 

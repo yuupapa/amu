@@ -20,8 +20,11 @@ import * as NetService from "@t3tools/shared/Net";
 import { DEFAULT_SIGNAL_EXPORT } from "@t3tools/shared/observability";
 import * as OtelEnvironment from "@t3tools/shared/otelEnvironment";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as ServerConfig from "../config.ts";
 import { deriveServerPaths } from "../config.ts";
-import { resolveServerConfig } from "./config.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import { assertIsolatedStorage, requiresIsolatedStorage } from "./serverIsolation.ts";
+import { resolveCliAuthConfig, resolveServerConfig } from "./config.ts";
 
 const deriveExplicitServerPaths = (baseDir: string, devUrl: URL | undefined) =>
   deriveServerPaths(baseDir, devUrl, { baseDirIsExplicit: true });
@@ -94,6 +97,134 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
         }),
     );
   });
+
+  it.effect("refuses an inherited home before bootstrap can create or open userdata", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const { join } = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-bootstrap-isolation-" });
+      const live = join(root, "live");
+      const home = join(root, "test");
+      const resolve = Effect.fn(function* (ambient: string, t3Home: string) {
+        const fd = yield* openBootstrapFd(makeDesktopBootstrap({ t3Home }));
+        return yield* resolveServerConfig(
+          {
+            ...minimalWebFlags(home),
+            baseDir: Option.none(),
+            mode: Option.none(),
+            bootstrapFd: Option.some(fd),
+          },
+          Option.none(),
+          { isolateStorage: true },
+        ).pipe(
+          Effect.provide(
+            Layer.merge(
+              NetService.layer,
+              ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3CODE_HOME: ambient } })),
+            ),
+          ),
+        );
+      });
+      const error = yield* resolve(live, home).pipe(Effect.flip);
+      expect(String(error)).toContain("Bootstrap t3Home");
+      expect(yield* fs.exists(live)).toBe(false);
+      expect(yield* fs.exists(home)).toBe(false);
+      const blank = yield* resolve(live, " ").pipe(Effect.flip);
+      expect(String(blank)).toContain("Bootstrap t3Home");
+      const config = yield* resolve(home, home);
+      expect(config.dbPath).toBe(join(home, "userdata", "statev2.sqlite"));
+      yield* fs.writeFileString(
+        config.serverRuntimeStatePath,
+        yield* encodeUnknownJson({
+          version: 1,
+          pid: process.pid,
+          port: 3773,
+          origin: "http://127.0.0.1:3773",
+          startedAt: "2026-10-01T00:00:00.000Z",
+        }),
+      );
+      const busy = yield* resolve(home, home).pipe(Effect.flip);
+      expect(String(busy)).toContain("already running");
+    }),
+  );
+
+  it.effect("blocks direct, redirected and shared database files in development", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const { join } = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-storage-isolation-" });
+      const live = join(root, "live");
+      const state = join(live, "userdata");
+      const db = join(state, "statev2.sqlite");
+      const check = (file: string) => assertIsolatedStorage(file, [live]);
+      expect(() => check(db)).toThrow("live userdata");
+      yield* fs.makeDirectory(state, { recursive: true });
+      yield* fs.writeFileString(db, "sentinel");
+      const alias = join(root, "alias");
+      NodeFS.symlinkSync(state, alias, "junction");
+      expect(() => check(join(alias, "statev2.sqlite"))).toThrow("live userdata");
+      const copy = join(root, "test", "userdata");
+      yield* fs.makeDirectory(copy, { recursive: true });
+      NodeFS.linkSync(db, join(copy, "statev2.sqlite"));
+      expect(() => check(join(copy, "statev2.sqlite"))).toThrow("linked");
+      expect(yield* fs.readFileString(db)).toBe("sentinel");
+    }),
+  );
+
+  it("isolates source and dev servers without blocking an installed build", () => {
+    const built = "file:///opt/t3/dist/bin.mjs";
+    expect(requiresIsolatedStorage({}, built)).toBe(false);
+    // Commonly exported in a developer's shell, which also starts the installed app.
+    expect(requiresIsolatedStorage({ NODE_ENV: "development" }, built)).toBe(false);
+    expect(requiresIsolatedStorage({ NODE_ENV: "test" }, built)).toBe(true);
+    expect(requiresIsolatedStorage({ VITE_DEV_SERVER_URL: "http://localhost:5733" }, built)).toBe(
+      true,
+    );
+    expect(requiresIsolatedStorage({}, "file:///repo/apps/server/src/bin.ts")).toBe(true);
+  });
+
+  it.effect("keeps CLI commands run from source from opening live userdata", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const { join } = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cli-isolation-" });
+      const previousHome = process.env.HOME;
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          process.env.HOME = home;
+        }),
+        () =>
+          Effect.sync(() => {
+            if (previousHome === undefined) delete process.env.HOME;
+            else process.env.HOME = previousHome;
+          }),
+      );
+      const open = Effect.fn(function* (baseDir: string) {
+        const config = yield* resolveCliAuthConfig(
+          { baseDir: Option.some(baseDir), devUrl: Option.none() },
+          Option.none(),
+        ).pipe(
+          Effect.provide(
+            Layer.merge(
+              NetService.layer,
+              ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
+            ),
+          ),
+        );
+        yield* Effect.void.pipe(
+          Effect.provide(
+            SqlitePersistence.layerConfig.pipe(Layer.provide(ServerConfig.layer(config))),
+          ),
+        );
+        return config.dbPath;
+      });
+      const live = join(home, ".t3");
+      const exit = yield* open(live).pipe(Effect.exit);
+      expect(String(exit)).toContain("live userdata");
+      expect(yield* fs.exists(join(live, "userdata", "statev2.sqlite"))).toBe(false);
+      expect(yield* fs.exists(yield* open(join(home, "sandbox")))).toBe(true);
+    }),
+  );
 
   it.effect("keeps stale records and supervised startup out of the manual launch preflight", () =>
     Effect.gen(function* () {

@@ -9,6 +9,7 @@ import { forgetAmuForkMigrations, markUndeliveredAmuMessages } from "./amuForkMi
 import { refreshStaleV2Snapshot } from "./amuV2Snapshot.ts";
 import { runMigrations } from "./Migrations.ts";
 import { initializeV2Database } from "./initializeV2Database.ts";
+import { assertIsolatedStorage, requiresIsolatedStorage } from "../cli/serverIsolation.ts";
 import * as ServerConfig from "../config.ts";
 
 // Size the -wal file is cut back to on the first commit after a WAL reset.
@@ -55,6 +56,8 @@ export const layerMemory = Layer.provideMerge(
 export const layerConfig = Layer.unwrap(
   Effect.gen(function* () {
     const { dbPath } = yield* ServerConfig.ServerConfig;
+    // Offline CLI commands open and migrate this file too, not only the server.
+    if (requiresIsolatedStorage()) yield* Effect.sync(() => assertIsolatedStorage(dbPath));
     yield* refreshStaleV2Snapshot(dbPath).pipe(
       Effect.catch((error) =>
         Effect.logWarning("Could not compare state.sqlite with statev2.sqlite", { error }),

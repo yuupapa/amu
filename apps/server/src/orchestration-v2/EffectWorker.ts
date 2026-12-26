@@ -1,4 +1,4 @@
-import { CommandId } from "@t3tools/contracts";
+import { CommandId, type RunId, type ThreadId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -28,6 +28,8 @@ import * as ThreadTitleRegenerationService from "./ThreadTitleRegenerationServic
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { continueRestartedRun } from "./RestartContinuation.ts";
+import type { StartDecision, StartHoldReason } from "./startAdmission.ts";
+import * as StartAdmissionService from "./StartAdmissionService.ts";
 
 export class OrchestrationEffectExecutionError extends Schema.TaggedError<OrchestrationEffectExecutionError>()(
   "OrchestrationEffectExecutionError",
@@ -71,6 +73,11 @@ export interface OrchestrationEffectExecutorV2Shape {
     effect: EffectOutbox.OrchestrationEffectV2,
     options?: { readonly willRetry: boolean },
   ) => Effect.Effect<void, OrchestrationEffectExecutionError>;
+  /**
+   * Whether a claimed effect may run now. A held effect goes back to the outbox
+   * and is asked again later. Absent means always.
+   */
+  readonly admit?: (effect: EffectOutbox.OrchestrationEffectV2) => Effect.Effect<StartDecision>;
 }
 
 export class OrchestrationEffectExecutorV2 extends Context.Service<
@@ -90,6 +97,7 @@ export const layerExecutor: Layer.Layer<
   | ThreadTitleRegenerationService.ThreadTitleRegenerationService
   | ThreadManagementService.ThreadManagementService
   | ServerSettings.ServerSettingsService
+  | StartAdmissionService.StartAdmissionService
 > = Layer.effect(
   OrchestrationEffectExecutorV2,
   Effect.gen(function* () {
@@ -104,7 +112,60 @@ export const layerExecutor: Layer.Layer<
       yield* ThreadTitleRegenerationService.ThreadTitleRegenerationService;
     const threads = yield* ThreadManagementService.ThreadManagementService;
     const settings = yield* ServerSettings.ServerSettingsService;
+    const startAdmission = yield* StartAdmissionService.StartAdmissionService;
+    const heldReasons = new Map<string, StartHoldReason>();
+    // Display only: a coordinator that cannot be told still gets the same decision.
+    const recordStartHold = (threadId: ThreadId, runId: RunId, reason: StartHoldReason | null) =>
+      Effect.gen(function* () {
+        const { parentThreadId } = (yield* threads.getThreadRecords(threadId, [])).thread.lineage;
+        if (parentThreadId === null) return;
+        if (reason === null) {
+          // The saved task decides, not heldReasons: a wait recorded before a
+          // server restart is cleared by the continuation's start.
+          const { subagents } = yield* threads.getThreadRecords(parentThreadId, ["subagents"]);
+          const waits = subagents.some(
+            (task) => task.childThreadId === threadId && task.startHold !== undefined,
+          );
+          if (!waits) return;
+        }
+        const now = DateTime.toEpochMillis(yield* DateTime.now);
+        yield* threads.dispatch({
+          type: "delegated_task.start-hold",
+          commandId: CommandId.make(`command:start-hold:${threadId}:${reason ?? "started"}:${now}`),
+          parentThreadId,
+          childThreadId: threadId,
+          runId,
+          reason,
+        });
+      }).pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning("Could not record why delegated work waits", { threadId, cause }),
+        ),
+      );
     return OrchestrationEffectExecutorV2.of({
+      admit: (effect) => {
+        const { request } = effect;
+        if (request.type !== "provider-turn.start" && request.type !== "provider-turn.restart") {
+          return Effect.succeed({ type: "start" });
+        }
+        return startAdmission
+          .admit({
+            threadId: effect.threadId,
+            runId: request.runId,
+            // The first attempt stops the old turn, so a retry starts from nothing.
+            replacesRunning: request.type === "provider-turn.restart" && effect.attemptCount <= 1,
+          })
+          .pipe(
+            Effect.tap((decision) => {
+              const reason = decision.type === "hold" ? decision.reason : null;
+              // Checks repeat every few seconds; only a change is worth an event.
+              if (reason !== null && heldReasons.get(effect.id) === reason) return Effect.void;
+              if (reason === null) heldReasons.delete(effect.id);
+              else heldReasons.set(effect.id, reason);
+              return recordStartHold(effect.threadId, request.runId, reason);
+            }),
+          );
+      },
       execute: (effect, options) => {
         const willRetry = options?.willRetry ?? false;
         switch (effect.request.type) {
@@ -688,6 +749,30 @@ export const layerWithOptions = (
             return false;
           }).pipe(Effect.onError((cause) => requeueClaim(effect, cause)));
           if (cancelledBeforeExecution) return true;
+
+          const decision =
+            executor.admit === undefined
+              ? ({ type: "start" } as const)
+              : yield* executor
+                  .admit(effect)
+                  .pipe(Effect.onError((cause) => requeueClaim(effect, cause)));
+          if (decision.type === "hold") {
+            yield* outbox.clearCancellation(effect.id);
+            const deferred = yield* outbox
+              .defer({
+                effectId: effect.id,
+                workerId,
+                reason: `Held: ${decision.reason}`,
+                delayMs: decision.delayMs,
+              })
+              .pipe(Effect.onError((cause) => requeueClaim(effect, cause)));
+            if (deferred || (yield* wasCancelled(effect.id))) return true;
+            return yield* new OrchestrationEffectWorkerError({
+              operation: "defer",
+              effectId: effect.id,
+              cause: "The worker no longer owns the effect lease.",
+            });
+          }
 
           const execution = executor
             .execute(effect, { willRetry: effect.attemptCount < maxAttempts })

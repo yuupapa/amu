@@ -1948,6 +1948,7 @@ const layerWsCoreRpc = (
                 : command.type === "delegated_task.request" ||
                     command.type === "delegated_task.worker-report" ||
                     command.type === "delegated_task.wake-policy" ||
+                    command.type === "delegated_task.start-hold" ||
                     command.type === "delegated_task.completion-delivery.acknowledge" ||
                     command.type === "delegated_task.completion-delivery.dispose" ||
                     command.type === "thread.created.record"
