@@ -158,6 +158,35 @@ it("recovers an admitted continuation after another crash before provider start"
   assert.equal(restartContinuationRun(starting)?.id, runId);
 });
 
+it.effect("neither prepares nor delivers a stale restart continuation for a Bot patrol", () =>
+  Effect.gen(function* () {
+    const base = makeProjection();
+    const patrolId = ThreadId.make("amu-look-around:test:123:manual");
+    const projection = {
+      ...base,
+      thread: { ...base.thread, id: patrolId },
+      providerThreads: [{ ...base.providerThreads[0]!, appThreadId: patrolId }],
+    };
+    assert.isUndefined(restartContinuationRun(projection));
+    yield* continueRestartedRun({ threadId: patrolId, sourceRunId: runId }).pipe(
+      Effect.provide(
+        Layer.merge(
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            getThreadRecords: () =>
+              Effect.succeed({
+                ...projection,
+                runs: [{ ...projection.runs[0]!, status: "cancelled" as const }],
+              }),
+            recoverDelegatedTask: () => Effect.void,
+            dispatch: () => Effect.die("An interrupted patrol cannot report after restart"),
+          }),
+          ServerSettings.layerTest({ continueThreadsAfterServerUpdate: true }),
+        ),
+      ),
+    );
+  }),
+);
+
 it("does not continue settled root runs with restart-cancelled background work", () => {
   const projection = makeProjection();
   const settled = {

@@ -282,6 +282,11 @@ function iso(value: DateTime.DateTime): string {
 
 const localNow = DateTime.withCurrentZoneLocal(DateTime.nowInCurrentZone);
 
+// Two manual runs can start in the same millisecond. Include the attempt
+// number in the thread, command and message IDs, not just the timestamp.
+const patrolKey = (id: ScheduledTaskId, started: DateTime.DateTime, attempt: number) =>
+  `${id}:${DateTime.toEpochMillis(started)}:${attempt}`;
+
 function nextRunAt(
   task: Pick<ScheduledTask, "enabled" | "schedule">,
   from: DateTime.DateTime,
@@ -655,6 +660,14 @@ export const layer = Layer.effect(
             last_run_status = 'running',
             last_run_error = NULL
         WHERE task_id = ${id}
+          ${
+            isLookAroundTask(id)
+              ? sql`AND EXISTS (
+            SELECT 1 FROM amu_bots b WHERE b.project_id=scheduled_tasks.project_id
+              AND b.look_around_task_id=scheduled_tasks.task_id
+          )`
+              : sql``
+          }
         RETURNING task_id
       `.pipe(
         Effect.mapError((cause) =>
@@ -673,6 +686,7 @@ export const layer = Layer.effect(
       readonly status: "succeeded" | "failed";
       readonly error: string | null;
       readonly startedAtIso: string;
+      readonly runCount: number;
     }) =>
       sql`
         UPDATE scheduled_tasks
@@ -684,6 +698,7 @@ export const layer = Layer.effect(
         WHERE task_id = ${input.id}
           AND last_run_status = 'running'
           AND last_run_at = ${input.startedAtIso}
+          AND run_count = ${input.runCount}
       `.pipe(
         Effect.mapError((cause) =>
           taskError("Could not record schedule task run.", { taskId: input.id, cause }),
@@ -733,17 +748,34 @@ export const layer = Layer.effect(
       Effect.gen(function* () {
         const task = yield* loadTask(id);
         const started = task.lastRunAt && DateTime.make(task.lastRunAt);
+        const reported = task.lastRunStatus === "succeeded";
         if (
           !isLookAroundTask(id) ||
           !started ||
           Option.isNone(started) ||
-          task.lastRunStatus !== "running" ||
-          !threadId.startsWith(id + ":" + DateTime.toEpochMillis(started.value) + ":")
+          (!reported && task.lastRunStatus !== "running") ||
+          threadId !== patrolKey(id, started.value, reported ? task.runCount : task.runCount + 1)
         )
           return yield* taskError("見回りの報告先が見つかりません。", { taskId: id });
+        // A provider can split its report across calls. The first report
+        // advances the schedule exactly once, even if a later batch fails.
+        if (reported && outcome === "saved") return;
         const now = yield* localNow;
+        if (reported) {
+          yield* sql`UPDATE scheduled_tasks
+            SET last_run_status='failed',last_run_error=${BOT_LOOK_AROUND_ERRORS.storage},updated_at=${iso(now)}
+            WHERE task_id=${id} AND last_run_status='succeeded'
+              AND run_count=${task.runCount} AND last_run_at=${task.lastRunAt}`.pipe(
+            Effect.mapError((cause) =>
+              taskError("Could not record schedule task run.", { taskId: id, cause }),
+            ),
+          );
+          yield* notifyChanged;
+          return;
+        }
         yield* markCompleted({
           id,
+          runCount: task.runCount,
           startedAtIso: iso(started.value),
           completedAtIso: iso(now),
           nextRunAtIso: nextRunAt(task, now),
@@ -768,10 +800,16 @@ export const layer = Layer.effect(
           ["cancelled", "interrupted"].includes(waited.success.run?.status ?? "");
         const now = yield* localNow;
         const current = yield* findTask(task.id);
-        if (!current || current.lastRunStatus !== "running" || current.lastRunAt !== startedAtIso)
+        if (
+          !current ||
+          current.lastRunStatus !== "running" ||
+          current.lastRunAt !== startedAtIso ||
+          current.runCount !== task.runCount
+        )
           return;
         yield* markCompleted({
           id: task.id,
+          runCount: task.runCount,
           startedAtIso,
           completedAtIso: iso(now),
           nextRunAtIso: nextRunAt(current, now),
@@ -857,8 +895,9 @@ export const layer = Layer.effect(
 
         // A webhook run is keyed by its delivery so the same delivery can
         // never dispatch twice.
-        const fireKey =
-          webhook === undefined
+        const fireKey = isLookAroundTask(active.id)
+          ? patrolKey(active.id, startedAt, active.runCount + 1)
+          : webhook === undefined
             ? `${active.id}:${DateTime.toEpochMillis(startedAt)}:${trigger}`
             : `${active.id}:webhook:${webhook.deliveryId}`;
         const commandId = CommandId.make(`scheduled-task:${fireKey}`);
@@ -945,6 +984,7 @@ export const layer = Layer.effect(
           // the same id (idempotent commandId replay) must not be stamped.
           yield* markCompleted({
             id: task.id,
+            runCount: active.runCount,
             completedAtIso: completed.updatedAt,
             nextRunAtIso: completed.nextRunAt,
             status: lastRunStatus,
@@ -1032,11 +1072,15 @@ export const layer = Layer.effect(
         (row) =>
           Effect.gen(function* () {
             const decoded = yield* Effect.result(decodeRow(row));
+            const interruption =
+              row.task_id && isLookAroundTask(row.task_id)
+                ? BOT_LOOK_AROUND_ERRORS.interrupted
+                : "Run was interrupted by a server restart.";
             if (Result.isSuccess(decoded)) {
               yield* sql`
                 UPDATE scheduled_tasks
                 SET last_run_status = 'failed',
-                    last_run_error = 'Run was interrupted by a server restart.',
+                    last_run_error = ${interruption},
                     next_run_at = ${nextRunAt(decoded.success, now)},
                     updated_at = ${iso(now)},
                     run_count = run_count + 1
@@ -1054,7 +1098,7 @@ export const layer = Layer.effect(
             yield* sql`
               UPDATE scheduled_tasks
               SET last_run_status = 'failed',
-                  last_run_error = 'Run was interrupted by a server restart.',
+                  last_run_error = ${interruption},
                   updated_at = ${iso(now)},
                   run_count = run_count + 1
               WHERE task_id IS ${row.task_id} AND last_run_status = 'running'
@@ -1197,7 +1241,8 @@ export const layer = Layer.effect(
           runCount: existingTask?.runCount ?? 0,
         };
         yield* saveTask(task, input.requireExisting === true, webhook);
-        yield* notifyChanged;
+        // BotService publishes managed changes after its registration commits.
+        if (!isLookAroundTask(id)) yield* notifyChanged;
         return { task: (yield* findTask(id)) ?? task };
       });
 
@@ -1252,7 +1297,7 @@ export const layer = Layer.effect(
             }),
           ]),
         ),
-        Effect.andThen(notifyChanged),
+        Effect.andThen(isLookAroundTask(input.id) ? Effect.void : notifyChanged),
         Effect.as({ id: input.id }),
       );
 

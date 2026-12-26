@@ -10,6 +10,7 @@ import {
 import * as Effect from "effect/Effect";
 import type { ProjectionRuntimeRecoveryState } from "./ProjectionStore.ts";
 
+import { isLookAroundThread } from "../amu/bots/lookAround.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { isNativeMaintenanceCommand } from "./Orchestrator.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
@@ -31,6 +32,9 @@ export function restartContinuationRun(
     "thread" | "runs" | "providerThreads" | "providerSessions" | "providerTurns"
   >,
 ): OrchestrationV2Run | undefined {
+  // The scheduler has ended this patrol. A continuation would no longer
+  // carry the scheduled message authorizing its report.
+  if (isLookAroundThread(projection.thread.id)) return;
   if (projection.thread.archivedAt !== null || projection.thread.deletedAt !== null) return;
   // Queued runs never started; recovery holds them behind the cut run.
   const run = projection.runs.reduce<OrchestrationV2Run | undefined>(
@@ -89,6 +93,8 @@ export function restartContinuationRun(
 
 export const continueRestartedRun = Effect.fn("RestartContinuation.continueRestartedRun")(
   function* (input: { readonly threadId: ThreadId; readonly sourceRunId: RunId }) {
+    // Older servers may already have queued this continuation.
+    if (isLookAroundThread(input.threadId)) return;
     const settings = yield* ServerSettings.ServerSettingsService;
     const enabled = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null));
     if (!enabled) return;

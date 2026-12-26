@@ -535,30 +535,160 @@ it.effect("cleans only the deleted project's managed patrol after a successful d
   }).pipe(Effect.provide(layer)),
 );
 
-it.effect("records a storage failure and rolls back partially saved suggestions", () =>
-  Effect.gen(function* () {
-    const bots = yield* Bots.BotService;
-    const tasks = yield* Schedules.ScheduledTaskService;
-    const manager = yield* Threads.ThreadManagementService;
-    const sql = yield* SqlClient.SqlClient;
-    const bot = yield* bots.create(input);
-    const {
-      lookAround: { taskId: id },
-    } = yield* bots.setLookAround({ botId: bot.id, enabled: true });
-    assert.isNotNull(id);
-    yield* tasks.runNow({ id });
-    const check = (yield* manager.getShellSnapshot()).threads.find(
-      (t) => t.id !== bot.homeThreadId,
-    );
-    assert.isDefined(check);
-    yield* sql`CREATE TRIGGER fail_second BEFORE INSERT ON amu_bot_suggestions
+it.effect(
+  "accepts multiple reports from one patrol, counting once and rejecting the old patrol",
+  () =>
+    Effect.gen(function* () {
+      const bots = yield* Bots.BotService;
+      const tasks = yield* Schedules.ScheduledTaskService;
+      const manager = yield* Threads.ThreadManagementService;
+      const bot = yield* bots.create(input);
+      const {
+        lookAround: { taskId: id },
+      } = yield* bots.setLookAround({ botId: bot.id, enabled: true });
+      assert.isNotNull(id);
+      yield* tasks.runNow({ id });
+      const first = (yield* manager.getShellSnapshot()).threads.find(
+        (t) => t.id !== bot.homeThreadId,
+      );
+      assert.isDefined(first);
+      const other = { title: "資料の整理", reason: "散在", prompt: "資料を整理してください。" };
+      assert.equal(yield* bots.suggest(bot.id, id, [item], first.id), 1);
+      assert.equal(yield* bots.suggest(bot.id, id, [other], first.id), 1);
+      assert.sameMembers(
+        (yield* bots.suggestions(bot.id)).map((p) => p.title),
+        [item.title, other.title],
+      );
+      const [done] = (yield* tasks.list()).tasks;
+      assert.equal(done?.lastRunStatus, "succeeded");
+      assert.equal(done?.runCount, 1);
+      // The test clock is frozen. Two manual runs still need distinct identities.
+      yield* tasks.runNow({ id });
+      const second = (yield* manager.getShellSnapshot()).threads.find(
+        (t) => t.id !== first.id && t.id !== bot.homeThreadId,
+      );
+      assert.isDefined(second);
+      yield* Effect.flip(
+        bots.suggest(
+          bot.id,
+          id,
+          [{ title: "古い報告", reason: "旧", prompt: "古い内容" }],
+          first.id,
+        ),
+      );
+      assert.lengthOf(yield* bots.suggestions(bot.id), 2);
+      assert.equal((yield* tasks.list()).tasks[0]?.lastRunStatus, "running");
+      yield* bots.suggest(bot.id, id, [], second.id);
+      assert.equal((yield* tasks.list()).tasks[0]?.runCount, 2);
+      yield* Effect.flip(bots.suggest(bot.id, id, [], first.id));
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "commits the managed schedule and its Bot registration together on enable and disable",
+  () =>
+    Effect.gen(function* () {
+      const bots = yield* Bots.BotService;
+      const tasks = yield* Schedules.ScheduledTaskService;
+      const sql = yield* SqlClient.SqlClient;
+      const bot = yield* bots.create(input);
+      const toggle = (enabled: boolean) => bots.setLookAround({ botId: bot.id, enabled });
+      yield* sql`CREATE TRIGGER fail_registration BEFORE UPDATE OF look_around_task_id ON amu_bots
+      BEGIN SELECT RAISE(ABORT,'test'); END`;
+      // Compensating deletion is not a substitute for rolling back the insert.
+      yield* sql`CREATE TRIGGER fail_cleanup BEFORE DELETE ON scheduled_tasks
+      BEGIN SELECT RAISE(ABORT,'test'); END`;
+      yield* Effect.flip(toggle(true));
+      assert.isEmpty((yield* tasks.list()).tasks);
+      assert.isFalse((yield* bots.list())[0]!.lookAround.enabled);
+      yield* sql`DROP TRIGGER fail_cleanup`;
+      yield* sql`DROP TRIGGER fail_registration`;
+      const enabled = yield* toggle(true);
+      yield* sql`CREATE TRIGGER fail_detach BEFORE UPDATE OF look_around_task_id ON amu_bots
+      BEGIN SELECT RAISE(ABORT,'test'); END`;
+      yield* Effect.flip(toggle(false));
+      assert.equal((yield* tasks.list()).tasks[0]?.id, enabled.lookAround.taskId);
+      assert.deepEqual((yield* bots.list())[0]?.lookAround, enabled.lookAround);
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "repairs missing patrol bindings without claiming orphan schedules or deleting ordinary work",
+  () =>
+    Effect.gen(function* () {
+      const bots = yield* Bots.BotService;
+      const tasks = yield* Schedules.ScheduledTaskService;
+      const sql = yield* SqlClient.SqlClient;
+      const bot = yield* bots.create(input);
+      const second = yield* bots.create({ ...input, clientRequestId: "second" });
+      const enabled = yield* bots.setLookAround({ botId: bot.id, enabled: true });
+      const other = yield* bots.setLookAround({ botId: second.id, enabled: true });
+      const ordinary = yield* tasks.upsert({
+        projectId: bot.id,
+        title: "通常の予定",
+        schedule: { type: "interval", everyMs: 60000 },
+        workspaceStrategy: { type: "root" },
+        modelSelection: input.modelSelection,
+        prompt: "資料を読む",
+        enabled: true,
+        interactionMode: "default",
+        runtimeMode: "approval-required",
+      });
+      yield* sql`UPDATE amu_bots SET look_around_task_id='amu-look-around:missing' WHERE project_id=${bot.id}`;
+      const orphan = enabled.lookAround.taskId;
+      assert.isNotNull(orphan);
+      yield* Effect.flip(tasks.runNow({ id: orphan }));
+      const restarted = yield* Bots.BotService.pipe(Effect.provide(Layer.fresh(Bots.layer)));
+      const list = yield* restarted.list();
+      assert.deepEqual(list.find((b) => b.id === bot.id)?.lookAround, {
+        enabled: false,
+        taskId: null,
+      });
+      assert.deepEqual(list.find((b) => b.id === second.id)?.lookAround, other.lookAround);
+      assert.sameMembers(
+        (yield* tasks.list()).tasks.map((t) => t.id),
+        [ordinary.task.id, other.lookAround.taskId],
+      );
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect.each([false, true])(
+  "records storage failure without losing an earlier batch (%s)",
+  (earlier) =>
+    Effect.gen(function* () {
+      const bots = yield* Bots.BotService;
+      const tasks = yield* Schedules.ScheduledTaskService;
+      const manager = yield* Threads.ThreadManagementService;
+      const sql = yield* SqlClient.SqlClient;
+      const bot = yield* bots.create(input);
+      const {
+        lookAround: { taskId: id },
+      } = yield* bots.setLookAround({ botId: bot.id, enabled: true });
+      assert.isNotNull(id);
+      yield* tasks.runNow({ id });
+      const check = (yield* manager.getShellSnapshot()).threads.find(
+        (t) => t.id !== bot.homeThreadId,
+      );
+      assert.isDefined(check);
+      if (earlier)
+        yield* bots.suggest(
+          bot.id,
+          id,
+          [{ title: "既存", reason: "前回", prompt: "既存の提案" }],
+          check.id,
+        );
+      yield* sql`CREATE TRIGGER fail_second BEFORE INSERT ON amu_bot_suggestions
       WHEN NEW.title='二件目' BEGIN SELECT RAISE(ABORT,'test'); END`;
-    yield* Effect.flip(bots.suggest(bot.id, id, [item, { ...item, title: "二件目" }], check.id));
-    const task = (yield* tasks.list()).tasks[0];
-    assert.equal(task?.lastRunStatus, "failed");
-    assert.include(task?.lastRunError ?? "", "空き容量");
-    assert.isEmpty(yield* bots.suggestions(bot.id));
-  }).pipe(Effect.provide(layer)),
+      yield* Effect.flip(bots.suggest(bot.id, id, [item, { ...item, title: "二件目" }], check.id));
+      const task = (yield* tasks.list()).tasks[0];
+      assert.equal(task?.lastRunStatus, "failed");
+      assert.include(task?.lastRunError ?? "", "空き容量");
+      assert.equal(task?.runCount, 1);
+      assert.deepEqual(
+        (yield* bots.suggestions(bot.id)).map((s) => s.title),
+        earlier ? ["既存"] : [],
+      );
+    }).pipe(Effect.provide(layer)),
 );
 
 it.effect("reports a patrol that ended without saving instead of claiming success", () =>

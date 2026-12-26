@@ -12,6 +12,7 @@ import {
   CommandId,
   ProjectId,
   type RuntimeMode,
+  type ScheduledTaskError,
   type ScheduledTaskId,
   ThreadId,
 } from "@t3tools/contracts";
@@ -95,7 +96,26 @@ const make = Effect.gen(function* () {
   const lock = yield* Semaphore.make(1);
   const version = yield* SubscriptionRef.make(0);
   const changed = SubscriptionRef.update(version, (n) => n + 1);
+  const lifecycle = yield* Lifecycle.BotLifecycle;
+  const schedulesChanged = PubSub.publish(lifecycle.scheduleChanges, undefined);
   yield* ensureBotRegistry(sql);
+  // Older builds could crash between writing the schedule and its binding.
+  // Never adopt an unregistered patrol or alter a user's ordinary schedule.
+  const orphans = yield* sql
+    .withTransaction(
+      Effect.gen(function* () {
+        yield* sql`UPDATE amu_bots SET look_around_task_id=NULL
+      WHERE look_around_task_id IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM scheduled_tasks t WHERE t.task_id=amu_bots.look_around_task_id
+          AND t.project_id=amu_bots.project_id AND t.task_id GLOB 'amu-look-around:*'
+      )`;
+        return yield* sql`DELETE FROM scheduled_tasks WHERE task_id GLOB 'amu-look-around:*'
+      AND NOT EXISTS (SELECT 1 FROM amu_bots b WHERE b.project_id=scheduled_tasks.project_id
+        AND b.look_around_task_id=scheduled_tasks.task_id) RETURNING task_id`;
+      }),
+    )
+    .pipe(Effect.mapError(databaseError));
+  if (orphans.length) yield* schedulesChanged;
   // Upgrade only managed patrols saved by the first Bots build.
   const legacy = yield* sql<{
     task_id: string;
@@ -264,7 +284,6 @@ const make = Effect.gen(function* () {
       .pipe(Effect.mapError(serviceError));
     return shell?.projectId === bot.id && !shell.archivedAt && !shell.deletedAt ? shell : null;
   });
-  const lifecycle = yield* Lifecycle.BotLifecycle;
   const ensureHome = Effect.fn("BotService.openHome")(function* (id: ProjectId) {
     const bot = yield* find(id);
     if (bot.folderStatus !== "ok")
@@ -287,7 +306,7 @@ const make = Effect.gen(function* () {
         Effect.mapError(databaseError),
         Effect.onError(() => discardUnused(home)),
       );
-    if (moved.length) yield* PubSub.publish(lifecycle.scheduleChanges, undefined);
+    if (moved.length) yield* schedulesChanged;
     yield* changed;
     return home;
   });
@@ -302,10 +321,29 @@ const make = Effect.gen(function* () {
       return yield* new BotError({ reason: "unsupported" });
     return driver;
   });
-  const disableLookAround = (id: ScheduledTaskId) =>
-    schedules
-      .delete({ id })
-      .pipe(Effect.provideService(managingLookAround, true), Effect.mapError(serviceError));
+  const commitPatrol = (
+    projectId: ProjectId,
+    taskId: ScheduledTaskId | null,
+    mutation: Effect.Effect<unknown, ScheduledTaskError>,
+  ) =>
+    sql
+      .withTransaction(
+        Effect.gen(function* () {
+          yield* mutation.pipe(
+            Effect.provideService(managingLookAround, true),
+            Effect.mapError(serviceError),
+          );
+          const rows = yield* sql`UPDATE amu_bots SET look_around_task_id=${taskId}
+        WHERE project_id=${projectId} RETURNING project_id`;
+          if (!rows.length) return yield* new BotError({ reason: "not-found" });
+        }),
+      )
+      .pipe(
+        Effect.mapError((e) => (isBotError(e) ? e : databaseError(e))),
+        Effect.andThen(schedulesChanged),
+      );
+  const disableLookAround = (projectId: ProjectId, id: ScheduledTaskId) =>
+    commitPatrol(projectId, null, schedules.delete({ id }));
   const projectDeleted = Effect.fn("BotService.projectDeleted")(function* (projectId: ProjectId) {
     // A failed create may clean up its unused project while already holding
     // the Bot lock. It has removed its registration before deleting the project.
@@ -320,7 +358,7 @@ const make = Effect.gen(function* () {
         ON b.project_id=t.project_id AND b.look_around_task_id=t.task_id
         WHERE b.project_id=${projectId} AND t.task_id GLOB 'amu-look-around:*'
       `.pipe(Effect.mapError(databaseError));
-        if (patrol) yield* disableLookAround(patrol.task_id);
+        if (patrol) yield* disableLookAround(projectId, patrol.task_id);
         yield* defaults.forget(projectId);
         yield* sql`DELETE FROM amu_bots WHERE project_id=${projectId}`.pipe(
           Effect.mapError(databaseError),
@@ -374,8 +412,10 @@ const make = Effect.gen(function* () {
           weekdays: [1, 2, 3, 4, 5],
         };
       if (schedule.type === "webhook") return yield* new BotError({ reason: "invalid" });
-      yield* schedules
-        .upsert({
+      yield* commitPatrol(
+        bot.id,
+        taskId,
+        schedules.upsert({
           id: taskId,
           title: bot.name + " の見回り",
           enabled: true,
@@ -387,14 +427,9 @@ const make = Effect.gen(function* () {
           modelSelection: bot.modelSelection,
           runtimeMode: "approval-required",
           interactionMode: driver === "claudeAgent" ? "default" : "plan",
-        })
-        .pipe(Effect.provideService(managingLookAround, true), Effect.mapError(serviceError));
-    } else if (current) yield* disableLookAround(current);
-    if (taskId !== current)
-      yield* sql`UPDATE amu_bots SET look_around_task_id=${taskId} WHERE project_id=${bot.id}`.pipe(
-        Effect.mapError(databaseError),
-        Effect.onError(() => (taskId ? Effect.ignore(disableLookAround(taskId)) : Effect.void)),
+        }),
       );
+    } else if (current) yield* disableLookAround(bot.id, current);
     return yield* find(bot.id);
   });
   const setLookAround = Effect.fn("BotService.setLookAround")(
@@ -469,7 +504,7 @@ const make = Effect.gen(function* () {
       const [row] = yield* sql<Row>`SELECT * FROM amu_bots WHERE project_id=${id}`.pipe(
         Effect.mapError(databaseError),
       );
-      if (row?.look_around_task_id) yield* disableLookAround(row.look_around_task_id);
+      if (row?.look_around_task_id) yield* disableLookAround(id, row.look_around_task_id);
       yield* defaults.restore(id, yield* command);
       yield* sql`DELETE FROM amu_bots WHERE project_id=${id}`.pipe(Effect.mapError(databaseError));
       yield* changed;

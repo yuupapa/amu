@@ -3,7 +3,7 @@ import * as NodeUtil from "node:util";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
-import { ScheduledTaskError } from "@t3tools/contracts";
+import { BOT_LOOK_AROUND_ERRORS, ScheduledTaskError } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -168,6 +168,7 @@ it.effect(
       const hugeInterval = '{"type":"interval","everyMs":9000000000000000}';
       for (const row of [
         { id: "stuck-valid", next: now, status: "running" },
+        { id: "amu-look-around:stuck", next: now, status: "running" },
         { id: "stuck-corrupt", next: now, status: "running", scheduleJson: "broken" },
         { id: "stuck-huge", next: now, status: "running", scheduleJson: hugeInterval },
         { id: null, next: now, status: "running" },
@@ -241,7 +242,12 @@ it.effect(
       }>`SELECT task_id, last_run_status, last_run_error, next_run_at, run_count
        FROM scheduled_tasks ORDER BY task_id`;
       const byId = new Map(rows.map((row) => [row.task_id, row]));
-      assert.equal(rows.length, 9);
+      assert.equal(rows.length, 10);
+      const patrol = byId.get("amu-look-around:stuck");
+      assert.equal(patrol?.last_run_status, "failed");
+      assert.equal(patrol?.last_run_error, BOT_LOOK_AROUND_ERRORS.interrupted);
+      assert.equal(patrol?.run_count, 1);
+      assert.isAbove(Date.parse(patrol?.next_run_at ?? ""), Date.parse(now));
       // The decodable stuck run is rescheduled for its next occurrence; the
       // undecodable and unrepresentable rows are released without a next run.
       // A NULL id must still match its own row — `= NULL` never does.
