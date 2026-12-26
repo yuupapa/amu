@@ -95,7 +95,7 @@ export function BotSchedules({
   return (
     <section className="space-y-3">
       <div className="flex items-center justify-between gap-2">
-        <h2 className="text-sm font-semibold">定期実行</h2>
+        <h2 className="text-sm font-semibold">Bot schedules</h2>
         <Button
           size="sm"
           variant="outline"

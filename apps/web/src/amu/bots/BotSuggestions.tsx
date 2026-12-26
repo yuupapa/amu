@@ -52,7 +52,7 @@ export function BotSuggestions({
   }
   return (
     <section className="space-y-2 text-sm">
-      <h2 className="text-base font-semibold">提案</h2>
+      <h2 className="text-base font-semibold">Bot suggestions</h2>
       {!connected ? (
         <p role="status">再接続後に提案を確認してください。</p>
       ) : suggestions.error ? (

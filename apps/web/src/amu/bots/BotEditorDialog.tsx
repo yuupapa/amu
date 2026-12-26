@@ -322,7 +322,7 @@ export function BotEditorDialog({
     >
       <DialogPopup showCloseButton={!saving}>
         <DialogHeader>
-          <DialogTitle>{bot ? "Bot を編集" : "Bot を作成"}</DialogTitle>
+          <DialogTitle>{bot ? "Edit Bot" : "Create Bot"}</DialogTitle>
           <DialogDescription>
             {bot
               ? "役割や記憶を確認し、変更できます。"
@@ -395,9 +395,9 @@ export function BotEditorDialog({
                   </p>
                   <div className="max-h-44 overflow-auto whitespace-pre-wrap wrap-anywhere text-muted-foreground">
                     <p>最新の役割</p>
-                    <p>{profile.soul || "（空欄）"}</p>
+                    <p translate="no">{profile.soul || "（空欄）"}</p>
                     <p>最新の記憶</p>
-                    <p>{profile.memory || "（空欄）"}</p>
+                    <p translate="no">{profile.memory || "（空欄）"}</p>
                   </div>
                   <div className="flex flex-wrap gap-2">
                     <Button
@@ -601,7 +601,7 @@ export function BotEditorDialog({
                 disabled={saving || !connected}
                 onClick={detach}
               >
-                Bot から外す
+                Remove Bot
               </Button>
             </div>
           )}

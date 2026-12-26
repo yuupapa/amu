@@ -185,7 +185,9 @@ function BotGroup({ environment, showLabel }: { environment: BotEnvironment; sho
                       onClick={() => open(bot.id)}
                     >
                       <BotIconForProject environmentId={environmentId} bot={bot} />
-                      <span className="min-w-0 flex-1 truncate">{bot.name}</span>
+                      <span translate="no" className="min-w-0 flex-1 truncate">
+                        {bot.name}
+                      </span>
                       {bot.folderStatus === "unreadable" ? (
                         <span className="shrink-0 text-xs text-destructive">読取不可</span>
                       ) : bot.folderStatus === "missing" ? (
@@ -201,7 +203,7 @@ function BotGroup({ environment, showLabel }: { environment: BotEnvironment; sho
                   }
                 />
                 <TooltipPopup side="right">
-                  {bot.name}
+                  <span translate="no">{bot.name}</span>
                   {bot.folderStatus === "unreadable" ? (
                     <div>フォルダのアクセス権を確認してください</div>
                   ) : bot.folderStatus === "missing" ? (
