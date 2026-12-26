@@ -672,6 +672,10 @@ describe("CodexAdapterV2 process spawning", () => {
                 Authorization: "Bearer secret-codex-token",
               },
               tool_timeout_sec: 3_900,
+              tools: {
+                bot_list: { approval_mode: "approve" },
+                task_status: { approval_mode: "approve" },
+              },
             },
           },
         },

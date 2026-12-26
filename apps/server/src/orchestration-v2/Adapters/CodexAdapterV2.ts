@@ -1404,6 +1404,10 @@ export function codexThreadRuntimeParams(input: {
                 // and the wait tools block for up to an hour, so allow a little
                 // more and let the server's own limit end a long call.
                 tool_timeout_sec: CODEX_T3_MCP_TOOL_TIMEOUT_SEC,
+                tools: {
+                  bot_list: { approval_mode: "approve" },
+                  task_status: { approval_mode: "approve" },
+                },
               },
               // Amu: the servers added in Settings → MCP, through Amu's proxy
               // (docs/internals/amu-mcp-market.md).

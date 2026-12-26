@@ -83,7 +83,10 @@ describe("look-around adapter restrictions", () => {
         plugins: { "other@example": { enabled: false } },
         mcp_servers: {
           mail: { enabled: false },
-          "t3-code": { enabled_tools: ["bot_suggest"] },
+          "t3-code": {
+            enabled_tools: ["bot_suggest"],
+            tools: { bot_suggest: { approval_mode: "approve" } },
+          },
         },
       },
     });
@@ -169,7 +172,7 @@ describe("look-around adapter restrictions", () => {
       });
     expect(options(normal).permissionMode).toBe("bypassPermissions");
     const review = options(lookAround);
-    expect(review.permissionMode).toBe("plan");
+    expect(review.permissionMode).toBe("dontAsk");
     expect(review.allowDangerouslySkipPermissions).not.toBe(true);
     expect(review.extraArgs?.["mcp-config"]).toBeUndefined();
     expect(review.settingSources).toEqual([]);
@@ -197,6 +200,10 @@ describe("look-around adapter restrictions", () => {
       "Write",
       "Bash",
       "Agent",
+      "ExitPlanMode",
+      "mcp__t3-code__bot_list",
+      "mcp__t3-code__bot_ask",
+      "mcp__t3-code__task_status",
       "mcp__t3-code__t3_thread_send",
       "mcp__mail__send",
     ]) {
@@ -207,7 +214,8 @@ describe("look-around adapter restrictions", () => {
         await review.canUseTool?.(name, {}, { signal, toolUseID: "test", requestId: "test" }),
       ).toMatchObject({ behavior: "deny" });
     }
-    expect(await invoke("Read")).toEqual({});
-    expect(await invoke("mcp__t3-code__bot_suggest")).toEqual({});
+    for (const name of ["Read", "Glob", "Grep", "mcp__t3-code__bot_suggest"]) {
+      expect(await invoke(name)).toEqual({});
+    }
   });
 });

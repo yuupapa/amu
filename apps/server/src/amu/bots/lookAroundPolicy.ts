@@ -60,7 +60,9 @@ export function claudeLookAroundOptions(servers: Options["mcpServers"]) {
   return {
     tools: [...claudeReadTools],
     allowedTools: [...claudeReadTools, suggestionTool],
-    permissionMode: "plan",
+    // Plan mode tells Claude it cannot save a suggestion. Deny every tool
+    // outside the explicit allowlist without requesting an approval.
+    permissionMode: "dontAsk",
     allowDangerouslySkipPermissions: false,
     strictMcpConfig: true,
     mcpServers: t3 ? { "t3-code": t3 } : {},
@@ -114,6 +116,9 @@ export function codexLookAroundParams(
                 http_headers: { Authorization: session.authorizationHeader },
                 enabled: true,
                 enabled_tools: ["bot_suggest"],
+                // Exposure alone still requires confirmation, which the
+                // unattended read-only turn cannot ask for.
+                tools: { bot_suggest: { approval_mode: "approve" } },
               },
             }
           : {}),
