@@ -28,6 +28,7 @@ it.layer(BotFiles.layer.pipe(Layer.provideMerge(NodeServices.layer)))("BotFiles"
       expect(path.basename(root)).not.toMatch(/\s/);
       expect((yield* fs.readFileString(path.join(root, "CLAUDE.md"))).trim()).toBe("@AGENTS.md");
       const instructions = yield* fs.readFileString(path.join(root, "AGENTS.md"));
+      expect(instructions).not.toContain("読み直す必要はありません");
       for (const term of ["SOUL.md", "MEMORY.md", "bot_list", "bot_ask", "日付", "課金"]) {
         expect(instructions).toContain(term);
       }
@@ -38,6 +39,43 @@ it.layer(BotFiles.layer.pipe(Layer.provideMerge(NodeServices.layer)))("BotFiles"
         );
         expect((yield* files.read(root)).claudeSkillsWarning).toBeNull();
       }
+    }),
+  );
+
+  it.effect("bounds Bot context without splitting characters or truncating the saved files", () =>
+    Effect.gen(function* () {
+      const { files, fs, path, input } = yield* setup;
+      const soul = "名前はタロウ。" + "🍏".repeat(100_000);
+      const memory = "長い記憶".repeat(100_000) + "最後の記憶";
+      const root = yield* files.prepare({ ...input, soul });
+      yield* fs.writeFileString(path.join(root, "MEMORY.md"), memory);
+      const text = yield* files.context(root);
+      expect(Buffer.byteLength(text)).toBeLessThan(24_000);
+      expect(text).toContain("名前はタロウ");
+      expect(text).toContain("最後の記憶");
+      expect(text).toContain("省略");
+      expect(text).not.toContain("�");
+      expect((yield* files.read(root)).memory).toBe(memory);
+    }),
+  );
+
+  it.effect("keeps the readable half and distinguishes a missing file from permissions", () =>
+    Effect.gen(function* () {
+      const { files, fs, path, input } = yield* setup;
+      const root = yield* files.prepare(input);
+      const memory = path.join(root, "MEMORY.md");
+      yield* fs.rename(memory, path.join(root, "old-memory.md"));
+      const text = yield* files.context(root);
+      expect(text).toContain(input.soul);
+      expect(text).toContain("MEMORY.md が見つかりません");
+      const error = yield* Effect.flip(files.read(root));
+      expect(error.message).toContain("MEMORY.md が見つかりません");
+      expect(error.message).not.toContain("権限");
+      yield* fs.writeFileString(memory, "伝える記憶");
+      yield* fs.rename(path.join(root, "SOUL.md"), path.join(root, "old-soul.md"));
+      yield* fs.makeDirectory(path.join(root, "SOUL.md"));
+      expect(yield* files.context(root)).toContain("伝える記憶");
+      expect(yield* files.context(root)).toContain("SOUL.md");
     }),
   );
 
@@ -120,7 +158,9 @@ it.layer(BotFiles.layer.pipe(Layer.provideMerge(NodeServices.layer)))("BotFiles"
       const error = yield* Effect.flip(files.read(root));
       expect(error.reason).toBe("unsafe");
       expect(error.message).toContain("SOUL.md");
-      expect((yield* Effect.flip(files.context(root))).message).toContain("SOUL.md");
+      const text = yield* files.context(root);
+      expect(text).toContain("SOUL.md");
+      expect(text).not.toContain(input.soul);
       expect((yield* Effect.flip(files.write(root, { revision, soul: "bad" }))).reason).toBe(
         "unsafe",
       );

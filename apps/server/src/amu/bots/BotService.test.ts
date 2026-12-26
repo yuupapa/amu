@@ -5,6 +5,7 @@ import {
   EnvironmentId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderThreadId,
 } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -439,7 +440,18 @@ it.effect("supplies current role and memory only for registered Bot projects", (
     for (const name of ["AGENTS.md", "CLAUDE.md"])
       yield* fs.writeFileString(workspaceRoot + "/" + name, "user instructions");
     const bot = yield* bots.create({ ...input, workspaceRoot });
-    assert.include(yield* context.forTurn(bot.id), input.soul);
+    const profile = context
+      .forTurn({
+        projectId: bot.id,
+        threadId: bot.homeThreadId!,
+        providerThreadId: ProviderThreadId.make("home"),
+        sessionId: "home",
+        nativeId: "native",
+        compacted: false,
+        command: false,
+      })
+      .pipe(Effect.map((delivery) => (typeof delivery === "object" ? delivery.text : "")));
+    assert.include(yield* profile, input.soul);
     const { revision } = yield* bots.readProfile(bot.id);
     yield* bots.writeProfile({
       botId: bot.id,
@@ -447,14 +459,14 @@ it.effect("supplies current role and memory only for registered Bot projects", (
       soul: "編集した役割",
       memory: "編集した記録",
     });
-    const next = yield* context.forTurn(bot.id);
+    const next = yield* profile;
     assert.include(next, "編集した役割");
     assert.include(next, "編集した記録");
     assert.notInclude(next, input.soul);
     for (const name of ["AGENTS.md", "CLAUDE.md"])
       assert.equal(yield* fs.readFileString(workspaceRoot + "/" + name), "user instructions");
     yield* bots.remove(bot.id);
-    assert.equal(yield* context.forTurn(bot.id), "");
+    assert.equal(yield* profile, "");
   }).pipe(Effect.provide(layer)),
 );
 

@@ -1,5 +1,7 @@
 import { expect, it, vi } from "vite-plus/test";
 import { it as effectIt } from "@effect/vitest";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as SqlClient from "effect/sql/SqlClient";
 import {
   CheckpointScopeId,
   ContextHandoffId,
@@ -13,6 +15,7 @@ import {
   ProviderSetupError,
   RunAttemptId,
   RunId,
+  ScheduledTaskId,
   ThreadId,
   TurnItemId,
   ProjectId,
@@ -31,6 +34,8 @@ import * as GitWorkflow from "../git/GitWorkflowService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import { BotContext } from "../amu/bots/BotContext.ts";
+import * as Bots from "../amu/bots/BotContext.ts";
+import * as Sqlite from "../persistence/Sqlite.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import { withInlineContext } from "./ContextHandoffDelivery.ts";
 import * as EventSink from "./EventSink.ts";
@@ -160,6 +165,11 @@ it("does not commit running state when inherited background routing cannot be re
 
 function makeLocalCommandHarness(input: {
   readonly text: string;
+  readonly conversation?: boolean;
+  readonly scheduledTaskId?: string;
+  readonly fromBotAsk?: boolean;
+  readonly nativeId?: string;
+  readonly threadId?: string;
   readonly runtimeMode?: OrchestrationV2ThreadProjection["thread"]["runtimeMode"];
   readonly previousNativeSession?: boolean;
   readonly previousMessages?: ReadonlyArray<string>;
@@ -195,7 +205,7 @@ function makeLocalCommandHarness(input: {
   };
 }) {
   const now = DateTime.makeUnsafe("2026-09-04T12:00:00Z");
-  const threadId = ThreadId.make("thread-native-account-command");
+  const threadId = ThreadId.make(input.threadId ?? "thread-native-account-command");
   const runId = RunId.make("run-native-account-command");
   const rootNodeId = NodeId.make("root-native-account-command");
   const attemptId = RunAttemptId.make("attempt-native-account-command");
@@ -249,19 +259,34 @@ function makeLocalCommandHarness(input: {
     text: input.text,
     attachments: [],
     streaming: false,
-    createdBy: "user",
-    creationSource: "web",
+    ...(input.fromBotAsk
+      ? {
+          createdBy: "agent" as const,
+          creationSource: "mcp" as const,
+          senderThreadId: ThreadId.make("caller"),
+        }
+      : { createdBy: "user" as const, creationSource: "web" as const }),
+    ...(input.scheduledTaskId
+      ? { scheduledTaskId: ScheduledTaskId.make(input.scheduledTaskId) }
+      : {}),
     createdAt: now,
     updatedAt: now,
   };
   let projection: OrchestrationV2ThreadProjection = {
     thread: {
       id: threadId,
+      projectId: ProjectId.make("test-project"),
       activeProviderThreadId: providerThreadId,
       branch: null,
       worktreePath: null,
       runtimeMode: "full-access",
-      lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+      lineage: input.fromBotAsk
+        ? {
+            parentThreadId: ThreadId.make("caller"),
+            relationshipToParent: "subagent",
+            rootThreadId: ThreadId.make("caller"),
+          }
+        : { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
       ...(input.runtimeMode === undefined ? {} : { runtimeMode: input.runtimeMode }),
     } as OrchestrationV2ThreadProjection["thread"],
     runs: [
@@ -636,11 +661,11 @@ function makeLocalCommandHarness(input: {
     lastError: null,
   };
   const startTurn = vi.fn((_turn: ProviderAdapter.ProviderAdapterV2TurnInput) => Effect.void);
-  const sideChatThread = {
+  const testProviderThread = {
     ...providerThread,
     nativeThreadRef: {
       driver: providerThread.driver,
-      nativeId: "side-chat-native",
+      nativeId: input.nativeId ?? "side-chat-native",
       strength: "strong" as const,
     },
   };
@@ -660,20 +685,20 @@ function makeLocalCommandHarness(input: {
       }
       return nativeForkFrom === "starts-during-fork" || nativeForkFrom === "fork-fails"
         ? Effect.fail(forkFailure)
-        : Effect.succeed(sideChatThread);
+        : Effect.succeed(testProviderThread);
     }),
   );
-  const sideChatSession = {
+  const testSession = {
     driver: providerThread.driver,
     providerSession,
-    ensureThread: () => Effect.succeed(sideChatThread),
-    resumeThread: () => Effect.succeed(sideChatThread),
+    ensureThread: () => Effect.succeed(testProviderThread),
+    resumeThread: () => Effect.succeed(testProviderThread),
     forkThread,
     startTurn,
   };
   const open = vi.fn(() =>
-    input.sideChat !== undefined && !("openFailure" in input)
-      ? Effect.succeed(sideChatSession as never)
+    (input.conversation || input.sideChat !== undefined) && !("openFailure" in input)
+      ? Effect.succeed(testSession as never)
       : input.interruptOpen === true
         ? Effect.interrupt
         : "historyReadFailureAfterFallback" in input
@@ -716,7 +741,7 @@ function makeLocalCommandHarness(input: {
   const startRootRun = vi.fn<
     (input: RunExecutionService.RunExecutionServiceV2StartRootRunInput) => Effect.Effect<void>
   >((runInput) =>
-    input.sideChat !== undefined
+    input.conversation || input.sideChat !== undefined
       ? runInput.session.startTurn(runInput as never).pipe(Effect.orDie)
       : input.failReadsAfterRunning === true
         ? Effect.void
@@ -732,7 +757,7 @@ function makeLocalCommandHarness(input: {
   );
   const tryHandlePromptCommand = vi.fn(() =>
     input.logoutFailure === undefined
-      ? Effect.succeed(true)
+      ? Effect.succeed(!input.conversation)
       : Effect.fail(
           new ProviderSetupError({
             instanceId: oldInstanceId,
@@ -1420,6 +1445,27 @@ effectIt.effect("keeps a side chat context pending when recording its acceptance
   }),
 );
 
+effectIt.effect("delivers the Bot profile on an ordinary turn without any handoff", () =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({ text: "名前を教えて", conversation: true });
+    yield* harness.start.pipe(
+      Effect.provideService(
+        BotContext,
+        BotContext.of({
+          forTurn: () =>
+            Effect.succeed({ text: "役割 タロウ\n記憶 青りんご", accepted: Effect.void }),
+        }),
+      ),
+    );
+    expect(harness.startTurn).toHaveBeenCalledOnce();
+    const text = harness.startTurn.mock.calls[0]![0].message.text;
+    expect(text).toContain("役割 タロウ");
+    expect(text).toContain("記憶 青りんご");
+    expect(text).toContain("名前を教えて");
+    expect(harness.projection().messages.map((message) => message.text)).toEqual(["名前を教えて"]);
+  }),
+);
+
 effectIt.effect(
   "delivers the latest Bot profile with a side chat without saving it to the transcript",
   () =>
@@ -1431,7 +1477,9 @@ effectIt.effect(
       yield* harness.start.pipe(
         Effect.provideService(
           BotContext,
-          BotContext.of({ forTurn: () => Effect.succeed("今回の役割と記憶") }),
+          BotContext.of({
+            forTurn: () => Effect.succeed({ text: "今回の役割と記憶", accepted: Effect.void }),
+          }),
         ),
       );
       const text = harness.startTurn.mock.calls[0]?.[0].message.text;
@@ -1441,4 +1489,107 @@ effectIt.effect(
         harness.projection().messages.some((message) => message.text.includes("今回の役割と記憶")),
       ).toBe(false);
     }),
+);
+
+const botTurnLayer = Bots.layer.pipe(
+  Layer.provideMerge(Sqlite.layerMemory),
+  Layer.provideMerge(NodeServices.layer),
+);
+
+effectIt.effect(
+  "refreshes Bot instructions after edits, replacement and compaction without stacking them on ordinary turns",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.makeTempDirectoryScoped();
+      yield* fs.writeFileString(root + "/AGENTS.md", "既存の設定");
+      yield* fs.writeFileString(root + "/SOUL.md", "名前はタロウ");
+      yield* fs.writeFileString(root + "/MEMORY.md", "記憶は青りんご");
+      yield* sql`INSERT INTO projection_projects (project_id,title,workspace_root,scripts_json,created_at,updated_at)
+      VALUES ('test-project','既存',${root},'[]','2026-12-26','2026-12-26')`;
+      const ask = (text: string, nativeId = "home", threadId = "home-chat") =>
+        Effect.gen(function* () {
+          const harness = makeLocalCommandHarness({ conversation: true, text, nativeId, threadId });
+          yield* harness.start;
+          return harness.startTurn.mock.calls[0]![0].message.text;
+        });
+      expect(yield* ask("普通の会話")).toBe("普通の会話");
+      yield* sql`INSERT INTO amu_bots (project_id,create_request_id,runtime_mode,created_at)
+      VALUES ('test-project','request','approval-required','2026-12-26')`;
+      expect(yield* ask("/goal status")).toBe("/goal status");
+      const command = makeLocalCommandHarness({
+        text: "/goal pause",
+        conversation: true,
+        sideChat: { contextRun: "current" },
+      });
+      yield* command.start;
+      expect(command.startTurn.mock.calls[0]![0].message.text).toBe("/goal pause");
+      const first = yield* ask("名前は？");
+      expect(first).toContain("名前はタロウ");
+      expect(first).toContain("記憶は青りんご");
+      expect(yield* ask("もう一度")).toBe("もう一度");
+      yield* fs.writeFileString(root + "/MEMORY.md", "記憶は赤りんご");
+      expect(yield* ask("思い出して")).toContain("記憶は赤りんご");
+      expect(yield* ask("続き")).toBe("続き");
+      expect(yield* ask("別の接続", "fresh")).toContain("名前はタロウ");
+      yield* sql`INSERT INTO orchestration_v2_projection_turn_items
+     (turn_item_id,thread_id,provider_thread_id,ordinal,type,status,updated_at,payload_json)
+     VALUES ('compact','home-chat','new-provider-thread',10,'compaction','completed','2026-12-26','{}')`;
+      expect(yield* ask("圧縮後", "fresh")).toContain("記憶は赤りんご");
+      expect(yield* ask("その続き", "fresh")).toBe("その続き");
+      yield* fs.writeFileString(root + "/SOUL.md", "役割を変更しました");
+      yield* fs.writeFileString(root + "/MEMORY.md", "古い記憶".repeat(100_000) + "新しい記憶");
+      const updated = yield* ask("提案から頼んだ仕事", "fresh");
+      expect(updated).toContain("役割を変更しました");
+      expect(updated).toContain("前の記憶を省略");
+      expect(updated).toContain("新しい記憶");
+      expect(updated.length).toBeLessThan(10_000);
+      yield* fs.rename(root + "/MEMORY.md", root + "/backup");
+      const partial = yield* ask("そのまま会話", "fresh");
+      expect(partial).toContain("役割を変更しました");
+      expect(partial).toContain("MEMORY.md が見つかりません");
+      expect(partial).not.toContain("権限");
+      expect(yield* fs.readFileString(root + "/AGENTS.md")).toBe("既存の設定");
+    }).pipe(Effect.provide(botTurnLayer)),
+);
+
+effectIt.effect(
+  "delivers the profile to home, bot_ask children and scheduled runs, adding proposal titles only on patrols",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.makeTempDirectoryScoped();
+      yield* fs.writeFileString(root + "/SOUL.md", "見回り係");
+      yield* fs.writeFileString(root + "/MEMORY.md", "要確認");
+      yield* sql`INSERT INTO projection_projects (project_id,title,workspace_root,scripts_json,created_at,updated_at)
+      VALUES ('test-project','見回り',${root},'[]','2026-12-26','2026-12-26')`;
+      yield* sql`INSERT INTO amu_bots (project_id,create_request_id,runtime_mode,created_at)
+      VALUES ('test-project','request','approval-required','2026-12-26')`;
+      yield* sql`CREATE TABLE amu_bot_suggestions(project_id TEXT, title TEXT, status TEXT, created_at TEXT, dismissed_at TEXT)`;
+      yield* sql`INSERT INTO amu_bot_suggestions VALUES ('test-project','古い提案','open','2026-12-26',NULL),
+      ('test-project','見送った提案','dismissed','2026-12-26','2099-12-26')`;
+      for (const source of [
+        { threadId: "home" },
+        { threadId: "child", fromBotAsk: true },
+        { threadId: "scheduled", scheduledTaskId: "daily" },
+        { threadId: "amu-look-around:run:1:manual", scheduledTaskId: "amu-look-around:run" },
+      ]) {
+        const harness = makeLocalCommandHarness({
+          conversation: true,
+          text: "資料確認",
+          ...source,
+          nativeId: source.threadId,
+        });
+        yield* harness.start;
+        const body = harness.startTurn.mock.calls[0]![0].message.text;
+        expect(body).toContain("見回り係");
+        expect(body).toContain("要確認");
+        expect(body.includes("古い提案")).toBe(source.threadId === "amu-look-around:run:1:manual");
+        expect(body.includes("見送った提案")).toBe(
+          source.threadId === "amu-look-around:run:1:manual",
+        );
+      }
+    }).pipe(Effect.provide(botTurnLayer)),
 );

@@ -2,6 +2,7 @@ import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import {
   CommandId,
+  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   latestProviderTurnForAttempt,
   type OrchestrationV2ContextHandoff,
   type OrchestrationV2DomainEvent,
@@ -1335,6 +1336,35 @@ export const layer: Layer.Layer<
                 },
         };
       });
+      // A plain first turn normally bypasses handoffs entirely. Resolve the
+      // Bot first, so a pending profile alone selects the delivery path.
+      const botDelivery = Option.isNone(botContext)
+        ? undefined
+        : yield* botContext.value
+            .forTurn({
+              projectId: projection.thread.projectId,
+              threadId: input.threadId,
+              providerThreadId: providerThread.id,
+              sessionId: providerSessionId,
+              nativeId: runningProviderThread.nativeThreadRef?.nativeId,
+              compacted: Boolean(compactFirst) || message.text.trim().toLowerCase() === "/compact",
+              command: /^\s*\/[^/\s]+(?:\s|$)/u.test(userText),
+            })
+            .pipe(
+              Effect.catch(() =>
+                Effect.logWarning("Could not prepare Bot context").pipe(Effect.as(undefined)),
+              ),
+            );
+      const available =
+        PROVIDER_SEND_TURN_MAX_INPUT_CHARS - userText.length - restartNote.length - 32;
+      const deferContext = botDelivery === "native-command";
+      const fullProfile = deferContext ? "" : (botDelivery?.text ?? "");
+      const profile =
+        fullProfile.length <= available
+          ? fullProfile
+          : available >= 64
+            ? "本文が長いため、この回は Bot の設定を省略しました。"
+            : "";
       const startWithHandoffs = (
         turnInput: Parameters<typeof session.startTurn>[0],
         compact = false,
@@ -1364,10 +1394,6 @@ export const layer: Layer.Layer<
                     createdAt: yield* DateTime.now,
                   }),
                 ];
-          const profile =
-            compact || Option.isNone(botContext)
-              ? ""
-              : yield* botContext.value.forTurn(projection.thread.projectId);
           const delivery = yield* deliverContextHandoffs({
             handoffs: [...effectiveHandoffs, ...retryHandoff],
             deferInline: compact,
@@ -1409,7 +1435,7 @@ export const layer: Layer.Layer<
               delivery: { ...sideChat.delivery, status: "pending" },
             });
           }
-          const context = [delivery.context, sideChatContext, restartNote, profile]
+          const context = [delivery.context, sideChatContext, restartNote, compact ? "" : profile]
             .filter((part) => part !== "")
             .join("\n\n");
           // A note continuation has no turn to resume; its text is the prompt.
@@ -1440,6 +1466,8 @@ export const layer: Layer.Layer<
                 : Effect.void,
             ),
           );
+          if (!compact && !deferContext && botDelivery && profile === fullProfile)
+            yield* botDelivery.accepted;
           // The provider already accepted the turn. A stale pending marker
           // can force a fresh thread later, but must not stop live ingestion.
           yield* Effect.forEach(
@@ -1479,11 +1507,13 @@ export const layer: Layer.Layer<
           ),
         );
       const deliverySession =
-        effectiveHandoffs.length === 0 &&
-        missedItems.length === 0 &&
-        sideChatTransfer === undefined &&
-        restartNote === "" &&
-        !noteContinuation
+        deferContext ||
+        (profile === "" &&
+          effectiveHandoffs.length === 0 &&
+          missedItems.length === 0 &&
+          sideChatTransfer === undefined &&
+          restartNote === "" &&
+          !noteContinuation)
           ? session
           : makeDeliverySession(session, startWithHandoffs);
       yield* runExecution.startRootRun({
