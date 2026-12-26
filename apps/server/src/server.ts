@@ -76,6 +76,7 @@ import * as PreviewManager from "./preview/Manager.ts";
 import * as PortScanner from "./preview/PortScanner.ts";
 import * as ServerBrowser from "./preview/ServerBrowser.ts";
 import * as DesktopBrowserChannel from "./preview/DesktopBrowserChannel.ts";
+import * as RemoteRequesters from "./preview/RemoteRequesters.ts";
 import * as ServerBrowserStream from "./preview/ServerBrowserStream.ts";
 import * as PreviewBrowser from "./preview/PreviewBrowser.ts";
 import * as ProcessRunner from "./processRunner.ts";
@@ -755,6 +756,8 @@ const layerMakeRoutes = Layer.mergeAll(
       ).pipe(Layer.provideMerge(CreatorService.layer)),
     ).pipe(Layer.provide(DesktopBrowserChannel.layer)),
   ),
+  // Written by the WebSocket handlers, read by the Gallery and Creator openers above.
+  Layer.provide(RemoteRequesters.layer),
   // Server browser tabs and HTML render previews install and run the same headless browser.
   Layer.provide(PreviewBrowser.layer),
   Layer.provide(PreviewAutomationBroker.layer),

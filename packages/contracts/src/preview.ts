@@ -228,6 +228,11 @@ export const PreviewSessionSnapshot = Schema.Struct({
   creator: Schema.optional(CreatorTabInfo),
   /** Set by the server when the tab was opened by Amu Gallery; like `creator`, never by a client. */
   gallery: Schema.optional(GalleryTabInfo),
+  /**
+   * Server tabs only, set by the server: opened for a user on another device, so it always runs in
+   * the environment's own browser and the desktop app streams it too instead of rendering it.
+   */
+  streamed: Schema.optional(Schema.Boolean),
   updatedAt: Schema.String,
 });
 export type PreviewSessionSnapshot = typeof PreviewSessionSnapshot.Type;

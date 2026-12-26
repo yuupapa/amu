@@ -13,6 +13,8 @@
  *   the server shuts down.
  * - One Gallery tab per thread: a reopen opens a fresh tab (so the newest
  *   registered media shows) and then closes the thread's previous one.
+ * - An agent's open for a user on another device is a plain server tab, which
+ *   that device streams (`RemoteRequesters`).
  */
 import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
@@ -44,6 +46,7 @@ import { isLocalCreatorHost } from "../creator/CreatorService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as DesktopBrowserChannel from "../preview/DesktopBrowserChannel.ts";
 import * as PreviewManager from "../preview/Manager.ts";
+import * as RemoteRequesters from "../preview/RemoteRequesters.ts";
 import * as ServerSettings from "../serverSettings.ts";
 
 export const GALLERY_PORT = 8768;
@@ -150,6 +153,7 @@ export const make = (options: GalleryOpenOptions = {}) =>
     const channel = yield* DesktopBrowserChannel.DesktopBrowserChannel;
     const threads = yield* ThreadManagementService.ThreadManagementService;
     const previews = yield* PreviewManager.PreviewManager;
+    const remoteRequesters = yield* RemoteRequesters.RemoteRequesters;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const serviceScope = yield* Scope.Scope;
     const galleryDir = options.galleryDir ?? defaultGalleryDir();
@@ -322,13 +326,17 @@ export const make = (options: GalleryOpenOptions = {}) =>
           // The setting may have been turned off (and every tab closed) while this waited.
           yield* requireLocal;
           yield* ensureServer;
+          const stream =
+            input.openedBy === "agent" && (yield* remoteRequesters.isRemote(input.threadId));
           const snapshot = yield* previews
             .open({
               threadId: input.threadId,
               url,
               // An agent's open asks viewers to show the tab; the user opened it where they look.
               ...(input.openedBy === "agent" ? { reveal: true } : {}),
-              gallery: { label: GALLERY_LABEL },
+              ...(stream
+                ? { runtime: "server", streamed: true }
+                : { gallery: { label: GALLERY_LABEL } }),
             })
             .pipe(
               Effect.tapError((cause) =>
@@ -343,7 +351,11 @@ export const make = (options: GalleryOpenOptions = {}) =>
             tabs.splice(tabs.indexOf(tab), 1);
             yield* previews.close({ threadId: tab.threadId, tabId: tab.tabId }).pipe(Effect.ignore);
           }
-          return { tabId: snapshot.tabId, url } satisfies GalleryOpenResult;
+          return {
+            tabId: snapshot.tabId,
+            url,
+            view: stream ? "stream" : "window",
+          } satisfies GalleryOpenResult;
         }).pipe(
           // A failed or interrupted open must not leave a server it started with no tab.
           Effect.onExit((exit) =>

@@ -33,7 +33,11 @@ const handlers = {
         threadId: scope.thread.threadId,
         openedBy: "agent",
       });
-      return { projectId: opened.projectId, tabId: opened.tabId };
+      return {
+        projectId: opened.projectId,
+        tabId: opened.tabId,
+        ...(opened.view === undefined ? {} : { view: opened.view }),
+      };
     }),
   ),
   creator_comments: McpToolAccess.readsAsCaller((input) =>

@@ -218,6 +218,8 @@ export class ServerBrowser extends Context.Service<
       readonly maxHeight: number;
       readonly quality: number;
       readonly canOperate: boolean;
+      /** The signed-in client, so its new connection can inherit control from its old one. */
+      readonly clientId?: string;
     }) => Effect.Effect<
       ServerBrowserViewer,
       ServerBrowserTabNotFoundError | ServerBrowserLaunchError,
@@ -266,6 +268,7 @@ interface ViewerState {
   inputAt: number;
   /** Panel bounds, retained in fixed mode; passive viewers never request a size. */
   requestedSize: { width: number; height: number; order: number } | null;
+  readonly clientId: string | undefined;
 }
 
 interface EncoderWindow {
@@ -305,6 +308,7 @@ interface ServerTab {
    * page; the desktop owns its size, storage, and window.
    */
   readonly desktop: { readonly close: () => Promise<void> } | null;
+  readonly streamed: boolean;
   readonly profileId: string | undefined;
   /** Set when a page in another tab opened this one with `window.open` or a link. */
   readonly openerTabId: string | undefined;
@@ -703,10 +707,11 @@ const make = Effect.gen(function* () {
 
   /**
    * With a desktop app attached, every tab of this server renders there, so a
-   * new tab waits for its `<webview>` instead of launching headless.
+   * new tab waits for its `<webview>` instead of launching headless. A
+   * `streamed` tab does not: the desktop sizes its page to its own hidden panel.
    */
   const desktopRenders = (snapshot: PreviewSessionSnapshot) =>
-    desktopChannel.available
+    desktopChannel.available && !snapshot.streamed
       ? Effect.runPromise(
           desktopChannel.awaitAttached(
             { threadId: snapshot.threadId, tabId: snapshot.tabId },
@@ -786,6 +791,7 @@ const make = Effect.gen(function* () {
       isolatedContext,
       desktop: desktop === null ? null : { close: desktop.close },
       profileId: snapshot.profileId,
+      streamed: snapshot.streamed === true,
       openerTabId: adopted?.openerTabId,
       downloads: [],
       fileChooser: null,
@@ -1134,6 +1140,7 @@ const make = Effect.gen(function* () {
         threadId: opener.threadId,
         ...(/^https?:/i.test(url) ? { url } : {}),
         runtime: "server",
+        ...(opener.streamed ? { streamed: true } : {}),
         ...(opener.profileId === undefined ? {} : { profileId: opener.profileId }),
         // Agent popups stay with the agent and only float when it asks, like its own opens.
         ...(opener.control.agentId === null
@@ -2229,6 +2236,7 @@ const make = Effect.gen(function* () {
         scrolledAt: 0,
         inputAt: 0,
         requestedSize: null,
+        clientId: input.clientId,
       };
       yield* Effect.acquireRelease(
         Effect.sync(() => {
@@ -2237,8 +2245,21 @@ const make = Effect.gen(function* () {
         }),
         () =>
           Effect.promise(async () => {
+            const heldControl = tab.control.controller === viewer.id;
             await tab.control.disconnect(viewer.id, () => releaseViewerInput(viewer, session));
             tab.viewers.delete(viewer);
+            // A client that reconnects (a phone does as its layout settles) can attach
+            // before its old connection is gone, and would be left without control.
+            const next =
+              heldControl && tab.control.agentId === null && viewer.clientId !== undefined
+                ? [...tab.viewers].findLast(
+                    (other) => other.canOperate && other.clientId === viewer.clientId,
+                  )
+                : undefined;
+            if (next && tab.control.controller === null) {
+              void tab.control.take(next.id).catch(constVoid);
+              pushFileChooser(tab);
+            }
             broadcastControl(tab);
             reportLiveTabs();
           }),
@@ -2348,9 +2369,15 @@ const make = Effect.gen(function* () {
                     : {}),
                 });
               } else {
+                const size = tab.page.viewportSize();
                 await tab.control.human(viewer.id, () =>
                   dispatchViewerInput(tab, session, viewer, message),
                 );
+                const resized = tab.page.viewportSize();
+                // Chromium does not always send a frame for a resize, which would leave
+                // the old picture stretched into the new size.
+                if (size?.width !== resized?.width || size?.height !== resized?.height)
+                  void pushStill();
               }
             } catch {
               // Rejected ownership cannot mutate the page; refresh the viewer's controls.

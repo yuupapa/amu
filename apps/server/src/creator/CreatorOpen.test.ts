@@ -30,6 +30,7 @@ import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as DesktopBrowserChannel from "../preview/DesktopBrowserChannel.ts";
 import * as PreviewManager from "../preview/Manager.ts";
+import * as RemoteRequesters from "../preview/RemoteRequesters.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import * as CreatorOpen from "./CreatorOpen.ts";
@@ -117,6 +118,7 @@ const harness = (options: HarnessOptions = {}) =>
     });
 
     const threadsLayer = Layer.mock(ThreadManagementService.ThreadManagementService)({
+      getThreadRecords: () => Effect.succeed({ runs: [] } as never),
       getThreadShell: (id) =>
         Effect.succeed(
           id === threadId || id === otherThreadId
@@ -147,6 +149,7 @@ const harness = (options: HarnessOptions = {}) =>
       }).pipe(
         Layer.provideMerge(CreatorService.layer),
         Layer.provideMerge(PreviewManager.layer),
+        Layer.provideMerge(RemoteRequesters.layer),
         Layer.provide(supervisorLayer),
         Layer.provide(threadsLayer),
         Layer.provide(Layer.mock(ProjectService.ProjectService)({})),
@@ -198,6 +201,7 @@ const harness = (options: HarnessOptions = {}) =>
       closeService: Scope.close(serviceScope, Exit.void),
       creator,
       previews,
+      requesters: Context.get(context, RemoteRequesters.RemoteRequesters),
       ensured,
       stopped,
       setEnabled,
@@ -340,6 +344,36 @@ it.layer(NodeServices.layer)("CreatorOpen", (it) => {
       ]);
       const forThread = yield* h.creator.requireBindingForThread(opened.projectId, threadId);
       expect(forThread.bindingId).toBe(opened.bindingId);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("streams to the user's other device and releases everything when it closes", () =>
+    Effect.gen(function* () {
+      const h = yield* harness();
+      const project = yield* h.hyperframes(NodePath.join(h.work, "promo"));
+      yield* h.requesters.note({ threadId, messageId: null, remote: true });
+      const opened = yield* h.opener.open({ path: "promo", threadId, openedBy: "agent" });
+      expect(opened.view).toBe("stream");
+      const tabs = yield* h.previews.list({ threadId });
+      expect(
+        tabs.sessions.map((tab) => [tab.tabId, tab.runtime, tab.streamed, tab.creator, tab.reveal]),
+      ).toEqual([[opened.tabId, "server", true, undefined, true]]);
+      // Wide enough for the whole picture; at the phone's own width the editor cuts it off.
+      expect(tabs.sessions[0]?.viewport).toMatchObject({ _tag: "freeform", width: 760 });
+      // Being remote never widens what an agent may open.
+      yield* h.hyperframes(NodePath.join(h.outside, "secret"));
+      const error = yield* Effect.flip(
+        h.opener.open({
+          path: NodePath.join(h.outside, "secret"),
+          threadId,
+          openedBy: "agent",
+        }),
+      );
+      expect(error).toMatchObject(opError("unauthorized"));
+
+      yield* h.previews.close({ threadId, tabId: opened.tabId });
+      yield* h.nextReleased(1);
+      expect(h.stopped).toEqual([project]);
     }).pipe(Effect.scoped),
   );
 

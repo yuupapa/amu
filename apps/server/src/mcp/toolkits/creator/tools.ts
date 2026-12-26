@@ -52,6 +52,12 @@ export const CreatorOpenToolResult = Schema.Struct({
   tabId: TrimmedNonEmptyString.annotate({
     description: "The preview tab that shows the project to the user.",
   }),
+  view: Schema.optional(
+    Schema.Literals(["window", "stream"]).annotate({
+      description:
+        "`window`: it opened on this computer. `stream`: the user is on another device, such as the T3 Code phone app; tell them it floats over the chat and stays under the browser (globe) button, and that it has no sound or comment tools there, so they write feedback in the chat.",
+    }),
+  ),
 });
 
 export const CreatorCommentsToolInput = Schema.Struct({
@@ -101,7 +107,7 @@ export const CreatorResolveToolResult = Schema.Struct({
 
 const CreatorOpenTool = Tool.make("creator_open", {
   description:
-    "Open a HyperFrames project folder or a video from this thread's workspace in Amu Creator, so the user can watch it and leave review comments that come back to this thread. Desktop app only, and only while Amu Creator is turned on.",
+    "Open a HyperFrames project folder or a video from this thread's workspace in Amu Creator, so the user can watch it and leave review comments that come back to this thread. When the user is on another device, it streams to that device for viewing. Works only on an Amu desktop host while Amu Creator is turned on.",
   parameters: CreatorOpenToolInput,
   success: CreatorOpenToolResult,
   failure: CreatorToolFailure,
