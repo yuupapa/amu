@@ -1,16 +1,32 @@
 import { Link } from "@tanstack/react-router";
 import { deriveBotBoard } from "@t3tools/client-runtime/state/botBoard";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import {
+  presentThreadShell,
+  type EnvironmentThreadShell,
+} from "@t3tools/client-runtime/state/shell";
 import type { Bot, EnvironmentId } from "@t3tools/contracts";
-import { ChevronRightIcon } from "lucide-react";
-import { useMemo } from "react";
+import { ChevronRightIcon, MessagesSquareIcon } from "lucide-react";
+import { useMemo, useState } from "react";
 import { Button } from "../../components/ui/button";
+import {
+  Dialog,
+  DialogDescription,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+  DialogTrigger,
+} from "../../components/ui/dialog";
+import { Input } from "../../components/ui/input";
+import { useArchivedThreadSnapshots } from "../../lib/archivedThreadsState";
 import { useNowMinute } from "../../hooks/useNowMinute";
-import { useProjects, useThreadShells } from "../../state/entities";
+import { useProjects, useThreadShells, useThreadShellsForProjectRefs } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentShellHasSnapshot } from "../../state/shell";
-import { BotSchedules } from "./BotSchedules";
+import { BotLookAround, BotSchedules } from "./BotSchedules";
+import { projectBotChats } from "./botPresentation";
 
 function attention(thread: EnvironmentThreadShell) {
   if (thread.hasPendingApprovals) return "承認待ち";
@@ -33,6 +49,117 @@ const timestamp = new Intl.DateTimeFormat("ja-JP", {
   hour: "2-digit",
   minute: "2-digit",
 });
+
+export function BotChats({ bot, environmentId }: { bot: Bot; environmentId: EnvironmentId }) {
+  return (
+    <Dialog>
+      <DialogTrigger render={<Button variant="outline" />}>
+        <MessagesSquareIcon />
+        すべてのチャット
+      </DialogTrigger>
+      <DialogPopup>
+        <DialogHeader>
+          <DialogTitle>すべてのチャット</DialogTitle>
+          <DialogDescription>
+            「
+            <span translate="no" className="wrap-anywhere">
+              {bot.name}
+            </span>
+            」を Bot にする前の会話もここから開けます。
+          </DialogDescription>
+        </DialogHeader>
+        <DialogPanel>
+          <BotChatList bot={bot} environmentId={environmentId} />
+        </DialogPanel>
+      </DialogPopup>
+    </Dialog>
+  );
+}
+
+function BotChatList({ bot, environmentId }: { bot: Bot; environmentId: EnvironmentId }) {
+  const ready = useEnvironmentShellHasSnapshot(environmentId);
+  const refs = useMemo(() => [scopeProjectRef(environmentId, bot.id)], [environmentId, bot.id]);
+  const threads = useThreadShellsForProjectRefs(refs);
+  const archive = useArchivedThreadSnapshots([environmentId]);
+  const archived = useMemo(
+    () =>
+      archive.snapshots.flatMap((entry) =>
+        entry.snapshot.threads
+          .filter((thread) => thread.projectId === bot.id)
+          .map((thread) => presentThreadShell(entry.environmentId, thread)),
+      ),
+    [archive.snapshots, bot.id],
+  );
+  const [query, setQuery] = useState("");
+  const [limit, setLimit] = useState(50);
+  const chats = useMemo(
+    () => projectBotChats(threads, environmentId, bot.id, query, archived),
+    [threads, environmentId, bot.id, query, archived],
+  );
+  if (!ready)
+    return (
+      <p role="status">チャットを読み込んでいます。表示されない場合は接続を確認してください。</p>
+    );
+  return (
+    <div className="space-y-3 text-sm">
+      <Input
+        type="search"
+        aria-label="チャットを検索"
+        placeholder="タイトルで検索"
+        value={query}
+        onChange={(event) => {
+          setQuery(event.target.value);
+          setLimit(50);
+        }}
+      />
+      {archive.error ? (
+        <p role="alert">
+          アーカイブ済みの会話を取得できませんでした。{" "}
+          <Button variant="outline" size="sm" onClick={archive.refresh}>
+            再読み込み
+          </Button>
+        </p>
+      ) : archive.isLoading ? (
+        <p role="status">アーカイブ済みの会話を読み込んでいます。少しお待ちください。</p>
+      ) : null}
+      {chats.length === 0 && (archive.isLoading || archive.error) ? null : chats.length === 0 ? (
+        <p role="status">
+          {query.trim()
+            ? "該当するチャットがありません。別の言葉で検索してください。"
+            : "会話はまだありません。ホームチャットから始めてください。"}
+        </p>
+      ) : (
+        <>
+          <p role="status">{chats.length}件</p>
+          <ul className="divide-y">
+            {chats.slice(0, limit).map((thread) => (
+              <li key={thread.id}>
+                <Link
+                  to="/$environmentId/$threadId"
+                  params={{ environmentId, threadId: thread.id }}
+                  className="flex items-center gap-2 rounded-lg px-2 py-2 hover:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                >
+                  <span translate="no" className="min-w-0 flex-1 wrap-anywhere">
+                    {thread.title}
+                  </span>
+                  {thread.archivedAt && <span className="text-xs">アーカイブ済み</span>}
+                  <time className="shrink-0 text-xs" dateTime={thread.updatedAt}>
+                    {timestamp.format(Date.parse(thread.updatedAt))}
+                  </time>
+                </Link>
+              </li>
+            ))}
+          </ul>
+          {chats.length > limit && (
+            <Button variant="outline" onClick={() => setLimit((value) => value + 50)}>
+              さらに表示
+            </Button>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
 
 export function BotBoard({
   environmentId,
@@ -78,7 +205,7 @@ export function BotBoard({
       {!connected && <p role="alert">接続が切れました。再接続後に最新の状態を確認してください。</p>}
       {routing.error && (
         <p role="alert">
-          承認待ちの一部を取得できませんでした。{" "}
+          確認が必要な仕事の一部を取得できませんでした。{" "}
           <Button variant="outline" size="sm" onClick={routing.refresh}>
             再読み込み
           </Button>
@@ -88,7 +215,11 @@ export function BotBoard({
       {ready &&
         (
           [
-            ["needsYou", "承認待ち", "今は確認が必要な仕事はありません。"],
+            [
+              "needsYou",
+              "確認が必要",
+              "確認が必要な仕事はありません。ホームチャットで仕事を頼めます。",
+            ],
             ["working", "作業中", "ホームチャットを開いて仕事を頼めます。"],
             ["done", "完了", "直近7日間に完了した仕事がここに表示されます。"],
           ] as const
@@ -102,7 +233,7 @@ export function BotBoard({
             </h2>
             {key === "needsYou" && !routing.data && !board.needsYou.length ? (
               routing.error || !connected ? null : (
-                <p role="status">承認待ちを確認しています。少しお待ちください。</p>
+                <p role="status">確認が必要な仕事を探しています。少しお待ちください。</p>
               )
             ) : board[key].length === 0 ? (
               <p className="text-sm text-muted-foreground">{empty}</p>
@@ -136,7 +267,7 @@ export function BotBoard({
                           </span>
                         </span>
                         {key === "needsYou" && (
-                          <span className="shrink-0 text-xs text-destructive">
+                          <span className="shrink-0 text-sm font-medium text-foreground">
                             {attention(thread)}
                           </span>
                         )}
@@ -165,6 +296,16 @@ export function BotBoard({
         tasks={board.schedules}
         ready={connected && schedules.isSuccess}
       />
+      {connected && schedules.isSuccess && (
+        <BotLookAround
+          environmentId={environmentId}
+          bot={bot}
+          task={schedules.data?.tasks.find(
+            (item) => item.id === bot.lookAround.taskId && item.projectId === bot.id,
+          )}
+          refresh={schedules.refresh}
+        />
+      )}
     </>
   );
 }

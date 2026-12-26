@@ -32,6 +32,7 @@ import { useConnectedEnvironmentIds, useEnvironmentIdentities } from "../../stat
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentsWithScope } from "../../state/session";
+import { botFolderHints } from "./botPresentation";
 
 const botSupportAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get) =>
@@ -89,6 +90,7 @@ function BotIconForProject({ environmentId, bot }: { environmentId: EnvironmentI
 
 function BotGroup({ environment, showLabel }: { environment: BotEnvironment; showLabel: boolean }) {
   const { environmentId, bots, label, loading, failed, canCreate, refresh } = environment;
+  const folderHints = useMemo(() => botFolderHints(bots), [bots]);
   const [expanded, setExpanded] = useState(true);
   const { isMobile, setOpenMobile } = useSidebar();
   const navigate = useNavigate();
@@ -172,6 +174,13 @@ function BotGroup({ environment, showLabel }: { environment: BotEnvironment; sho
           </Button>
         </div>
       ) : null}
+      {expanded && !loading && !failed && rows.length === 0 && (
+        <p className="px-2 py-1 text-xs text-muted-foreground">
+          {canCreate
+            ? "＋から名前を付けて、仕事を頼める Bot を作れます。"
+            : "Bot はまだありません。作成するには接続先の操作権限を確認してください。"}
+        </p>
+      )}
       {expanded && rows.length > 0 ? (
         <SidebarMenu>
           {rows.map(({ bot, status }) => (
@@ -181,19 +190,25 @@ function BotGroup({ environment, showLabel }: { environment: BotEnvironment; sho
                   render={
                     <SidebarMenuButton
                       type="button"
+                      size={folderHints.has(bot.id) ? "lg" : "default"}
                       isActive={selectedBot === bot.id}
                       onClick={() => open(bot.id)}
                     >
                       <BotIconForProject environmentId={environmentId} bot={bot} />
-                      <span translate="no" className="min-w-0 flex-1 truncate">
-                        {bot.name}
+                      <span translate="no" className="min-w-0 flex-1">
+                        <span className="block truncate">{bot.name}</span>
+                        {folderHints.has(bot.id) && (
+                          <span dir="rtl" className="block truncate text-left text-xs">
+                            <bdi dir="ltr">{folderHints.get(bot.id)}</bdi>
+                          </span>
+                        )}
                       </span>
                       {bot.folderStatus === "unreadable" ? (
                         <span className="shrink-0 text-xs text-destructive">読取不可</span>
                       ) : bot.folderStatus === "missing" ? (
                         <span className="shrink-0 text-xs text-destructive">フォルダなし</span>
                       ) : status === "needsYou" ? (
-                        <span className="shrink-0 text-xs text-warning-foreground">承認待ち</span>
+                        <span className="shrink-0 text-xs text-warning-foreground">要確認</span>
                       ) : status === "working" ? (
                         <span className="shrink-0 text-xs text-info-foreground">作業中</span>
                       ) : status === "failed" ? (
@@ -204,6 +219,11 @@ function BotGroup({ environment, showLabel }: { environment: BotEnvironment; sho
                 />
                 <TooltipPopup side="right">
                   <span translate="no">{bot.name}</span>
+                  {folderHints.has(bot.id) && (
+                    <div translate="no" className="wrap-anywhere">
+                      {bot.workspaceRoot}
+                    </div>
+                  )}
                   {bot.folderStatus === "unreadable" ? (
                     <div>フォルダのアクセス権を確認してください</div>
                   ) : bot.folderStatus === "missing" ? (

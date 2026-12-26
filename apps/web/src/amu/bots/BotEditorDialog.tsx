@@ -1,19 +1,28 @@
 import { useAtomValue } from "@effect/atom-react";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
-  BotError,
   type Bot,
   type EnvironmentId,
   type ModelSelection,
   type RuntimeMode,
 } from "@t3tools/contracts";
 import { useBlocker } from "@tanstack/react-router";
-import * as Schema from "effect/Schema";
+import { createModelSelection, modelSelectionsEqual } from "@t3tools/shared/model";
 import { useMemo, useRef, useState } from "react";
 
 import { ProviderModelPicker } from "~/components/chat/ProviderModelPicker";
+import { TraitsPicker } from "~/components/chat/TraitsPicker";
+import { withImplicitFastModeDefault } from "~/components/chat/composerProviderState";
 import { runtimeModeOptions } from "~/components/chat/runtimeModeConfig";
 import { scheduledTaskDefaultModel } from "~/components/settings/scheduledTasksSettings.logic";
+import {
+  AlertDialog,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogPopup,
+  AlertDialogTitle,
+} from "~/components/ui/alert-dialog";
 import { Button } from "~/components/ui/button";
 import {
   Dialog,
@@ -35,7 +44,6 @@ import {
 } from "~/components/ui/select";
 import { Switch } from "~/components/ui/switch";
 import { Textarea } from "~/components/ui/textarea";
-import { toastManager } from "~/components/ui/toast";
 import { requestConfirmDialog } from "~/confirmDialog";
 import { useEnvironmentSettings } from "~/hooks/useSettings";
 import { randomUUID } from "~/lib/utils";
@@ -45,6 +53,7 @@ import {
   deriveProviderInstanceEntries,
   sortProviderInstanceEntries,
 } from "~/providerInstances";
+import { getProviderModelCapabilities } from "~/providerModels";
 import { useRemoteOpenResolution } from "~/remoteOpen";
 import { useEnvironment } from "~/state/environments";
 import { useEnvironmentQuery } from "~/state/query";
@@ -52,6 +61,7 @@ import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "~/state/server";
 import { shellEnvironment } from "~/state/shell";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { lookAroundChange } from "./botLookAround";
+import { botErrorMessage, chooseBotModel, isBotError } from "./botPresentation";
 import { rebaseProfileDraft, type ProfileDraft } from "./botProfileDraft";
 
 const permissions: Record<RuntimeMode, string> = {
@@ -61,7 +71,6 @@ const permissions: Record<RuntimeMode, string> = {
   "full-access": "確認なしですべて許可",
 };
 
-const isBotError = Schema.is(BotError);
 const removeNote =
   "見回りを停止し、通常のプロジェクトに戻します。フォルダ、記憶、会話、ほかの定期実行は残ります。同じフォルダを選べば、また Bot にできます。";
 const confirmDiscard = async (message: string) =>
@@ -117,6 +126,8 @@ export function BotEditorDialog({
   const [newSoul, setNewSoul] = useState("");
   const [draft, setDraft] = useState<ProfileDraft | null>(null);
   const [model, setModel] = useState<ModelSelection | null>(null);
+  const modelDrafts = useRef(new Map<string, ModelSelection>());
+  const [confirmRemove, setConfirmRemove] = useState(false);
   const [mode, setMode] = useState<RuntimeMode>(bot?.runtimeMode ?? "approval-required");
   const [lookAround, setLookAround] = useState(bot?.lookAround.enabled ?? false);
   const [adopt, setAdopt] = useState(false);
@@ -136,8 +147,11 @@ export function BotEditorDialog({
       ),
     [providers, settings],
   );
-  const selection =
-    model ?? bot?.modelSelection ?? scheduledTaskDefaultModel(settings, null, entries);
+  const savedModel = bot?.modelSelection ?? scheduledTaskDefaultModel(settings, null, entries);
+  const selection = model ?? savedModel;
+  const selectModel = (next: ModelSelection) =>
+    setModel(savedModel && modelSelectionsEqual(next, savedModel) ? null : next);
+  const activeEntry = entries.find((entry) => entry.instanceId === selection?.instanceId);
   const modelOptions = useMemo(
     () =>
       getCustomModelOptionsByInstance(settings, providers, selection?.instanceId, selection?.model),
@@ -153,7 +167,7 @@ export function BotEditorDialog({
     wasEnabled: bot?.lookAround.enabled ?? false,
     enabled: lookAround,
     changedModel: Boolean(model),
-    driver: entries.find((entry) => entry.instanceId === selection?.instanceId)?.driverKind,
+    driver: activeEntry?.driverKind,
     folderStatus: bot?.folderStatus ?? "ok",
     canEdit: canSetLookAround,
   };
@@ -194,9 +208,10 @@ export function BotEditorDialog({
     if (isBotError(cause) && cause.reason === "conflict") profileQuery.refresh();
     setError(
       hint ??
-        (isBotError(cause)
-          ? cause.message
-          : "操作を完了できませんでした。接続を確認して、もう一度お試しください。"),
+        botErrorMessage(
+          cause,
+          "操作を完了できませんでした。接続を確認して、もう一度お試しください。",
+        ),
     );
   }
 
@@ -289,23 +304,12 @@ export function BotEditorDialog({
       }
     }
     finished.current = true;
-    toastManager.add({
-      type: "success",
-      title: bot ? "Bot の設定を保存しました" : "Bot を作成しました",
-    });
     onSaved(saved);
   }
 
   async function detach() {
-    if (!bot || !canRemove || pending.current) return;
-    if (
-      !(await confirmDiscard(
-        "Bot から外しますか？\n" +
-          removeNote +
-          (dirty ? "\n保存していない変更は破棄されます。" : ""),
-      ))
-    )
-      return;
+    if (!bot || !canRemove || pending.current || !connected) return;
+    setConfirmRemove(false);
     pending.current = true;
     setSaving(true);
     const result = await remove({ environmentId, input: { botId: bot.id } });
@@ -354,7 +358,10 @@ export function BotEditorDialog({
                     : bot.folderStatus === "missing"
                       ? "フォルダが見つかりません。接続先や保存場所を確認してください。"
                       : profileQuery.error
-                        ? "役割と記憶を読み込めませんでした。フォルダの場所や権限を確認してください。"
+                        ? botErrorMessage(
+                            profileQuery.failure,
+                            "役割と記憶を読み込めませんでした。フォルダの場所や権限を確認してください。",
+                          )
                         : "役割と記憶を読み込んでいます。少しお待ちください。"}
                   {profileQuery.error && (
                     <Button size="sm" variant="outline" onClick={profileQuery.refresh}>
@@ -426,17 +433,64 @@ export function BotEditorDialog({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <Label>AI モデル</Label>
                 {selection ? (
-                  <ProviderModelPicker
-                    isComposerOwned={false}
-                    triggerAriaLabel="AI モデルを選ぶ"
-                    disabled={saving || !editable}
-                    activeInstanceId={selection.instanceId}
-                    model={selection.model}
-                    lockedProvider={null}
-                    instanceEntries={entries}
-                    modelOptionsByInstance={modelOptions}
-                    onInstanceModelChange={(instanceId, model) => setModel({ instanceId, model })}
-                  />
+                  <div className="flex min-w-0 flex-wrap items-center gap-1">
+                    <ProviderModelPicker
+                      isComposerOwned={false}
+                      triggerAriaLabel="AI モデルを選ぶ"
+                      disabled={saving || !editable}
+                      activeInstanceId={selection.instanceId}
+                      model={selection.model}
+                      lockedProvider={null}
+                      instanceEntries={entries}
+                      modelOptionsByInstance={modelOptions}
+                      onInstanceModelChange={(instanceId, nextModel) => {
+                        const target = entries.find((item) => item.instanceId === instanceId);
+                        if (!target) return;
+                        const caps = getProviderModelCapabilities(
+                          target.models,
+                          nextModel,
+                          target.driverKind,
+                          settings.planModeEnabled,
+                        );
+                        selectModel(
+                          chooseBotModel(
+                            selection,
+                            instanceId,
+                            nextModel,
+                            caps,
+                            modelDrafts.current,
+                          ),
+                        );
+                      }}
+                    />
+                    {activeEntry && (
+                      <TraitsPicker
+                        disabled={saving || !editable}
+                        provider={activeEntry.driverKind}
+                        instanceId={activeEntry.instanceId}
+                        models={activeEntry.models}
+                        model={selection.model}
+                        modelOptions={withImplicitFastModeDefault(
+                          getProviderModelCapabilities(
+                            activeEntry.models,
+                            selection.model,
+                            activeEntry.driverKind,
+                            settings.planModeEnabled,
+                          ),
+                          selection.options,
+                        )}
+                        planModeEnabled={settings.planModeEnabled}
+                        prompt=""
+                        onPromptChange={() => {}}
+                        allowPromptInjectedEffort={false}
+                        onModelOptionsChange={(options) =>
+                          selectModel(
+                            createModelSelection(selection.instanceId, selection.model, options),
+                          )
+                        }
+                      />
+                    )}
+                  </div>
                 ) : (
                   <span className="text-sm text-muted-foreground">
                     設定で AI を接続してください。
@@ -533,12 +587,17 @@ export function BotEditorDialog({
                       <p className="text-xs text-muted-foreground">
                         役割や記憶のファイルがあれば、そちらを使います。既存のファイルは上書きしません。
                       </p>
+                      <p className="text-sm">
+                        登録済みのプロジェクトを選ぶと、表示名と既定のモデルが Bot
+                        の設定に変わり、一覧の「Bots」に移ります。これまでの会話は Bot
+                        ホームの「すべてのチャット」から開けます。
+                      </p>
                     </>
                   )}
                 </div>
               ) : (
-                <div className="space-y-2 text-sm">
-                  <p>保存先</p>
+                <details className="space-y-2 text-sm">
+                  <summary className="cursor-pointer font-medium">保存先とスキル</summary>
                   <p className="wrap-anywhere text-muted-foreground">{bot.workspaceRoot}</p>
                   <p className="text-xs text-muted-foreground">
                     保存先を変えるには、いったん Bot
@@ -588,21 +647,41 @@ export function BotEditorDialog({
                       )}
                     </>
                   )}
-                </div>
+                </details>
               )}
             </fieldset>
           </form>
           {bot && canRemove && (
             <div className="space-y-2 border-t pt-3">
-              <p className="text-xs text-muted-foreground">{removeNote}</p>
               <Button
                 variant="destructive-outline"
                 size="sm"
                 disabled={saving || !connected}
-                onClick={detach}
+                onClick={() => setConfirmRemove(true)}
               >
                 Remove Bot
               </Button>
+              <AlertDialog open={confirmRemove} onOpenChange={setConfirmRemove}>
+                <AlertDialogPopup>
+                  <AlertDialogHeader>
+                    <AlertDialogTitle>
+                      「<span translate="no">{bot.name}</span>」を Bot から外しますか？
+                    </AlertDialogTitle>
+                    <AlertDialogDescription>
+                      {removeNote}
+                      {dirty && " 保存していない変更は破棄されます。"}
+                    </AlertDialogDescription>
+                  </AlertDialogHeader>
+                  <AlertDialogFooter>
+                    <Button variant="outline" onClick={() => setConfirmRemove(false)}>
+                      キャンセル
+                    </Button>
+                    <Button variant="destructive" disabled={saving || !connected} onClick={detach}>
+                      Bot から外す
+                    </Button>
+                  </AlertDialogFooter>
+                </AlertDialogPopup>
+              </AlertDialog>
             </div>
           )}
         </DialogPanel>

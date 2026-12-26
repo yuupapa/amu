@@ -11,7 +11,122 @@ import { Button } from "~/components/ui/button";
 import { requestConfirmDialog } from "~/confirmDialog";
 import { serverEnvironment } from "~/state/server";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { createSuggestionGuard, lookAroundStatus } from "./botLookAround";
 import { botScheduleDefaults } from "./botScheduleDefaults";
+
+const nextRunTime = new Intl.DateTimeFormat("ja-JP", {
+  month: "long",
+  day: "numeric",
+  weekday: "short",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+
+export function BotLookAround({
+  environmentId,
+  bot,
+  task,
+  refresh,
+}: {
+  environmentId: EnvironmentId;
+  bot: Bot;
+  task: ScheduledTask | undefined;
+  refresh: () => void;
+}) {
+  return (
+    <section className="space-y-2 text-sm">
+      <h2 className="text-base font-semibold">見回り</h2>
+      {!bot.lookAround.enabled ? (
+        <p className="text-muted-foreground">オフです。「Bot を編集」で見回りを始められます。</p>
+      ) : !task ? (
+        <div role="alert" className="flex flex-wrap items-center gap-2">
+          <p>見回りの予定を確認できませんでした。接続を確認し、再読み込みしてください。</p>
+          <Button size="sm" variant="outline" onClick={refresh}>
+            再読み込み
+          </Button>
+        </div>
+      ) : (
+        <LookAroundRun
+          key={task.id + ":" + task.runCount + ":" + task.lastRunStatus}
+          environmentId={environmentId}
+          task={task}
+          folderReady={bot.folderStatus === "ok"}
+        />
+      )}
+    </section>
+  );
+}
+
+function LookAroundRun({
+  environmentId,
+  task,
+  folderReady,
+}: {
+  environmentId: EnvironmentId;
+  task: ScheduledTask;
+  folderReady: boolean;
+}) {
+  const canRun = useAtomValue(serverEnvironment.runScheduledTaskNow.permissionAtom(environmentId));
+  const run = useAtomCommand(serverEnvironment.runScheduledTaskNow, { reportFailure: false });
+  const [submit] = useState(createSuggestionGuard);
+  const [pending, setPending] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const status = lookAroundStatus(task);
+  const enabled = canRun && folderReady && status.canRun && !pending;
+  function runNow() {
+    if (!enabled) return;
+    void submit(async () => {
+      setPending(true);
+      setFailed(false);
+      const result = await run({ environmentId, input: { id: task.id } });
+      if (result._tag === "Failure") {
+        setPending(false);
+        setFailed(true);
+        return false;
+      }
+      return true;
+    });
+  }
+  return (
+    <>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="space-y-1">
+          <p role="status">
+            {pending ? "開始を確認しています。少しお待ちください。" : status.status}
+            {status.nextRunAt && (
+              <>
+                {" "}
+                ・次回{" "}
+                <time dateTime={status.nextRunAt}>
+                  {nextRunTime.format(Date.parse(status.nextRunAt))}
+                </time>
+              </>
+            )}
+          </p>
+          <p className="text-xs text-muted-foreground">
+            {task.lastRunStatus === "running"
+              ? "見回り中です。報告が届いたら「提案」を確認してください。"
+              : !canRun
+                ? "実行するには接続先の操作権限を確認してください。"
+                : !folderReady
+                  ? "実行するにはフォルダの場所とアクセス権を確認してください。"
+                  : "見回りには AI の利用枠を使います。"}
+          </p>
+        </div>
+        <Button size="sm" variant="outline" disabled={!enabled} onClick={runNow}>
+          {pending || task.lastRunStatus === "running" ? "見回り中…" : "今すぐ実行"}
+        </Button>
+      </div>
+      {!pending && (failed || status.error) && (
+        <p role="alert" className="text-destructive">
+          {failed
+            ? "開始を確認できませんでした。接続と見回りの状態を確認し、もう一度実行してください。"
+            : status.error}
+        </p>
+      )}
+    </>
+  );
+}
 
 function describeSchedule(schedule: ScheduledTaskSchedule) {
   if (schedule.type === "webhook") return "Webhook を受けたとき";

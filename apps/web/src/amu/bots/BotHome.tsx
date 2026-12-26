@@ -2,24 +2,22 @@ import { useAtomValue } from "@effect/atom-react";
 import { useCanGoBack, useNavigate, useRouter } from "@tanstack/react-router";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { BotError, type Bot, type EnvironmentId } from "@t3tools/contracts";
-import * as Schema from "effect/Schema";
+import type { Bot, EnvironmentId } from "@t3tools/contracts";
 import { BotIcon, MessageCirclePlusIcon, SettingsIcon } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
 import { WorkspacePageHeader } from "../../components/WorkspacePageHeader";
 import { Button } from "../../components/ui/button";
-import { SidebarInset, SidebarTrigger } from "../../components/ui/sidebar";
+import { SidebarInset } from "../../components/ui/sidebar";
 import { isElectron } from "../../env";
 import { useProject } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { BotBoard } from "./BotBoard";
+import { BotBoard, BotChats } from "./BotBoard";
 import { BotEditorDialog } from "./BotEditorDialog";
 import { BotSuggestions } from "./BotSuggestions";
 import { useBotEnvironments } from "./BotsSection";
-
-const isBotError = Schema.is(BotError);
+import { botErrorMessage, botModelName } from "./botPresentation";
 
 export function BotHome({ environmentId, botId }: { environmentId: EnvironmentId; botId: string }) {
   const navigate = useNavigate();
@@ -33,6 +31,7 @@ export function BotHome({ environmentId, botId }: { environmentId: EnvironmentId
     live ?? (!destination || destination.loading || destination.failed ? lastBot : undefined);
   if (bot !== lastBot) setLastBot(bot);
   const [editing, setEditing] = useState<Bot | null>(null);
+  const [savedSettings, setSavedSettings] = useState(false);
   const leave = () => {
     if (canGoBack) router.history.back();
     else void navigate({ to: "/", replace: true });
@@ -47,6 +46,7 @@ export function BotHome({ environmentId, botId }: { environmentId: EnvironmentId
   if (create && destination?.canCreate && !started) setStarted(true);
   const saved = (item: Bot) => {
     setEditing(null);
+    setSavedSettings(!create);
     if (create)
       void navigate({
         to: "/bots/$environmentId/$botId",
@@ -57,7 +57,6 @@ export function BotHome({ environmentId, botId }: { environmentId: EnvironmentId
   return (
     <SidebarInset>
       <WorkspacePageHeader electron={isElectron}>
-        <SidebarTrigger />
         <span className="truncate text-sm font-medium">Bots</span>
       </WorkspacePageHeader>
       <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
@@ -68,10 +67,19 @@ export function BotHome({ environmentId, botId }: { environmentId: EnvironmentId
                 bot={bot}
                 environmentId={environmentId}
                 refresh={destination?.refresh}
+                sameName={Boolean(
+                  destination?.bots.some((other) => other.id !== bot.id && other.name === bot.name),
+                )}
                 onEdit={() => {
+                  setSavedSettings(false);
                   setEditing(bot);
                 }}
               />
+              {savedSettings && (
+                <p role="status" className="text-sm">
+                  Bot の設定を保存しました。
+                </p>
+              )}
               <BotBoard bot={bot} environmentId={environmentId} connected={Boolean(destination)} />
               <BotSuggestions
                 bot={bot}
@@ -120,14 +128,18 @@ function BotOverview({
   environmentId,
   onEdit,
   refresh,
+  sameName,
 }: {
   bot: Bot;
   environmentId: EnvironmentId;
   onEdit: () => void;
   refresh: (() => void) | undefined;
+  sameName: boolean;
 }) {
   const navigate = useNavigate();
   const project = useProject(scopeProjectRef(environmentId, bot.id));
+  const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
+  const provider = providers?.find((item) => item.instanceId === bot.modelSelection.instanceId);
   const canEdit = useAtomValue(serverEnvironment.updateBot.permissionAtom(environmentId));
   const canOpen = useAtomValue(serverEnvironment.openBotHome.permissionAtom(environmentId));
   const openHome = useAtomCommand(serverEnvironment.openBotHome, { reportFailure: false });
@@ -139,9 +151,10 @@ function BotOverview({
     if (result._tag === "Success") return { threadId: result.value };
     const cause = squashAtomCommandFailure(result);
     return {
-      error: isBotError(cause)
-        ? cause.message
-        : "チャットを開けませんでした。接続を確認して、もう一度お試しください。",
+      error: botErrorMessage(
+        cause,
+        "チャットを開けませんでした。接続を確認して、もう一度お試しください。",
+      ),
     };
   }, [environmentId, botId, openHome]);
   useEffect(() => {
@@ -186,8 +199,13 @@ function BotOverview({
               {bot.name}
             </h1>
             <p translate="no" className="truncate text-sm text-muted-foreground">
-              {bot.modelSelection.model}
+              {botModelName(bot.modelSelection.model, provider)}
             </p>
+            {sameName && (
+              <p translate="no" className="text-xs wrap-anywhere text-muted-foreground">
+                {bot.workspaceRoot}
+              </p>
+            )}
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -195,6 +213,7 @@ function BotOverview({
             <MessageCirclePlusIcon />
             Open home chat
           </Button>
+          <BotChats bot={bot} environmentId={environmentId} />
           <Button variant="outline" onClick={onEdit} disabled={!canEdit}>
             <SettingsIcon />
             Edit Bot
