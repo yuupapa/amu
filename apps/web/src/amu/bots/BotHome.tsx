@@ -14,6 +14,7 @@ import { isElectron } from "../../env";
 import { useProject } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { BotBoard } from "./BotBoard";
 import { BotEditorDialog } from "./BotEditorDialog";
 import { useBotEnvironments } from "./BotsSection";
 
@@ -25,7 +26,11 @@ export function BotHome({ environmentId, botId }: { environmentId: EnvironmentId
   const canGoBack = useCanGoBack();
   const environments = useBotEnvironments();
   const destination = environments.find((entry) => entry.environmentId === environmentId);
-  const bot = destination?.bots.find((item) => item.id === botId);
+  const [lastBot, setLastBot] = useState<Bot | undefined>();
+  const live = destination?.bots.find((item) => item.id === botId);
+  const bot =
+    live ?? (!destination || destination.loading || destination.failed ? lastBot : undefined);
+  if (bot !== lastBot) setLastBot(bot);
   const [editing, setEditing] = useState<Bot | null>(null);
   const leave = () => {
     if (canGoBack) router.history.back();
@@ -57,13 +62,16 @@ export function BotHome({ environmentId, botId }: { environmentId: EnvironmentId
       <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
         <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 pt-6 pb-16 sm:px-8">
           {bot ? (
-            <BotOverview
-              bot={bot}
-              environmentId={environmentId}
-              onEdit={() => {
-                setEditing(bot);
-              }}
-            />
+            <>
+              <BotOverview
+                bot={bot}
+                environmentId={environmentId}
+                onEdit={() => {
+                  setEditing(bot);
+                }}
+              />
+              <BotBoard bot={bot} environmentId={environmentId} connected={Boolean(destination)} />
+            </>
           ) : started ? null : (
             <div className="space-y-4">
               <p role="status">
@@ -190,9 +198,6 @@ function BotOverview({
           フォルダの場所と接続を確認して、もう一度開いてください。
         </p>
       )}
-      <p className="text-sm text-muted-foreground">
-        「ホームチャットを開く」から、この Bot に最初の仕事を頼めます。
-      </p>
     </>
   );
 }

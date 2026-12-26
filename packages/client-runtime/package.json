@@ -195,6 +195,10 @@
       "types": "./src/state/preview.ts",
       "default": "./src/state/preview.ts"
     },
+    "./state/botBoard": {
+      "types": "./src/state/botBoard.ts",
+      "default": "./src/state/botBoard.ts"
+    },
     "./state/bots": {
       "types": "./src/state/bots.ts",
       "default": "./src/state/bots.ts"

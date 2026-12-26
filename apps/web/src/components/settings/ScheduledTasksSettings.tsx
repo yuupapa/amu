@@ -768,14 +768,19 @@ function WebhookDeliveryMode({ environmentId }: { readonly environmentId: Enviro
   );
 }
 
-function ScheduledTaskEditorDialog({
+export function ScheduledTaskEditorDialog({
   initialEnvironmentId,
   task,
+  binding,
   onClose,
 }: {
   readonly initialEnvironmentId: EnvironmentId;
   readonly task: ScheduledTask | null;
-  readonly onClose: () => void;
+  readonly binding?: Pick<
+    DraftState,
+    "projectId" | "threadId" | "workspaceMode" | "runtimeMode" | "modelKey" | "baseModelSelection"
+  >;
+  readonly onClose: (discardingChanges?: boolean) => void;
 }) {
   const { scope, connectedEnvironments } = useSettingsScope();
   const [environmentId, setEnvironmentId] = useState(initialEnvironmentId);
@@ -812,8 +817,9 @@ function ScheduledTaskEditorDialog({
     [providers, settings],
   );
   const [draft, setDraft] = useState<DraftState>(() =>
-    task ? taskToDraft(task) : { ...EMPTY_DRAFT, projectId: projects[0]?.id ?? "" },
+    task ? taskToDraft(task) : { ...EMPTY_DRAFT, projectId: projects[0]?.id ?? "", ...binding },
   );
+  const initialDraft = useRef(draft);
   const [saving, setSaving] = useState(false);
   const submissionPending = useRef(false);
   const editingTaskMissing =
@@ -952,7 +958,7 @@ function ScheduledTaskEditorDialog({
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open && !saving) onClose();
+        if (!open && !saving) onClose(initialDraft.current !== draft);
       }}
     >
       <DialogPopup className="max-w-xl">
@@ -972,7 +978,7 @@ function ScheduledTaskEditorDialog({
             <Field label="Runs on" htmlFor="scheduled-task-environment">
               <Select
                 value={environmentId}
-                disabled={task !== null || saving}
+                disabled={task !== null || saving || Boolean(binding)}
                 onValueChange={(id) => {
                   const next = connectedEnvironments.find((entry) => entry.environmentId === id);
                   if (!next) return;
@@ -1037,6 +1043,7 @@ function ScheduledTaskEditorDialog({
               <Field label="Project" htmlFor="scheduled-task-project">
                 <Select
                   value={selectedProjectId}
+                  disabled={Boolean(binding)}
                   onValueChange={(projectId) =>
                     setDraft((current) => ({ ...current, projectId: projectId ?? "" }))
                   }
@@ -1059,6 +1066,7 @@ function ScheduledTaskEditorDialog({
               <Field label="Workspace" htmlFor="scheduled-task-workspace">
                 <Select
                   value={draft.workspaceMode}
+                  disabled={Boolean(binding && draft.threadId)}
                   onValueChange={(value) =>
                     setDraft((current) => ({ ...current, workspaceMode: value as WorkspaceMode }))
                   }
