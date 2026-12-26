@@ -348,7 +348,7 @@ export const japaneseUiText: Readonly<Record<string, string>> = {
   "Next themes": "次のテーマを表示",
   "Try on": "試着",
   "Trying on": "試着中",
-  "Use Basic": "解除して標準に戻す",
+  "Restore previous theme": "解除して元に戻す",
   Credits: "出典",
   "Changes in Amu": "Amuでの変更点",
   "Background image": "背景画像",

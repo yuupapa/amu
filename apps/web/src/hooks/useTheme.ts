@@ -38,6 +38,7 @@ type ThemeSnapshot = {
 type DesktopThemeBridge = Pick<DesktopBridge, "setTheme">;
 
 const STORAGE_KEY = "t3code:theme";
+const BEFORE_RECOMMENDATION_KEY = "t3code:theme-before-recommendation:v1";
 const MEDIA_QUERY = "(prefers-color-scheme: dark)";
 const DEFAULT_THEME_SNAPSHOT: ThemeSnapshot = {
   theme: "system",
@@ -353,17 +354,20 @@ export function cancelRecommendedThemePreview(): void {
 
 async function paintRecommendedTheme(item: NonNullable<ReturnType<typeof recommendedTheme>>) {
   const request = ++paintRequest;
+  const superseded = () =>
+    request !== paintRequest || document.documentElement.dataset.themeId === THEME_PREVIEW_ID;
   try {
     const bundle = await loadRecommendedTheme(item);
-    if (request !== paintRequest || document.documentElement.dataset.themeId === THEME_PREVIEW_ID)
-      return true;
+    if (superseded()) return true;
     applyThemePalette(item.id, item.appearance, bundle);
     document.documentElement.classList.toggle("dark", item.appearance === "dark");
     syncBrowserChromeTheme();
     return true;
   } catch {
-    // Never leave a previous theme on screen under a different name.
-    if (request !== paintRequest) return true;
+    if (superseded()) return true;
+    // A missing chunk only affects this paint. A later selection or reconnect
+    // can try again without replacing the saved theme or its other half.
+    lastAppliedTheme = null;
     applyThemePalette("system");
     syncBrowserChromeTheme();
     return false;
@@ -398,13 +402,13 @@ function applyTheme(
   const active = resolveThemeHalf(theme, themeHalves, resolvedTheme);
   const item = recommendedTheme(active);
   paintRequest++;
-  if (item && item.appearance === resolvedTheme) {
-    void paintRecommendedTheme(item).then((ok) => {
-      if (!ok && lastAppliedTheme === snapshot) recoverBasicTheme();
-    });
-  } else {
-    applyThemePalette(active, resolvedTheme);
+  // The editor is closing. Release only its old marker before starting the
+  // import, so an editor opened during the wait still wins.
+  if (!preservePreview && document.documentElement.dataset?.themeId === THEME_PREVIEW_ID) {
+    delete document.documentElement.dataset.themeId;
   }
+  const paint = item?.appearance === resolvedTheme ? paintRecommendedTheme(item) : undefined;
+  if (!paint) applyThemePalette(active, resolvedTheme);
   document.documentElement.classList.toggle("dark", resolvedTheme === "dark");
   lastAppliedTheme = snapshot;
   syncBrowserChromeTheme();
@@ -421,6 +425,7 @@ function applyTheme(
       document.documentElement.classList.remove("no-transitions");
     });
   }
+  return paint;
 }
 
 export async function syncDesktopThemePreference(
@@ -467,14 +472,17 @@ export function syncDesktopTheme(
   );
 }
 
-if (typeof document !== "undefined" && typeof window !== "undefined") {
+export const initialThemePaint = initializeTheme();
+
+function initializeTheme() {
+  if (typeof document === "undefined" || typeof window === "undefined") return;
   let failed = false;
   const initial = readSnapshot({
     onReadFailure: () => {
       failed = true;
     },
   });
-  applyTheme(initial);
+  const paint = applyTheme(initial);
   // Missing preferences are valid. Only retry a failed startup read, once.
   if (failed && typeof requestAnimationFrame === "function") {
     requestAnimationFrame(() => {
@@ -485,6 +493,7 @@ if (typeof document !== "undefined" && typeof window !== "undefined") {
       emitChange();
     });
   }
+  return paint;
 }
 
 function getSnapshot(): ThemeSnapshot {
@@ -534,6 +543,13 @@ function handleSystemAppearanceChange() {
   emitChange();
 }
 
+function retryFailedRecommendation() {
+  if (lastAppliedTheme || previewId !== null || !recommendedTheme(getSnapshot().theme))
+    return false;
+  applyTheme(getSnapshot());
+  return true;
+}
+
 function handleStorageChange(e: StorageEvent) {
   if (e.key === STORAGE_KEY || e.key === null) resetPreview();
   if (
@@ -562,9 +578,11 @@ function subscribe(listener: () => void): () => void {
     const mq = typeof window.matchMedia === "function" ? window.matchMedia(MEDIA_QUERY) : null;
     mq?.addEventListener("change", handleSystemAppearanceChange);
     window.addEventListener("storage", handleStorageChange);
+    window.addEventListener("online", retryFailedRecommendation);
     removeWindowListeners = () => {
       mq?.removeEventListener("change", handleSystemAppearanceChange);
       window.removeEventListener("storage", handleStorageChange);
+      window.removeEventListener("online", retryFailedRecommendation);
     };
     // Changes made while nothing listened (e.g. since first paint) fired no event.
     const previous = lastSnapshot;
@@ -587,27 +605,90 @@ export function getThemeSnapshot(): ThemeSnapshot {
   return getSnapshot();
 }
 
+const PreviousSelection = Schema.Struct({
+  theme: ThemePreference,
+  appearanceMode: Schema.Literals(["light", "dark", "system"]),
+  halves: Schema.Struct({
+    light: Schema.optionalKey(Schema.String),
+    dark: Schema.optionalKey(Schema.String),
+  }),
+});
+const isPreviousSelection = Schema.is(PreviousSelection);
+
+function readPreviousSelection() {
+  try {
+    const value: unknown = JSON.parse(
+      window.localStorage.getItem(BEFORE_RECOMMENDATION_KEY) ?? "null",
+    );
+    if (
+      !isPreviousSelection(value) ||
+      recommendedTheme(value.theme) ||
+      !isKnownThemePreference(value.theme)
+    )
+      return null;
+    // A deleted half must not silently turn a saved pair into another mix.
+    const halves = parseThemeHalves(JSON.stringify(value.halves));
+    if (halves?.light !== value.halves.light || halves?.dark !== value.halves.dark) return null;
+    return { ...value, halves };
+  } catch {
+    return null;
+  }
+}
+
+export function removeRecommendedTheme(): boolean {
+  if (typeof window === "undefined" || !recommendedTheme(getStored())) return false;
+  const previous = readPreviousSelection();
+  return previous ? saveTheme(previous.theme, previous) : recoverBasicTheme();
+}
+
+function setStoredValue(key: string, value: string | null) {
+  if (value === null) window.localStorage.removeItem(key);
+  else window.localStorage.setItem(key, value);
+}
+
 export function setTheme(next: Theme): boolean {
+  // Retrying the failed selection must not replace its mode or the other half.
+  if (next === lastSnapshot?.theme && retryFailedRecommendation()) return true;
+  return saveTheme(next);
+}
+
+function saveTheme(
+  next: Theme,
+  restore?: { appearanceMode: ThemePreferenceMode; halves: ThemeHalves | null },
+): boolean {
   if (typeof window === "undefined") return false;
   try {
-    // Save the current mode first; inferring it from the new theme can switch dark to light.
     const selected = recommendedTheme(next);
-    const priorMode = readAppearanceModePreference(getStored());
-    writeAppearanceModePreference(selected?.appearance ?? priorMode);
-    // A whole theme replaces the mix; retain it to restore on a failed preference write.
+    const prior = getStored();
+    const priorMode = readAppearanceModePreference(prior);
     const previousHalvesRaw = window.localStorage.getItem(THEME_HALVES_STORAGE_KEY);
-    window.localStorage.removeItem(THEME_HALVES_STORAGE_KEY);
+    const previousBackup = window.localStorage.getItem(BEFORE_RECOMMENDATION_KEY);
+    const previousMode = window.localStorage.getItem(THEME_APPEARANCE_MODE_STORAGE_KEY);
     try {
+      // Keep the first restore point through a run of recommendations.
+      if (!selected) window.localStorage.removeItem(BEFORE_RECOMMENDATION_KEY);
+      else if (!recommendedTheme(prior)) {
+        const backup: typeof PreviousSelection.Type = {
+          theme: prior,
+          appearanceMode: priorMode,
+          halves: readStoredThemeHalvesRaw(),
+        };
+        window.localStorage.setItem(BEFORE_RECOMMENDATION_KEY, JSON.stringify(backup));
+      }
+      writeAppearanceModePreference(restore?.appearanceMode ?? selected?.appearance ?? priorMode);
+      setStoredValue(
+        THEME_HALVES_STORAGE_KEY,
+        restore?.halves ? JSON.stringify(restore.halves) : null,
+      );
       writeThemePreference(next);
     } catch (cause) {
-      if (selected && selected.appearance !== priorMode) {
+      for (const [key, value] of [
+        [BEFORE_RECOMMENDATION_KEY, previousBackup],
+        [THEME_APPEARANCE_MODE_STORAGE_KEY, previousMode],
+        [THEME_HALVES_STORAGE_KEY, previousHalvesRaw],
+      ] as const) {
         try {
-          writeAppearanceModePreference(priorMode);
-        } catch {}
-      }
-      if (previousHalvesRaw !== null) {
-        try {
-          window.localStorage.setItem(THEME_HALVES_STORAGE_KEY, previousHalvesRaw);
+          setStoredValue(key, value);
         } catch {}
       }
       throw cause;
@@ -642,6 +723,7 @@ export function setAppearanceMode(nextAppearanceMode: ThemePreferenceMode): bool
   if (typeof window === "undefined") return false;
   try {
     writeAppearanceModePreference(nextAppearanceMode);
+    window.localStorage.removeItem(BEFORE_RECOMMENDATION_KEY);
   } catch (cause) {
     const error = isThemeStorageError(cause)
       ? cause
@@ -675,6 +757,7 @@ function setThemeHalf(appearance: ThemeAppearance, themeId: string | null): bool
     } else {
       window.localStorage.setItem(THEME_HALVES_STORAGE_KEY, JSON.stringify(next));
     }
+    window.localStorage.removeItem(BEFORE_RECOMMENDATION_KEY);
   } catch (cause) {
     const error = new ThemeStorageError({
       operation: "write",
@@ -698,6 +781,7 @@ function clearThemeHalves(): boolean {
   if (typeof window === "undefined") return false;
   try {
     window.localStorage.removeItem(THEME_HALVES_STORAGE_KEY);
+    window.localStorage.removeItem(BEFORE_RECOMMENDATION_KEY);
   } catch (cause) {
     const error = new ThemeStorageError({
       operation: "write",

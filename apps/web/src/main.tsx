@@ -17,6 +17,7 @@ import {
 import { AppRoot } from "./AppRoot";
 import { clearChunkReloadGuard, reloadOnceForChunkLoadError } from "./lib/chunkReloadGuard";
 import { restoreScreenAfterRestart } from "./amu/restartReturn";
+import { initialThemePaint } from "./hooks/useTheme";
 import { installThemeRecovery } from "./themeRecovery";
 import { watchThemeMotion } from "./themeMotion";
 import { refreshThemeMotion } from "./themeCss";
@@ -86,7 +87,11 @@ export const startup = Promise.all([
     // paint when a reload is on its way, and only re-arm the guard after a boot
     // that fetched every chunk it asked for.
     if (reloadScheduled) return;
-    if (!chunkLoadFailed) clearChunkReloadGuard();
+    // A saved theme can fail after router.load(). Keep the one-reload guard
+    // armed until its imports settle, without delaying the first render.
+    void Promise.resolve(initialThemePaint).then((ok) => {
+      if (ok !== false && !chunkLoadFailed) clearChunkReloadGuard();
+    });
     // Amu: show the app in Japanese (see amu/domTranslation.ts).
     if (uiLanguage === "ja") {
       document.documentElement.lang = "ja";

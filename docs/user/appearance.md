@@ -34,7 +34,11 @@ of the selected theme.
 Open **Settings → Appearance → Recommended** for ten light and ten dark themes.
 On web and desktop, search Settings by theme name or author. Choose **Try on** to see a
 theme without saving it. **Cancel** or leave Appearance to restore your previous selection.
-**Apply** selects the theme and its light or dark mode. Choose **Use Basic** to remove it.
+**Apply** selects the theme and its light or dark mode. **Restore previous theme** returns
+to the theme, mode and light/dark pair you used before the first recommendation, even after
+a restart. Choosing a regular theme, changing either half or changing the mode clears that saved choice.
+If it is unavailable, you return to Basic. **Restore Basic theme** and the recovery shortcut
+always reset both selections to Basic.
 You can also apply a recommendation from **Change theme** in the command palette.
 
 Only the selection is saved. The original stays in the app, separate from your custom themes.
@@ -45,8 +49,9 @@ to every recommendation.
 
 The app loads a theme when you try or use it. **Frutiger Horizon** includes a wallpaper.
 Desktop can use it offline. Local and remote web sessions use the files supplied with their
-web client, so an uncached file needs access to that client’s host. If the wallpaper alone
-is unavailable, the colors and gradients remain. Connecting from app.t3.codes to an Amu
+web client, so an uncached file needs access to that client’s host. If a theme fails to load,
+Basic appears temporarily. Reload the page after reconnecting if your selection hasn't returned.
+If the wallpaper alone is unavailable, the colors and gradients remain. Connecting from app.t3.codes to an Amu
 server does not add these themes to that client.
 
 On mobile, tap a recommendation to preview its colors, then cancel or apply it to the

@@ -6,7 +6,11 @@ import { applyThemeCss } from "../themeCss";
 import { installThemeRecovery } from "../themeRecovery";
 import { setStopMotion } from "../themeMotion";
 import {
+  applyThemeColorPreview,
   applyThemePalette,
+  getStandardThemeColors,
+  themeColorToHex,
+  THEME_PREVIEW_ID,
   CUSTOM_THEMES_STORAGE_KEY,
   THEME_HALVES_STORAGE_KEY,
   invalidateCustomThemes,
@@ -18,6 +22,7 @@ import {
   readThemePreference,
   recoverBasicTheme,
   refreshTheme,
+  setAppearanceMode,
   setTheme,
 } from "../hooks/useTheme";
 import { loadRecommendedTheme } from "./load";
@@ -96,6 +101,106 @@ it.each(RECOMMENDED_THEMES)(
   },
 );
 
+const canvas = () => root.style.getPropertyValue("--app-theme-canvas");
+const draft = () =>
+  applyThemeColorPreview({ ...getStandardThemeColors("dark"), canvas: "#123456" }, "dark");
+
+it.each([false, true])(
+  "releases the draft when closing the editor (palette switch: %s)",
+  async (switchInEditor) => {
+    const item = RECOMMENDED_THEMES[0];
+    setTheme(switchInEditor ? "ocean" : item.id);
+    await vi.dynamicImportSettled();
+    draft();
+    if (switchInEditor) setTheme(item.id);
+    refreshTheme({ preservePreview: true });
+    await vi.dynamicImportSettled();
+    expect(root.dataset.themeId).toBe(THEME_PREVIEW_ID);
+    expect(canvas()).toBe("#123456");
+    expect(localStorage.getItem(storageKey)).toBe(item.id);
+
+    refreshTheme();
+    await vi.dynamicImportSettled();
+    expect(root.dataset.themeId).toBe(item.slug);
+    expect(themeColorToHex(canvas())).toBe(item.canvas);
+    expect(root.classList.contains("dark")).toBe(false);
+    setTheme("ocean");
+    expect(root.dataset.themeId).toBe("ocean");
+    expect(themeColorToHex(canvas())).not.toBe(item.canvas);
+    expect(localStorage.getItem(storageKey)).toBe("ocean");
+  },
+);
+
+it.each(["resolve", "reject"])(
+  "protects a reopened editor when a late import ends in %s",
+  async (result) => {
+    const assets = await import("./assets");
+    const file = await assets.readTheme(RECOMMENDED_THEMES[0].slug);
+    using read = vi.spyOn(assets, "readTheme").mockImplementationOnce(async () => {
+      draft();
+      if (result === "reject") throw new Error("offline");
+      return file;
+    });
+    setTheme(RECOMMENDED_THEMES[0].id);
+    await vi.dynamicImportSettled();
+    expect(read).toHaveBeenCalledOnce();
+    expect(root.dataset.themeId).toBe(THEME_PREVIEW_ID);
+    expect(canvas()).toBe("#123456");
+    refreshTheme();
+    await vi.dynamicImportSettled();
+    expect(root.dataset.appliedRecommendation).toBe(RECOMMENDED_THEMES[0].id);
+  },
+);
+
+it.each(["refresh", "reselect"])(
+  "falls back on screen only and retains the mix on %s",
+  async (retry) => {
+    const item = RECOMMENDED_THEMES[0];
+    const assets = await import("./assets");
+    using read = vi.spyOn(assets, "readTheme").mockRejectedValueOnce(new Error("offline"));
+    setTheme("ocean");
+    localStorage.setItem(storageKey, item.id);
+    localStorage.setItem("t3code:theme-appearance-mode", "system");
+    localStorage.setItem(THEME_HALVES_STORAGE_KEY, JSON.stringify({ dark: "amu-cyber" }));
+    const saved = { ...localStorage };
+    refreshTheme();
+    await vi.dynamicImportSettled();
+    expect(read).toHaveBeenCalledOnce();
+    expect(root.dataset.themeId).toBeUndefined();
+    expect(canvas()).toBe("");
+    expect(css()).toBe("");
+    expect({ ...localStorage }).toEqual(saved);
+    expect(getThemeSnapshot().themeHalves).toEqual({ dark: "amu-cyber" });
+    if (retry === "reselect") setTheme(item.id);
+    else refreshTheme({ preservePreview: true });
+    await vi.dynamicImportSettled();
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(root.dataset.themeId).toBe(item.slug);
+    expect(themeColorToHex(canvas())).toBe(item.canvas);
+    expect({ ...localStorage }).toEqual(saved);
+  },
+);
+
+it("retries the same selection after failure and ignores an obsolete import", async () => {
+  const assets = await import("./assets");
+  const item = RECOMMENDED_THEMES[0];
+  using read = vi.spyOn(assets, "readTheme").mockRejectedValueOnce(new Error("offline"));
+  setTheme(item.id);
+  await vi.dynamicImportSettled();
+  expect(canvas()).toBe("");
+  expect(localStorage.getItem(storageKey)).toBe(item.id);
+  setTheme(item.id);
+  await vi.dynamicImportSettled();
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(themeColorToHex(canvas())).toBe(item.canvas);
+  setTheme(RECOMMENDED_THEMES[1].id);
+  setTheme("ocean");
+  setAppearanceMode("light");
+  await vi.dynamicImportSettled();
+  expect(root.dataset.themeId).toBe("ocean");
+  expect(localStorage.getItem(storageKey)).toBe("ocean");
+});
+
 it("restores a mix, discards a pending preview, and lets the recovery key win a late import", async () => {
   localStorage.setItem(
     THEME_HALVES_STORAGE_KEY,
@@ -147,6 +252,28 @@ it("keeps the original colors and CSS if the wallpaper is unavailable", async ()
   expect(root.dataset.themeId).toBe("frutiger-horizon");
   expect(wallpaper()).toBe("");
   expect(css()).toContain("gradient");
+});
+
+it("restores both halves and automatic mode after a fresh boot", async () => {
+  setAppearanceMode("system");
+  const halves = { light: "amu-simple", dark: "amu-cyber" };
+  localStorage.setItem(THEME_HALVES_STORAGE_KEY, JSON.stringify(halves));
+  refreshTheme();
+  setTheme(RECOMMENDED_THEMES[0].id);
+  setTheme("amu-recommended:afterglow");
+  await vi.dynamicImportSettled();
+  vi.resetModules();
+  const fresh = await import("../hooks/useTheme");
+  await fresh.initialThemePaint;
+  expect(root.dataset.themeId).toBe("afterglow");
+  expect(fresh.removeRecommendedTheme()).toBe(true);
+  expect(fresh.getThemeSnapshot()).toMatchObject({
+    theme: "system",
+    appearanceMode: "system",
+    themeHalves: halves,
+  });
+  expect(root.dataset.themeId).toBe("amu-simple");
+  expect(JSON.parse(localStorage.getItem(THEME_HALVES_STORAGE_KEY)!)).toEqual(halves);
 });
 
 it.each(RECOMMENDED_THEMES)("restores $slug on fresh startup", async (item) => {

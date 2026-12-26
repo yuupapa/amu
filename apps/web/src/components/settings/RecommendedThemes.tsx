@@ -4,11 +4,11 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   cancelRecommendedThemePreview,
   previewRecommendedTheme,
+  removeRecommendedTheme,
   useRecommendedThemePreviewId,
 } from "../../hooks/useTheme";
 import { cn } from "../../lib/utils";
 import { recommendedTheme, type ThemeAppearance } from "../../themePalette";
-import { restoreBasicTheme } from "../../themeRecovery";
 import { Button } from "../ui/button";
 import { Dialog, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -310,10 +310,10 @@ export function RecommendedThemes({
                       data-theme-action="remove"
                       disabled={editing}
                       onClick={() => {
-                        if (!restoreBasicTheme()) onSaveError();
+                        if (!removeRecommendedTheme()) onSaveError();
                       }}
                     >
-                      Use Basic
+                      Restore previous theme
                     </Button>
                   </>
                 ) : (

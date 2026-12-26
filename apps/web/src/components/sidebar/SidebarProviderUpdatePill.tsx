@@ -6,6 +6,7 @@ import { CircleCheckIcon, DownloadIcon, TriangleAlertIcon, XIcon } from "lucide-
 import { useCallback, useEffect, useState, type CSSProperties } from "react";
 
 import { primaryServerProvidersAtom } from "../../state/server";
+import { useReducedMotion } from "../../themeMotion";
 import {
   getProviderUpdateSidebarPillView,
   type ProviderUpdateSidebarPillView,
@@ -42,6 +43,7 @@ function latestProviderCheckedAt(
 export function SidebarProviderUpdatePill() {
   const navigate = useNavigate();
   const providers = useAtomValue(primaryServerProvidersAtom);
+  const reducedMotion = useReducedMotion();
   const [dismissedKeys, setDismissedKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [renderedView, setRenderedView] = useState<ProviderUpdateSidebarPillView | null>(null);
   const [pendingView, setPendingView] = useState<ProviderUpdateSidebarPillView | null>(null);
@@ -85,8 +87,21 @@ export function SidebarProviderUpdatePill() {
     [exitingKey],
   );
 
+  const finishExit = useCallback(() => {
+    if (exitingKey === null || exitingKey !== viewKey) return;
+    if (dismissAfterExitKey === exitingKey) {
+      setDismissedKeys((previous) => new Set(previous).add(exitingKey));
+    }
+    setRenderedView(pendingView);
+    setPendingView(null);
+    setExitingKey(null);
+    setDismissAfterExitKey(null);
+  }, [dismissAfterExitKey, exitingKey, pendingView, viewKey]);
+
   useEffect(() => {
     if (exitingKey !== null) {
+      // Disabling transitions mid-exit also suppresses transitionend.
+      if (reducedMotion) finishExit();
       return;
     }
     if (!renderedView) {
@@ -103,7 +118,7 @@ export function SidebarProviderUpdatePill() {
       startExit(renderedView.key, view);
       return;
     }
-  }, [exitingKey, renderedView, startExit, view]);
+  }, [exitingKey, finishExit, reducedMotion, renderedView, startExit, view]);
 
   useEffect(() => {
     if (!dismissAfterVisibleMs || !viewKey) {
@@ -133,19 +148,7 @@ export function SidebarProviderUpdatePill() {
           : "translate-y-0 opacity-100"
       }`}
       onTransitionEnd={(event) => {
-        if (event.target !== event.currentTarget) {
-          return;
-        }
-        if (!displayedView || exitingKey !== displayedView.key) {
-          return;
-        }
-        if (dismissAfterExitKey === displayedView.key) {
-          setDismissedKeys((previous) => new Set(previous).add(displayedView.key));
-        }
-        setRenderedView(pendingView);
-        setPendingView(null);
-        setExitingKey(null);
-        setDismissAfterExitKey(null);
+        if (event.target === event.currentTarget) finishExit();
       }}
     >
       {showDismissProgress ? (
