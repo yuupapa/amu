@@ -51,6 +51,7 @@ import { useEnvironmentQuery } from "~/state/query";
 import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "~/state/server";
 import { shellEnvironment } from "~/state/shell";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { lookAroundChange } from "./botLookAround";
 import { rebaseProfileDraft, type ProfileDraft } from "./botProfileDraft";
 
 const permissions: Record<RuntimeMode, string> = {
@@ -68,7 +69,7 @@ const confirmDiscard = async (message: string) =>
 
 export function BotEditorDialog({
   environmentId,
-  bot,
+  bot: initialBot,
   onClose,
   onSaved,
   onRemoved,
@@ -79,6 +80,8 @@ export function BotEditorDialog({
   onSaved: (bot: Bot) => void;
   onRemoved: () => void;
 }) {
+  // Keep each successful step as the baseline if a later part of the save fails.
+  const [bot, setBot] = useState(initialBot);
   const environment = useEnvironment(environmentId);
   const connected = environment?.connection.phase === "connected";
   const remote = useRemoteOpenResolution(environmentId);
@@ -92,11 +95,17 @@ export function BotEditorDialog({
   const canUpdate = useAtomValue(serverEnvironment.updateBot.permissionAtom(environmentId));
   const canWrite = useAtomValue(serverEnvironment.writeBotProfile.permissionAtom(environmentId));
   const canRemove = useAtomValue(serverEnvironment.removeBot.permissionAtom(environmentId));
+  const canSetLookAround = useAtomValue(
+    serverEnvironment.setBotLookAround.permissionAtom(environmentId),
+  );
   const editable = bot ? canUpdate && canWrite : canCreate;
   const create = useAtomCommand(serverEnvironment.createBot, { reportFailure: false });
   const update = useAtomCommand(serverEnvironment.updateBot, { reportFailure: false });
   const write = useAtomCommand(serverEnvironment.writeBotProfile, { reportFailure: false });
   const remove = useAtomCommand(serverEnvironment.removeBot, { reportFailure: false });
+  const saveLookAround = useAtomCommand(serverEnvironment.setBotLookAround, {
+    reportFailure: false,
+  });
   const profileQuery = useEnvironmentQuery(
     bot && connected && bot.folderStatus === "ok"
       ? serverEnvironment.botProfile({ environmentId, input: { botId: bot.id } })
@@ -109,6 +118,7 @@ export function BotEditorDialog({
   const [draft, setDraft] = useState<ProfileDraft | null>(null);
   const [model, setModel] = useState<ModelSelection | null>(null);
   const [mode, setMode] = useState<RuntimeMode>(bot?.runtimeMode ?? "approval-required");
+  const [lookAround, setLookAround] = useState(bot?.lookAround.enabled ?? false);
   const [adopt, setAdopt] = useState(false);
   const [path, setPath] = useState("");
   const [error, setError] = useState("");
@@ -139,7 +149,23 @@ export function BotEditorDialog({
   const conflict = changedText && profile && text.base.revision !== profile.revision;
   const changedName = name.trim() !== (bot?.name ?? "");
   const changedMode = mode !== (bot?.runtimeMode ?? "approval-required");
-  const dirty = Boolean(changedName || changedMode || model || changedText || newSoul || path);
+  const lookAroundSettings = {
+    wasEnabled: bot?.lookAround.enabled ?? false,
+    enabled: lookAround,
+    changedModel: Boolean(model),
+    driver: entries.find((entry) => entry.instanceId === selection?.instanceId)?.driverKind,
+    folderStatus: bot?.folderStatus ?? "ok",
+    canEdit: canSetLookAround,
+  };
+  const change = lookAroundChange(lookAroundSettings);
+  const availability = lookAroundChange({
+    ...lookAroundSettings,
+    wasEnabled: false,
+    enabled: true,
+  });
+  const dirty = Boolean(
+    changedName || changedMode || model || changedText || newSoul || path || change !== "unchanged",
+  );
   const skillsPath = bot && bot.workspaceRoot + "/.agents/skills";
 
   async function canClose() {
@@ -162,14 +188,15 @@ export function BotEditorDialog({
     enableBeforeUnload: () => !finished.current && (dirty || pending.current),
   });
 
-  function failed(cause: unknown) {
+  function failed(cause: unknown, hint?: string) {
     pending.current = false;
     setSaving(false);
     if (isBotError(cause) && cause.reason === "conflict") profileQuery.refresh();
     setError(
-      isBotError(cause)
-        ? cause.message
-        : "操作を完了できませんでした。接続を確認して、もう一度お試しください。",
+      hint ??
+        (isBotError(cause)
+          ? cause.message
+          : "操作を完了できませんでした。接続を確認して、もう一度お試しください。"),
     );
   }
 
@@ -178,6 +205,12 @@ export function BotEditorDialog({
     if (!name.trim()) return setError("Bot の名前を入力してください。");
     if (!selection) return setError("設定で AI を接続し、モデルを選んでください。");
     if (adopt && !path.trim()) return setError("既存フォルダの場所を入力してください。");
+    if (change === "unsupported")
+      return setError("見回りをオフにするか、Codex または Claude を選んでください。");
+    if (change === "missing")
+      return setError("見回りを始めるには、Bot のフォルダの場所を確認してください。");
+    if (change === "forbidden")
+      return setError("見回りの設定を変更できません。接続先の操作権限を確認してください。");
     pending.current = true;
     setSaving(true);
     setError("");
@@ -213,6 +246,20 @@ export function BotEditorDialog({
         setDraft({ base: result.value, soul, memory });
         profileQuery.refresh();
       }
+      // Stop before switching to an unsupported model. Start only after the new model is saved.
+      if (change === "disable") {
+        const result = await saveLookAround({
+          environmentId,
+          input: { botId: bot.id, enabled: false },
+        });
+        if (result._tag === "Failure")
+          return failed(
+            squashAtomCommandFailure(result),
+            "見回りの停止を確認できませんでした。接続を確認し、もう一度保存してください。",
+          );
+        saved = result.value;
+        setBot(saved);
+      }
       if (changedName || model || changedMode) {
         const result = await update({
           environmentId,
@@ -224,6 +271,20 @@ export function BotEditorDialog({
           },
         });
         if (result._tag === "Failure") return failed(squashAtomCommandFailure(result));
+        saved = result.value;
+        setBot(saved);
+        setModel(null);
+      }
+      if (change === "enable") {
+        const result = await saveLookAround({
+          environmentId,
+          input: { botId: bot.id, enabled: true },
+        });
+        if (result._tag === "Failure")
+          return failed(
+            squashAtomCommandFailure(result),
+            "見回りの開始を確認できませんでした。モデルと接続を確認し、もう一度保存してください。",
+          );
         saved = result.value;
       }
     }
@@ -288,11 +349,13 @@ export function BotEditorDialog({
               </div>
               {bot && !text ? (
                 <div className="space-y-2 text-sm text-muted-foreground">
-                  {bot.folderStatus === "missing"
-                    ? "フォルダが見つかりません。接続先や保存場所を確認してください。"
-                    : profileQuery.error
-                      ? "役割と記憶を読み込めませんでした。フォルダの場所や権限を確認してください。"
-                      : "役割と記憶を読み込んでいます。"}
+                  {bot.folderStatus === "unreadable"
+                    ? "フォルダを読み取れません。アクセス権を確認してください。"
+                    : bot.folderStatus === "missing"
+                      ? "フォルダが見つかりません。接続先や保存場所を確認してください。"
+                      : profileQuery.error
+                        ? "役割と記憶を読み込めませんでした。フォルダの場所や権限を確認してください。"
+                        : "役割と記憶を読み込んでいます。少しお待ちください。"}
                   {profileQuery.error && (
                     <Button size="sm" variant="outline" onClick={profileQuery.refresh}>
                       再読み込み
@@ -400,6 +463,39 @@ export function BotEditorDialog({
                   </SelectPopup>
                 </Select>
               </div>
+              {bot && (
+                <div className="space-y-1.5">
+                  <Label>
+                    <Switch
+                      checked={lookAround}
+                      onCheckedChange={setLookAround}
+                      disabled={
+                        saving || !canSetLookAround || (!lookAround && availability !== "enable")
+                      }
+                      aria-describedby="bot-look-around-info"
+                    />
+                    見回り
+                  </Label>
+                  <div
+                    id="bot-look-around-info"
+                    className="space-y-1 text-xs text-muted-foreground"
+                  >
+                    <p>
+                      初期設定では平日の午前9時に次の仕事を探します。「頼む」を押すまで、提案した仕事は始めません。
+                    </p>
+                    <p>見回りは Mac と Amu の起動中だけ動き、AI の利用枠を使います。</p>
+                    <p>
+                      {availability === "forbidden"
+                        ? "設定を変更するには、接続先の操作権限を確認してください。"
+                        : availability === "missing"
+                          ? "見回りを始めるには、Bot のフォルダの場所を確認してください。"
+                          : availability === "unsupported"
+                            ? "見回りを使うには Codex または Claude を選んでください。"
+                            : "Codex と Claude で使えます。"}
+                    </p>
+                  </div>
+                </div>
+              )}
               {!bot ? (
                 <div className="space-y-2">
                   <Label>

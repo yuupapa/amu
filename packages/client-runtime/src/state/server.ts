@@ -980,6 +980,11 @@ export function createServerEnvironmentAtoms<R, E>(
     scheduler: configScheduler,
     concurrency: configConcurrency,
   });
+  const botsLive = createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+    label: "environment-data:server:bots:live",
+    tag: WS_METHODS.botsSubscribe,
+    idleTtlMs: 0,
+  });
 
   return {
     configValueAtom,
@@ -1099,11 +1104,7 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:scheduled-task:webhook-delivery",
       tag: WS_METHODS.scheduledTasksGetWebhookDelivery,
     }),
-    botsLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
-      label: "environment-data:server:bots:live",
-      tag: WS_METHODS.botsSubscribe,
-      idleTtlMs: 0,
-    }),
+    botsLive,
     botProfile: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:bots:profile",
       tag: WS_METHODS.botsReadProfile,
@@ -1136,6 +1137,32 @@ export function createServerEnvironmentAtoms<R, E>(
     removeBot: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:bots:remove",
       tag: WS_METHODS.botsRemove,
+    }),
+    setBotLookAround: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bots:set-look-around",
+      tag: WS_METHODS.botsSetLookAround,
+    }),
+    botSuggestions: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:bots:suggestions",
+      tag: WS_METHODS.botsSuggestions,
+      idleTtlMs: 0,
+      refreshTrigger: ({ environmentId }) => botsLive({ environmentId, input: {} }),
+    }),
+    acceptBotSuggestion: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bots:accept-suggestion",
+      tag: WS_METHODS.botsAcceptSuggestion,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => environmentId + ":" + input.id,
+      },
+    }),
+    dismissBotSuggestion: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bots:dismiss-suggestion",
+      tag: WS_METHODS.botsDismissSuggestion,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => environmentId + ":" + input.id,
+      },
     }),
     /** Live worker routing notebook: snapshot on subscribe, then after every change. */
     routingLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {

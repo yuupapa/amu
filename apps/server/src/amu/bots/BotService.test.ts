@@ -1,7 +1,13 @@
 import { assert, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { CommandId, ProviderInstanceId } from "@t3tools/contracts";
+import {
+  CommandId,
+  EnvironmentId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+} from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -9,6 +15,9 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as ServerConfig from "../../config.ts";
 import * as GitWorkflow from "../../git/GitWorkflowService.ts";
+import * as OrchestratorMcp from "../../mcp/OrchestratorMcpService.ts";
+import { CodexProviderCapabilitiesV2 } from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Receipts from "../../orchestration-v2/CommandReceiptStore.ts";
 import * as Registry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as Runtime from "../../orchestration-v2/runtimeLayer.ts";
@@ -23,6 +32,9 @@ import * as Projects from "../../project/ProjectService.ts";
 import * as Setup from "../../project/ProjectSetupScriptRunner.ts";
 import * as Tracker from "../../project/WorktreeSetupTracker.ts";
 import * as Providers from "../../provider/testUtils/providerRegistryMock.ts";
+import * as Schedules from "../../scheduledTasks/ScheduledTaskService.ts";
+import * as Scheduler from "../../scheduling/Scheduler.ts";
+import * as Secrets from "../../secrets/SecretRequests.ts";
 import * as Settings from "../../serverSettings.ts";
 import * as Terminals from "../../terminal/Manager.ts";
 import * as Text from "../../textGeneration/TextGeneration.ts";
@@ -30,9 +42,18 @@ import * as Paths from "../../workspace/WorkspacePaths.ts";
 import * as Bots from "./BotService.ts";
 
 const database = Sqlite.layerMemory;
+const registry = Registry.layerFromAdapters(
+  ["codex", "claudeAgent", "other"].map((driver): ProviderAdapter.ProviderAdapterV2["Service"] => ({
+    instanceId: ProviderInstanceId.make(driver),
+    driver: ProviderDriverKind.make(driver),
+    getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+    planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
+    openSession: () => Effect.die("No real provider in tests"),
+  })),
+);
 const threads = Threads.layer.pipe(
   Layer.provide(
-    Harness.layerWithRegistry({ name: "bots" }, Registry.layerFromAdapters([]), {
+    Harness.layerWithRegistry({ name: "bots" }, registry, {
       databaseLayer: database,
       runEffectWorker: false,
     }),
@@ -62,10 +83,27 @@ const services = Layer.mergeAll(
     ),
   ),
   threads,
+  registry,
   Receipts.layer,
   IdAllocator.layer,
   Tracker.layer,
-  Providers.layer(),
+  Providers.layer(
+    ["codex", "claudeAgent", "other"].map((driver) => ({
+      instanceId: ProviderInstanceId.make(driver),
+      driver: ProviderDriverKind.make(driver),
+      enabled: true,
+      installed: true,
+      version: "test",
+      status: "ready" as const,
+      auth: { status: "authenticated" as const },
+      checkedAt: "2026-12-26T00:00:00.000Z",
+      models: [],
+      slashCommands: [],
+      skills: [],
+    })),
+  ),
+  Scheduler.layer,
+  Layer.mock(Secrets.SecretRequests)({}),
   Settings.layerTest(),
   Layer.mock(Clone.ProjectCloneTracker)({ get: () => Effect.succeed(null) }),
   Layer.mock(Managed.ManagedProjectFolders)({
@@ -77,7 +115,9 @@ const services = Layer.mergeAll(
   Layer.mock(Setup.ProjectSetupScriptRunner)({}),
   Layer.mock(Text.TextGeneration)({}),
 );
-const layer = Bots.layer.pipe(
+const layer = OrchestratorMcp.layer.pipe(
+  Layer.provideMerge(Bots.layer),
+  Layer.provideMerge(Schedules.layer),
   Layer.provideMerge(Launch.layer.pipe(Layer.provideMerge(services))),
   Layer.provideMerge(database),
   Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "amu-bots-" })),
@@ -181,4 +221,138 @@ it.effect("deduplicates concurrent requests and retries while retaining a long d
     assert.equal((yield* fs.readDirectory(stateDir + "/bots")).length, 1);
     assert.equal((yield* bots.list()).length, 1);
   }).pipe(Effect.provide(layer)),
+);
+
+const item = { title: "調査", reason: "更新", prompt: "新しい情報を調べてください。" };
+it.effect(
+  "keeps look-around opt-in and separate from home, rejects tampering, deduplicates accept and removes only its own schedule",
+  () =>
+    Effect.gen(function* () {
+      const bots = yield* Bots.BotService;
+      const tasks = yield* Schedules.ScheduledTaskService;
+      const manager = yield* Threads.ThreadManagementService;
+      const bot = yield* bots.create(input);
+      const home = yield* bots.openHome(bot.id);
+      assert.isEmpty((yield* tasks.list()).tasks);
+      const enabled = yield* bots.setLookAround({ botId: bot.id, enabled: true });
+      const id = enabled.lookAround.taskId;
+      assert.isNotNull(id);
+      yield* bots.setLookAround({ botId: bot.id, enabled: true });
+      const { tasks: rows } = yield* tasks.list();
+      assert.lengthOf(rows, 1);
+      const [task] = rows;
+      assert.isDefined(task);
+      assert.deepEqual(task.schedule, {
+        type: "fixed_time",
+        timeOfDay: "09:00",
+        weekdays: [1, 2, 3, 4, 5],
+      });
+      assert.equal(task.runtimeMode, "approval-required");
+      assert.equal(task.interactionMode, "plan");
+      assert.isNull(task.threadId);
+      const ordinary = {
+        title: "他の予定",
+        projectId: bot.id,
+        schedule: { type: "interval" as const, everyMs: 60000 },
+        workspaceStrategy: { type: "root" as const },
+        modelSelection: input.modelSelection,
+        prompt: "別の作業",
+        enabled: true,
+        interactionMode: "default" as const,
+        runtimeMode: "full-access" as const,
+      };
+      yield* Effect.flip(tasks.upsert({ ...ordinary, id }));
+      yield* tasks.upsert(ordinary);
+      const result = yield* tasks.runNow({ id });
+      assert.equal(result.task.lastRunStatus, "succeeded", result.task.lastRunError ?? undefined);
+      const check = (yield* manager.getShellSnapshot()).threads.find((t) => t.id !== home);
+      assert.isDefined(check);
+      assert.isTrue(check.id.startsWith("amu-look-around:"));
+      const run = (yield* manager.getThreadProjection(check.id)).messages[0];
+      assert.equal(run?.scheduledTaskId, id);
+      const mcp = yield* OrchestratorMcp.OrchestratorMcpService;
+      const { saved } = yield* mcp.botSuggest(
+        {
+          environmentId: EnvironmentId.make("test"),
+          requestNamespace: "test",
+          capabilities: new Set(["orchestration"]),
+          issuedAt: 1,
+          thread: {
+            threadId: check.id,
+            providerSessionId: "test",
+            providerInstanceId: input.modelSelection.instanceId,
+          },
+          client: undefined,
+        },
+        { items: [item] },
+      );
+      assert.equal(saved, 1);
+      const [proposal] = yield* bots.suggestions(bot.id);
+      assert.isDefined(proposal);
+      assert.isEmpty((yield* manager.getThreadProjection(home)).messages);
+      const accepted = yield* Effect.all(
+        [bots.acceptSuggestion(proposal.id), bots.acceptSuggestion(proposal.id)],
+        { concurrency: 2 },
+      );
+      assert.deepEqual(accepted, [home, home]);
+      assert.deepEqual(
+        (yield* manager.getThreadProjection(home)).messages.map((m) => m.text),
+        [item.prompt],
+      );
+      assert.isEmpty(yield* bots.suggestions(bot.id));
+      yield* bots.setLookAround({ botId: bot.id, enabled: false });
+      yield* Effect.flip(bots.suggest(bot.id, id, [item]));
+      assert.lengthOf((yield* tasks.list()).tasks, 1);
+      yield* bots.setLookAround({ botId: bot.id, enabled: true });
+      yield* bots.remove(bot.id);
+      assert.deepEqual(
+        (yield* tasks.list()).tasks.map((t) => t.title),
+        ["他の予定"],
+      );
+    }).pipe(Effect.provide(layer)),
+);
+it.effect(
+  "requires Codex or Claude and never silently switches a running schedule to an unsupported model",
+  () =>
+    Effect.gen(function* () {
+      const bots = yield* Bots.BotService;
+      const other = { instanceId: ProviderInstanceId.make("other"), model: "unsupported" };
+      const { id: botId } = yield* bots.create({ ...input, modelSelection: other });
+      assert.equal(
+        (yield* Effect.flip(bots.setLookAround({ botId, enabled: true }))).reason,
+        "unsupported",
+      );
+      yield* bots.update({
+        botId,
+        modelSelection: { instanceId: ProviderInstanceId.make("claudeAgent"), model: "claude" },
+      });
+      yield* bots.setLookAround({ botId, enabled: true });
+      assert.equal(
+        (yield* Effect.flip(bots.update({ botId, modelSelection: other }))).reason,
+        "unsupported",
+      );
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32" || process.getuid?.() === 0)(
+  "distinguishes unreadable folders without losing other Bots or starting work",
+  () =>
+    Effect.gen(function* () {
+      const bots = yield* Bots.BotService;
+      const fs = yield* FileSystem.FileSystem;
+      const bot = yield* bots.create(input);
+      const other = yield* bots.create({ ...input, clientRequestId: "other" });
+      yield* fs.chmod(bot.workspaceRoot, 0);
+      yield* Effect.gen(function* () {
+        const list = yield* bots.list();
+        assert.equal(list.find((b) => b.id === other.id)?.folderStatus, "ok");
+        assert.equal(list.find((b) => b.id === bot.id)?.folderStatus, "unreadable");
+        assert.equal((yield* Effect.flip(bots.openHome(bot.id))).reason, "files");
+        assert.equal(
+          (yield* Effect.flip(bots.setLookAround({ botId: bot.id, enabled: true }))).reason,
+          "files",
+        );
+      }).pipe(Effect.ensuring(fs.chmod(bot.workspaceRoot, 0o700).pipe(Effect.orDie)));
+      assert.equal(yield* bots.openHome(bot.id), bot.homeThreadId);
+    }).pipe(Effect.provide(layer)),
 );

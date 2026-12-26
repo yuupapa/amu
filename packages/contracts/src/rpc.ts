@@ -44,7 +44,9 @@ import {
   BotCreateInput,
   BotError,
   BotIdInput,
+  BotLookAroundInput,
   BotProfile,
+  BotSuggestion,
   BotUpdateInput,
   BotWriteProfileInput,
 } from "./bots.ts";
@@ -585,6 +587,10 @@ export const WS_METHODS = {
   botsWriteProfile: "bots.writeProfile",
   botsOpenHome: "bots.openHome",
   botsRemove: "bots.remove",
+  botsSetLookAround: "bots.setLookAround",
+  botsSuggestions: "bots.suggestions",
+  botsAcceptSuggestion: "bots.acceptSuggestion",
+  botsDismissSuggestion: "bots.dismissSuggestion",
   routingSubscribe: "routing.subscribe",
   routingRespond: "routing.respond",
   routingCorrect: "routing.correct",
@@ -1985,6 +1991,27 @@ const WsBotsRemoveRpc = Rpc.make(WS_METHODS.botsRemove, {
   success: Schema.Void,
   error: BotRpcError,
 });
+const WsBotsSetLookAroundRpc = Rpc.make(WS_METHODS.botsSetLookAround, {
+  payload: BotLookAroundInput,
+  success: Bot,
+  error: BotRpcError,
+});
+const WsBotsSuggestionsRpc = Rpc.make(WS_METHODS.botsSuggestions, {
+  payload: BotIdInput,
+  success: Schema.Array(BotSuggestion),
+  error: BotRpcError,
+});
+const BotSuggestionIdInput = Schema.Struct({ id: BotSuggestion.fields.id });
+const WsBotsAcceptSuggestionRpc = Rpc.make(WS_METHODS.botsAcceptSuggestion, {
+  payload: BotSuggestionIdInput,
+  success: ThreadId,
+  error: BotRpcError,
+});
+const WsBotsDismissSuggestionRpc = Rpc.make(WS_METHODS.botsDismissSuggestion, {
+  payload: BotSuggestionIdInput,
+  success: Schema.Void,
+  error: BotRpcError,
+});
 
 /** Streams the routing notebook: one snapshot on subscribe, then a fresh one after every change. */
 const WsRoutingSubscribeRpc = Rpc.make(WS_METHODS.routingSubscribe, {
@@ -2155,6 +2182,10 @@ export const WsBotsRpcGroup = RpcGroup.make(
   WsBotsWriteProfileRpc,
   WsBotsOpenHomeRpc,
   WsBotsRemoveRpc,
+  WsBotsSetLookAroundRpc,
+  WsBotsSuggestionsRpc,
+  WsBotsAcceptSuggestionRpc,
+  WsBotsDismissSuggestionRpc,
 ).middleware(RpcScopeAuthorization);
 
 export const WsRpcGroup = RpcGroup.make(

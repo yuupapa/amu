@@ -1,6 +1,10 @@
 import {
   type Bot,
   type BotCreateInput,
+  type BotLookAroundInput,
+  type BotSuggestion,
+  type BotSuggestionItem,
+  MessageId,
   BotError,
   type BotProfile,
   type BotUpdateInput,
@@ -23,6 +27,11 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as ServerConfig from "../../config.ts";
+import * as Receipts from "../../orchestration-v2/CommandReceiptStore.ts";
+import * as Providers from "../../provider/ProviderRegistry.ts";
+import * as Schedules from "../../scheduledTasks/ScheduledTaskService.ts";
+import * as Suggestions from "./BotSuggestions.ts";
+import { lookAroundPrompt, lookAroundTaskId, managingLookAround } from "./lookAround.ts";
 import * as Launch from "../../orchestration-v2/ThreadLaunchService.ts";
 import * as Threads from "../../orchestration-v2/ThreadManagementService.ts";
 import * as Projects from "../../project/ProjectService.ts";
@@ -46,6 +55,15 @@ export class BotService extends Context.Service<
     readonly readProfile: (id: ProjectId) => Effect.Effect<BotProfile, BotError>;
     readonly writeProfile: (input: BotWriteProfileInput) => Effect.Effect<BotProfile, BotError>;
     readonly openHome: (id: ProjectId) => Effect.Effect<ThreadId, BotError>;
+    readonly setLookAround: (input: BotLookAroundInput) => Effect.Effect<Bot, BotError>;
+    readonly suggest: (
+      id: ProjectId,
+      taskId: ScheduledTaskId,
+      items: readonly BotSuggestionItem[],
+    ) => Effect.Effect<number, BotError>;
+    readonly suggestions: (id: ProjectId) => Effect.Effect<readonly BotSuggestion[], BotError>;
+    readonly acceptSuggestion: (id: string) => Effect.Effect<ThreadId, BotError>;
+    readonly dismissSuggestion: (id: string) => Effect.Effect<void, BotError>;
     readonly remove: (id: ProjectId) => Effect.Effect<void, BotError>;
   }
 >()("t3/amu/bots/BotService") {}
@@ -62,6 +80,9 @@ const make = Effect.gen(function* () {
   const projects = yield* Projects.ProjectService;
   const launch = yield* Launch.ThreadLaunchService;
   const threads = yield* Threads.ThreadManagementService;
+  const proposals = yield* Suggestions.make;
+  const schedules = yield* Schedules.ScheduledTaskService;
+  const providers = yield* Providers.ProviderRegistry;
   const lock = yield* Semaphore.make(1);
   const version = yield* SubscriptionRef.make(0);
   const changed = SubscriptionRef.update(version, (n) => n + 1);
@@ -206,9 +227,10 @@ const make = Effect.gen(function* () {
       .pipe(Effect.mapError(serviceError));
     return shell?.projectId === bot.id && !shell.archivedAt && !shell.deletedAt ? shell : null;
   });
-  const openHome = Effect.fn("BotService.openHome")(function* (id: ProjectId) {
+  const ensureHome = Effect.fn("BotService.openHome")(function* (id: ProjectId) {
     const bot = yield* find(id);
-    if (bot.folderStatus === "missing") return yield* new BotError({ reason: "missing" });
+    if (bot.folderStatus !== "ok")
+      return yield* new BotError({ reason: bot.folderStatus === "missing" ? "missing" : "files" });
     const shell = yield* activeHome(bot);
     if (shell) return shell.id;
     const home = ThreadId.make(yield* uuid);
@@ -219,11 +241,82 @@ const make = Effect.gen(function* () {
     );
     yield* changed;
     return home;
-  }, lock.withPermits(1));
+  });
+  const openHome = (id: ProjectId) => ensureHome(id).pipe(lock.withPermits(1));
+  const requireSupportedModel = Effect.fn("BotService.requireSupportedModel")(function* (
+    model: Bot["modelSelection"],
+  ) {
+    const driver = (yield* providers.getProviders).find(
+      (provider) => provider.instanceId === model.instanceId,
+    )?.driver;
+    if (driver !== "codex" && driver !== "claudeAgent")
+      return yield* new BotError({ reason: "unsupported" });
+  });
+  const disableLookAround = (id: ScheduledTaskId) =>
+    schedules
+      .delete({ id })
+      .pipe(Effect.provideService(managingLookAround, true), Effect.mapError(serviceError));
+  const configureLookAround = Effect.fn("BotService.configureLookAround")(function* (
+    bot: Bot,
+    input: BotLookAroundInput,
+  ) {
+    const current = bot.lookAround.taskId;
+    const taskId = input.enabled ? (current ?? lookAroundTaskId(yield* uuid)) : null;
+    if (taskId) {
+      if (bot.folderStatus !== "ok")
+        return yield* new BotError({
+          reason: bot.folderStatus === "missing" ? "missing" : "files",
+        });
+      yield* requireSupportedModel(bot.modelSelection);
+      const prior = current
+        ? (yield* schedules.list().pipe(Effect.mapError(serviceError))).tasks.find(
+            (task) => task.id === current,
+          )
+        : undefined;
+      const schedule = input.schedule ??
+        prior?.schedule ?? {
+          type: "fixed_time" as const,
+          timeOfDay: "09:00",
+          weekdays: [1, 2, 3, 4, 5],
+        };
+      if (schedule.type === "webhook") return yield* new BotError({ reason: "invalid" });
+      yield* schedules
+        .upsert({
+          id: taskId,
+          title: bot.name + " の見回り",
+          enabled: true,
+          projectId: bot.id,
+          threadId: null,
+          workspaceStrategy: { type: "root" },
+          schedule,
+          prompt: lookAroundPrompt,
+          modelSelection: bot.modelSelection,
+          runtimeMode: "approval-required",
+          interactionMode: "plan",
+        })
+        .pipe(Effect.provideService(managingLookAround, true), Effect.mapError(serviceError));
+    } else if (current) yield* disableLookAround(current);
+    if (taskId !== current)
+      yield* sql`UPDATE amu_bots SET look_around_task_id=${taskId} WHERE project_id=${bot.id}`.pipe(
+        Effect.mapError(databaseError),
+        Effect.onError(() => (taskId ? Effect.ignore(disableLookAround(taskId)) : Effect.void)),
+      );
+    return yield* find(bot.id);
+  });
+  const setLookAround = Effect.fn("BotService.setLookAround")(
+    function* (input: BotLookAroundInput) {
+      return yield* configureLookAround(yield* find(input.botId), input);
+    },
+    Effect.tap(() => changed),
+    Effect.uninterruptible,
+    lock.withPermits(1),
+  );
 
   const update = Effect.fn("BotService.update")(
     function* (input: BotUpdateInput) {
       const bot = yield* find(input.botId);
+      if (bot.lookAround.enabled && input.modelSelection)
+        yield* requireSupportedModel(input.modelSelection);
       const shell = yield* activeHome(bot);
       if (input.runtimeMode) {
         if (shell && shell.runtimeMode !== input.runtimeMode)
@@ -257,18 +350,70 @@ const make = Effect.gen(function* () {
             ...(input.modelSelection ? { defaultModelSelection: input.modelSelection } : {}),
           })
           .pipe(Effect.mapError(serviceError));
-      return yield* find(bot.id);
+      const updated = yield* find(bot.id);
+      if (updated.lookAround.enabled && (input.modelSelection || input.name))
+        return yield* configureLookAround(updated, { botId: bot.id, enabled: true });
+      return updated;
     },
     Effect.tap(() => changed),
     lock.withPermits(1),
   );
 
-  const remove = Effect.fn("BotService.remove")(function* (id: ProjectId) {
-    yield* sql`DELETE FROM amu_bots WHERE project_id=${id}`.pipe(Effect.mapError(databaseError));
-    yield* changed;
-  }, lock.withPermits(1));
+  const remove = Effect.fn("BotService.remove")(
+    function* (id: ProjectId) {
+      const [row] = yield* sql<Row>`SELECT * FROM amu_bots WHERE project_id=${id}`.pipe(
+        Effect.mapError(databaseError),
+      );
+      if (row?.look_around_task_id) yield* disableLookAround(row.look_around_task_id);
+      yield* sql`DELETE FROM amu_bots WHERE project_id=${id}`.pipe(Effect.mapError(databaseError));
+      yield* changed;
+    },
+    Effect.uninterruptible,
+    lock.withPermits(1),
+  );
 
+  const suggest = Effect.fn("BotService.suggest")(
+    function* (id: ProjectId, taskId: ScheduledTaskId, items: readonly BotSuggestionItem[]) {
+      const bot = yield* find(id);
+      if (bot.lookAround.taskId !== taskId) return yield* new BotError({ reason: "invalid" });
+      return yield* proposals.save(id, items);
+    },
+    Effect.tap(() => changed),
+    lock.withPermits(1),
+  );
+  const acceptSuggestion = (id: string) =>
+    proposals
+      .accept(id, (botId, prompt, commandId) =>
+        Effect.gen(function* () {
+          const threadId = yield* ensureHome(botId);
+          yield* threads
+            .sendToThread({
+              projectId: botId,
+              threadId,
+              commandId,
+              messageId: MessageId.make("bot-suggestion:" + id),
+              text: prompt,
+              attachments: [],
+              mode: "queue",
+              createdBy: "user",
+              creationSource: "web",
+            })
+            .pipe(Effect.mapError(serviceError));
+          return threadId;
+        }),
+      )
+      .pipe(
+        Effect.tap(() => changed),
+        Effect.uninterruptible,
+        lock.withPermits(1),
+      );
   return BotService.of({
+    setLookAround,
+    suggest,
+    acceptSuggestion,
+    suggestions: (id) => find(id).pipe(Effect.andThen(proposals.list(id))),
+    dismissSuggestion: (id) =>
+      proposals.dismiss(id).pipe(Effect.andThen(changed), lock.withPermits(1)),
     list,
     changes: () => SubscriptionRef.changes(version).pipe(Stream.mapEffect(() => list())),
     create,
@@ -283,4 +428,6 @@ const make = Effect.gen(function* () {
       ),
   });
 });
-export const layer = Layer.effect(BotService, make).pipe(Layer.provide(Files.layer));
+export const layer = Layer.effect(BotService, make).pipe(
+  Layer.provide(Layer.merge(Files.layer, Receipts.layer)),
+);

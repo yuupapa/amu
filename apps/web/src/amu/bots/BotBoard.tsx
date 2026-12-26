@@ -100,7 +100,7 @@ export function BotBoard({
                 {key === "done" ? "7日以内・最新20件" : board[key].length + "件"}
               </span>
             </h2>
-            {key === "needsYou" && !routing.data ? (
+            {key === "needsYou" && !routing.data && !board.needsYou.length ? (
               routing.error || !connected ? null : (
                 <p role="status">承認待ちを確認しています。少しお待ちください。</p>
               )

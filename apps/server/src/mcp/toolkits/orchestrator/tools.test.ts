@@ -12,6 +12,17 @@ import {
 } from "./tools.ts";
 
 describe("orchestrator MCP tool guidance", () => {
+  it("accepts one through five Bot suggestions and leaves the destination to the caller's scope", () => {
+    const decode = Schema.decodeUnknownSync(OrchestratorToolkit.tools.bot_suggest.parametersSchema);
+    const item = { title: "確認", reason: "資料が更新された", prompt: "資料を確認する" };
+    const items = Array.from({ length: 5 }, () => item);
+    assert.deepEqual(decode({ botId: "other", items }), { items });
+    assert.deepEqual(decode({ items: [item] }), { items: [item] });
+    assert.throws(() => decode({ items: [] }));
+    assert.throws(() => decode({ items: [...items, item] }));
+    assert.throws(() => decode({ items: [{ ...item, prompt: " " }] }));
+  });
+
   it("exposes Bot roles and availability without leaking the profile", () => {
     const decode = Schema.decodeUnknownSync(OrchestratorToolkit.tools.bot_list.successSchema);
     const summary = { botId: ProjectId.make("bot-1"), name: "調査", role: "調べる", busy: true };

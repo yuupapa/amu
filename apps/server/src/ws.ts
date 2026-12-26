@@ -3336,6 +3336,10 @@ const layerWsRpc = (
           [WS_METHODS.botsWriteProfile]: (input) => bots.writeProfile(input),
           [WS_METHODS.botsOpenHome]: ({ botId }) => bots.openHome(botId),
           [WS_METHODS.botsRemove]: ({ botId }) => bots.remove(botId),
+          [WS_METHODS.botsSetLookAround]: (input) => bots.setLookAround(input),
+          [WS_METHODS.botsSuggestions]: ({ botId }) => bots.suggestions(botId),
+          [WS_METHODS.botsAcceptSuggestion]: ({ id }) => bots.acceptSuggestion(id),
+          [WS_METHODS.botsDismissSuggestion]: ({ id }) => bots.dismissSuggestion(id),
         });
       }),
     ),

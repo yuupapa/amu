@@ -115,6 +115,7 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
   delegate_task: tool(["Delegate", "Delegating", "Delegated", "a child task"], "delegate"),
   bot_list: tool(["List", "Listing", "Listed", "Bots"], "project-list"),
   bot_ask: tool(["Ask", "Asking", "Asked", "a Bot"], "delegate"),
+  bot_suggest: tool(["Suggest", "Suggesting", "Suggested", "work for a Bot"], "thread-update"),
   amu_delegate: tool(["Delegate", "Delegating", "Delegated", "a child task"], "delegate"),
   task_status: tool(["Get", "Getting", "Got", "delegated task status"], "task-status"),
   // Amu: worker orchestration (summary actions reuse the closest existing ones).

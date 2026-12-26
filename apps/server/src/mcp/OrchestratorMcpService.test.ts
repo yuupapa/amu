@@ -1029,6 +1029,18 @@ describe("OrchestratorMcpService provider resolution", () => {
         }).pipe(Effect.provide(layerFor(destination))),
     );
 
+    it.effect("rejects suggestions from ordinary chats even in the Bot project", () =>
+      Effect.gen(function* () {
+        const { service } = yield* startParent("approval-required", destination.id);
+        const result = yield* Effect.flip(
+          service.botSuggest(scope, {
+            items: [{ title: "調査", reason: "資料の更新", prompt: "調べる" }],
+          }),
+        );
+        assert.equal(result.code, "capability_denied");
+      }).pipe(Effect.provide(layerFor(destination))),
+    );
+
     it.effect("respects the destination's stricter permissions", () =>
       Effect.gen(function* () {
         const { service, manager } = yield* startParent("full-access");

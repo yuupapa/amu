@@ -16,6 +16,7 @@ import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { BotBoard } from "./BotBoard";
 import { BotEditorDialog } from "./BotEditorDialog";
+import { BotSuggestions } from "./BotSuggestions";
 import { useBotEnvironments } from "./BotsSection";
 
 const isBotError = Schema.is(BotError);
@@ -66,11 +67,17 @@ export function BotHome({ environmentId, botId }: { environmentId: EnvironmentId
               <BotOverview
                 bot={bot}
                 environmentId={environmentId}
+                refresh={destination?.refresh}
                 onEdit={() => {
                   setEditing(bot);
                 }}
               />
               <BotBoard bot={bot} environmentId={environmentId} connected={Boolean(destination)} />
+              <BotSuggestions
+                bot={bot}
+                environmentId={environmentId}
+                connected={Boolean(destination)}
+              />
             </>
           ) : started ? null : (
             <div className="space-y-4">
@@ -112,10 +119,12 @@ function BotOverview({
   bot,
   environmentId,
   onEdit,
+  refresh,
 }: {
   bot: Bot;
   environmentId: EnvironmentId;
   onEdit: () => void;
+  refresh: (() => void) | undefined;
 }) {
   const navigate = useNavigate();
   const project = useProject(scopeProjectRef(environmentId, bot.id));
@@ -192,11 +201,28 @@ function BotOverview({
           </Button>
         </div>
       </div>
-      {(error || bot.folderStatus === "missing") && (
-        <p role="alert" className="text-sm text-destructive">
-          {error || "フォルダが見つかりません。"}{" "}
-          フォルダの場所と接続を確認して、もう一度開いてください。
-        </p>
+      {(error || bot.folderStatus !== "ok") && (
+        <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-destructive">
+          <p>
+            {error ||
+              (bot.folderStatus === "unreadable"
+                ? "フォルダを読み取れません。"
+                : "フォルダが見つかりません。")}{" "}
+            フォルダの場所、アクセス権と接続を確認してください。
+          </p>
+          {refresh && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setError("");
+                refresh();
+              }}
+            >
+              再読み込み
+            </Button>
+          )}
+        </div>
       )}
     </>
   );

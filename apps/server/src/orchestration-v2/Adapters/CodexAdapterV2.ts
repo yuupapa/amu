@@ -120,6 +120,13 @@ import { codexAppServerArgs, resolveCodexLaunchArgs } from "../../provider/codex
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import { isLookAroundThread, lookAroundPrompt } from "../../amu/bots/lookAround.ts";
+import {
+  checkLookAroundServers,
+  codexLookAroundParams,
+  codexLookAroundPolicy,
+  LookAroundUnavailable,
+} from "../../amu/bots/lookAroundPolicy.ts";
 import { activeMcpMarket } from "../../amu/mcpMarket/market.ts";
 import {
   MCP_APP_EXTENSION_ID,
@@ -714,6 +721,7 @@ export function codexRuntimeModeTurnDefaults(runtimeMode: RuntimeMode): {
 }
 
 export function buildCodexTurnStartParams(input: {
+  readonly appThreadId?: ThreadId;
   readonly nativeThreadId: string;
   readonly codexInput: ReadonlyArray<CodexSchema.V2TurnStartParams__UserInput>;
   readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
@@ -727,15 +735,19 @@ export function buildCodexTurnStartParams(input: {
   readonly appContext?: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"];
 }) {
   return Effect.gen(function* () {
-    const runtimeModeDefaults = codexRuntimeModeTurnDefaults(input.runtimePolicy.runtimeMode);
+    const lookAround = input.appThreadId !== undefined && isLookAroundThread(input.appThreadId);
+    const runtimePolicy = lookAround
+      ? { ...input.runtimePolicy, ...codexLookAroundPolicy }
+      : input.runtimePolicy;
+    const runtimeModeDefaults = codexRuntimeModeTurnDefaults(runtimePolicy.runtimeMode);
     const approvalPolicy =
-      input.runtimePolicy.approvalPolicy === undefined
+      runtimePolicy.approvalPolicy === undefined
         ? runtimeModeDefaults.approvalPolicy
-        : yield* decodeTurnApprovalPolicy(input.runtimePolicy.approvalPolicy);
+        : yield* decodeTurnApprovalPolicy(runtimePolicy.approvalPolicy);
     const sandboxPolicy =
-      input.runtimePolicy.sandboxPolicy === undefined
+      runtimePolicy.sandboxPolicy === undefined
         ? runtimeModeDefaults.sandboxPolicy
-        : yield* decodeTurnSandboxPolicy(input.runtimePolicy.sandboxPolicy);
+        : yield* decodeTurnSandboxPolicy(runtimePolicy.sandboxPolicy);
     const selectedEffort = getModelSelectionStringOptionValue(
       input.modelSelection,
       "reasoningEffort",
@@ -746,8 +758,9 @@ export function buildCodexTurnStartParams(input: {
       input.omitServiceTier === true
         ? undefined
         : getCodexServiceTierOptionValue(input.modelSelection);
-    const developerInstructions =
-      input.hasT3Mcp !== true
+    const developerInstructions = lookAround
+      ? lookAroundPrompt
+      : input.hasT3Mcp !== true
         ? undefined
         : buildCodexDeveloperInstructions(input.runtimePolicy.interactionMode);
     // An app's context is text an MCP server wrote, so it goes in as untrusted
@@ -760,7 +773,7 @@ export function buildCodexTurnStartParams(input: {
       ]),
     );
     const t3Context =
-      input.hasT3Mcp === true
+      !lookAround && input.hasT3Mcp === true
         ? buildCodexAdditionalContext(
             { model: input.modelSelection.model, reasoningEffort: effort ?? "medium" },
             {
@@ -774,10 +787,10 @@ export function buildCodexTurnStartParams(input: {
         ? undefined
         : { ...t3Context, ...appContext };
     const collaborationMode: CodexSchema.ClientRequest__CollaborationMode | undefined =
-      input.runtimePolicy.interactionMode !== "plan" && developerInstructions === undefined
+      runtimePolicy.interactionMode !== "plan" && developerInstructions === undefined
         ? undefined
         : {
-            mode: input.runtimePolicy.interactionMode === "plan" ? "plan" : "default",
+            mode: runtimePolicy.interactionMode === "plan" ? "plan" : "default",
             settings: {
               model: input.modelSelection.model,
               reasoning_effort: effort ?? "medium",
@@ -1354,6 +1367,8 @@ export class CodexAppServerClientFactory extends Context.Service<
 export const CODEX_THREAD_CONFIG = { "tools.update_plan.enabled": true } as const;
 
 export function codexThreadRuntimeParams(input: {
+  readonly appThreadId?: ThreadId | null;
+  readonly inheritedConfig?: Readonly<Record<string, Schema.Json>>;
   readonly mcpSession: McpProviderSession.McpProviderSessionConfig | undefined;
   readonly modelSelection?: { readonly model: string };
   readonly runtimePolicy?: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
@@ -1361,11 +1376,19 @@ export function codexThreadRuntimeParams(input: {
   readonly cwd?: string;
   readonly model?: string;
   readonly config: Readonly<Record<string, Schema.Json>>;
+  readonly sandbox?: "read-only";
+  readonly approvalPolicy?: "never";
 } {
   const { mcpSession } = input;
-  return {
+  const selection = {
     ...(input.runtimePolicy?.cwd == null ? {} : { cwd: input.runtimePolicy.cwd }),
     ...(input.modelSelection === undefined ? {} : { model: input.modelSelection.model }),
+  };
+  if (input.appThreadId && isLookAroundThread(input.appThreadId)) {
+    return { ...selection, ...codexLookAroundParams(mcpSession, input.inheritedConfig) };
+  }
+  return {
+    ...selection,
     config: {
       ...CODEX_THREAD_CONFIG,
       ...(mcpSession === undefined
@@ -1862,6 +1885,18 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             yield* Ref.set(initialized, true);
           }),
         );
+        const prepareThreadParams = Effect.fnUntraced(function* (
+          params: Parameters<typeof codexThreadRuntimeParams>[0],
+        ) {
+          if (!params.appThreadId || !isLookAroundThread(params.appThreadId)) {
+            return codexThreadRuntimeParams(params);
+          }
+          yield* ensureInitialized;
+          const { config } = yield* client.request("config/read", {
+            cwd: params.runtimePolicy?.cwd ?? null,
+          });
+          return codexThreadRuntimeParams({ ...params, inheritedConfig: config });
+        });
         // Amu: threads this app starts are filed under one section, so the
         // Codex app lists them in one folder instead of among the user's own
         // threads. Best effort: a Codex without sections, or a failed call,
@@ -5362,6 +5397,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               );
             }
 
+            if (isLookAroundThread(context.input.threadId)) return { decision: "decline" } as const;
             const nativeRequestId = payload.approvalId ?? payload.itemId;
             const artifacts = yield* buildApprovalRequestArtifacts({
               context,
@@ -5424,6 +5460,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 payload,
               );
             }
+            if (isLookAroundThread(context.input.threadId)) return { decision: "decline" } as const;
 
             const artifacts = yield* buildApprovalRequestArtifacts({
               context,
@@ -5485,6 +5522,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               );
             }
 
+            if (isLookAroundThread(context.input.threadId))
+              return { permissions: {}, scope: "turn" } as const;
             const requestKind = providerRequestKindFromPermissions(payload.permissions);
             const artifacts = yield* buildApprovalRequestArtifacts({
               context,
@@ -5564,6 +5603,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               } satisfies CodexSchema.McpServerElicitationRequestResponse;
             }
 
+            if (isLookAroundThread(context.input.threadId)) return { action: "decline" } as const;
             const nativeRequestId =
               payload.mode === "url"
                 ? payload.elicitationId
@@ -5629,6 +5669,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               );
             }
 
+            if (isLookAroundThread(context.input.threadId)) return { decision: "abort" } as const;
             const nativeRequestId = payload.approvalId ?? payload.callId;
             const artifacts = yield* buildApprovalRequestArtifacts({
               context,
@@ -5689,6 +5730,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 payload,
               );
             }
+            if (isLookAroundThread(context.input.threadId)) return { decision: "abort" } as const;
 
             const artifacts = yield* buildApprovalRequestArtifacts({
               context,
@@ -6489,7 +6531,21 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           Effect.gen(function* () {
             const threadId = yield* getNativeThreadId(turnInput.providerThread);
             const mcpSession = yield* mcpSessions.read(turnInput.threadId);
+            if (isLookAroundThread(turnInput.threadId)) {
+              if (mcpSession?.threadId !== turnInput.threadId)
+                return yield* new LookAroundUnavailable();
+              yield* checkLookAroundServers(
+                (cursor) =>
+                  client.request("mcpServerStatus/list", {
+                    threadId,
+                    cursor,
+                    detail: "toolsAndAuthOnly",
+                  }),
+                mcpSession.endpoint,
+              );
+            }
             const turnStartParams = yield* buildCodexTurnStartParams({
+              appThreadId: turnInput.threadId,
               nativeThreadId: threadId,
               codexInput,
               runtimePolicy: turnInput.runtimePolicy,
@@ -6768,15 +6824,14 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             ensureInitialized.pipe(
               Effect.andThen(mcpSessions.read(threadInput.threadId)),
               Effect.flatMap((mcpSession) =>
-                client.request(
-                  "thread/start",
-                  codexThreadRuntimeParams({
-                    mcpSession,
-                    modelSelection: threadInput.modelSelection,
-                    runtimePolicy: threadInput.runtimePolicy,
-                  }),
-                ),
+                prepareThreadParams({
+                  appThreadId: threadInput.threadId,
+                  mcpSession,
+                  modelSelection: threadInput.modelSelection,
+                  runtimePolicy: threadInput.runtimePolicy,
+                }),
               ),
+              Effect.flatMap((params) => client.request("thread/start", params)),
               Effect.tap((response) => fileUnderThreadSection(response.thread.id)),
               Effect.map((response): OrchestrationV2ProviderThread =>
                 providerThreadFromCodexThread({
@@ -6804,7 +6859,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               const resume = client.raw.request("thread/resume", {
                 threadId: nativeThreadId,
                 excludeTurns: true,
-                ...codexThreadRuntimeParams({
+                ...(yield* prepareThreadParams({
+                  appThreadId: threadInput.threadId ?? threadInput.providerThread.appThreadId,
                   mcpSession: yield* readMcpSession(
                     threadInput.threadId ?? threadInput.providerThread.appThreadId,
                   ),
@@ -6814,7 +6870,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   ...(threadInput.runtimePolicy === undefined
                     ? {}
                     : { runtimePolicy: threadInput.runtimePolicy }),
-                }),
+                })),
               });
               const response = yield* ensureInitialized.pipe(
                 Effect.andThen(
@@ -7537,11 +7593,12 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 yield* client.raw.request("thread/resume", {
                   threadId,
                   excludeTurns: true,
-                  ...codexThreadRuntimeParams({
+                  ...(yield* prepareThreadParams({
+                    appThreadId: threadInput.providerThread.appThreadId,
                     mcpSession: yield* readMcpSession(threadInput.providerThread.appThreadId),
                     modelSelection: input.modelSelection,
                     runtimePolicy: input.runtimePolicy,
-                  }),
+                  })),
                 });
               }
               const response = yield* ensureInitialized.pipe(
@@ -7586,7 +7643,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     ...(boundary.lastTurnId === undefined
                       ? {}
                       : { lastTurnId: boundary.lastTurnId }),
-                    ...codexThreadRuntimeParams({
+                    ...(yield* prepareThreadParams({
+                      appThreadId: threadInput.targetThreadId,
                       mcpSession: yield* mcpSessions.read(threadInput.targetThreadId),
                       ...(threadInput.modelSelection === undefined
                         ? {}
@@ -7594,7 +7652,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                       ...(threadInput.runtimePolicy === undefined
                         ? {}
                         : { runtimePolicy: threadInput.runtimePolicy }),
-                    }),
+                    })),
                   }),
                 ),
                 Effect.mapError(

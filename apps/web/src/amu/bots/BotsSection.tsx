@@ -161,7 +161,7 @@ function BotGroup({ environment, showLabel }: { environment: BotEnvironment; sho
       </div>
       {expanded && loading ? (
         <p role="status" className="px-2 text-xs text-muted-foreground">
-          読み込み中…
+          読み込んでいます。少しお待ちください。
         </p>
       ) : null}
       {expanded && failed ? (
@@ -186,7 +186,9 @@ function BotGroup({ environment, showLabel }: { environment: BotEnvironment; sho
                     >
                       <BotIconForProject environmentId={environmentId} bot={bot} />
                       <span className="min-w-0 flex-1 truncate">{bot.name}</span>
-                      {bot.folderStatus === "missing" ? (
+                      {bot.folderStatus === "unreadable" ? (
+                        <span className="shrink-0 text-xs text-destructive">読取不可</span>
+                      ) : bot.folderStatus === "missing" ? (
                         <span className="shrink-0 text-xs text-destructive">フォルダなし</span>
                       ) : status === "needsYou" ? (
                         <span className="shrink-0 text-xs text-warning-foreground">承認待ち</span>
@@ -200,7 +202,11 @@ function BotGroup({ environment, showLabel }: { environment: BotEnvironment; sho
                 />
                 <TooltipPopup side="right">
                   {bot.name}
-                  {bot.folderStatus === "missing" ? <div>フォルダが見つかりません</div> : null}
+                  {bot.folderStatus === "unreadable" ? (
+                    <div>フォルダのアクセス権を確認してください</div>
+                  ) : bot.folderStatus === "missing" ? (
+                    <div>フォルダが見つかりません</div>
+                  ) : null}
                 </TooltipPopup>
               </Tooltip>
             </SidebarMenuItem>

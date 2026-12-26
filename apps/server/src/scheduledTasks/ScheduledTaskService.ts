@@ -40,6 +40,11 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import {
+  isLookAroundTask,
+  lookAroundThreadId,
+  managingLookAround,
+} from "../amu/bots/lookAround.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as Metrics from "../observability/Metrics.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -796,6 +801,7 @@ export const layer = Layer.effect(
           active.threadId === null
             ? yield* Effect.exit(
                 threadLaunch.launch({
+                  ...(isLookAroundTask(active.id) ? { threadId: lookAroundThreadId(fireKey) } : {}),
                   commandId,
                   projectId: active.projectId,
                   title: active.title,
@@ -1014,6 +1020,8 @@ export const layer = Layer.effect(
           ScheduledTaskId.make(
             input.commandId ? `scheduled-task:${input.commandId}` : `scheduled-task:${uuid}`,
           );
+        if (isLookAroundTask(id) && !(yield* managingLookAround))
+          return yield* taskError("見回りは Bot の設定から変更してください。");
         // Look up by the *resolved* id so idempotent creates (commandId replays)
         // keep their run history, and so real load failures propagate instead
         // of silently resetting an existing row.
@@ -1109,6 +1117,8 @@ export const layer = Layer.effect(
 
     const setEnabled: ScheduledTaskService["Service"]["setEnabled"] = (input) =>
       Effect.gen(function* () {
+        if (isLookAroundTask(input.id))
+          return yield* taskError("見回りは Bot の設定から変更してください。");
         const existing = yield* loadTask(input.id);
         if (existing.enabled === input.enabled) return { task: existing };
         const now = yield* localNow;
@@ -1137,7 +1147,11 @@ export const layer = Layer.effect(
       });
 
     const deleteTask: ScheduledTaskService["Service"]["delete"] = (input) =>
-      deleteRow(input.id).pipe(
+      Effect.gen(function* () {
+        if (isLookAroundTask(input.id) && !(yield* managingLookAround))
+          return yield* taskError("見回りは Bot の設定から変更してください。");
+        return yield* deleteRow(input.id);
+      }).pipe(
         Effect.andThen(
           Effect.all([
             Ref.update(webhookRateWindows, (windows) => {

@@ -28,6 +28,7 @@ import {
   type OrchestratorMcpDelegateTaskInput,
   type OrchestratorMcpBotAskInput,
   type OrchestratorMcpBotListResult,
+  type OrchestratorMcpBotSuggestInput,
   type OrchestratorMcpDelegateTaskResult,
   type OrchestratorMcpInteractionMode,
   type OrchestratorMcpDeleteScheduledTaskInput,
@@ -99,6 +100,7 @@ import {
   DispatchModeLimit,
   type DispatchModeRefusal,
 } from "../orchestration-v2/DispatchModeLimit.ts";
+import { isLookAroundThread } from "../amu/bots/lookAround.ts";
 import * as Bots from "../amu/bots/BotService.ts";
 import * as BotDelegation from "../amu/bots/BotDelegation.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -153,6 +155,10 @@ export interface OrchestratorMcpServiceShape {
   readonly capabilities: (
     scope: McpInvocationScope,
   ) => Effect.Effect<OrchestratorMcpCapabilitiesResult, OrchestratorMcpFailure>;
+  readonly botSuggest: (
+    scope: McpInvocationScope,
+    input: OrchestratorMcpBotSuggestInput,
+  ) => Effect.Effect<{ saved: number }, OrchestratorMcpFailure>;
   readonly botList: (
     scope: McpInvocationScope,
   ) => Effect.Effect<OrchestratorMcpBotListResult, OrchestratorMcpFailure>;
@@ -2212,6 +2218,30 @@ const make = Effect.gen(function* () {
           },
         };
       }),
+    botSuggest: (callerScope, input) =>
+      Effect.gen(function* () {
+        const { scope, parent } = yield* loadThreadCaller(callerScope, "bot_suggest");
+        const run = parent.runs.find(ThreadManagementService.isActiveRun);
+        const taskId =
+          run &&
+          parent.messages.find((message) => message.role === "user" && message.runId === run.id)
+            ?.scheduledTaskId;
+        if (
+          Option.isNone(bots) ||
+          !isLookAroundThread(scope.thread.threadId) ||
+          !taskId ||
+          !run ||
+          run.providerInstanceId !== scope.thread.providerInstanceId ||
+          parent.thread.runtimeMode !== "approval-required" ||
+          parent.thread.interactionMode !== "plan"
+        ) {
+          return yield* failure("capability_denied", "提案を保存できるのは見回り中だけです。");
+        }
+        const saved = yield* bots.value
+          .suggest(parent.thread.projectId, taskId, input.items)
+          .pipe(Effect.mapError((e) => failure("invalid_request", e.message)));
+        return { saved };
+      }),
     botList: (scope) =>
       Effect.gen(function* () {
         yield* requireCapability(scope);
@@ -2275,6 +2305,11 @@ const make = Effect.gen(function* () {
                 .list()
                 .pipe(Effect.mapError((error) => failure("orchestration_error", error.message)));
               const bot = registered.find((b) => b.id === input.botId);
+              if (bot?.folderStatus === "unreadable")
+                return yield* failure(
+                  "invalid_request",
+                  "依頼先のフォルダを読み取れません。アクセス権を確認してください。",
+                );
               if (!bot || bot.folderStatus !== "ok")
                 return yield* failure(
                   "invalid_request",

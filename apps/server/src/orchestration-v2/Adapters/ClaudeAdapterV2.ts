@@ -126,6 +126,13 @@ import {
 } from "@t3tools/provider-core/server/mcpToolPresentation";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import { isLookAroundThread } from "../../amu/bots/lookAround.ts";
+import {
+  checkLookAroundSession,
+  claudeLookAroundConnectionFailed,
+  claudeLookAroundOptions,
+  LookAroundUnavailable,
+} from "../../amu/bots/lookAroundPolicy.ts";
 import { activeMcpMarket } from "../../amu/mcpMarket/market.ts";
 import { setClaudeLivePermissionMode } from "../../amu/mcpMarket/policy.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -843,6 +850,7 @@ export const layerQueryRunner: Layer.Layer<
 );
 
 export function makeClaudeQueryOptions(input: {
+  readonly appThreadId?: ThreadId;
   readonly modelSelection: ModelSelection;
   readonly nativeThreadId: string;
   readonly resume: boolean;
@@ -956,6 +964,9 @@ export function makeClaudeQueryOptions(input: {
           : T3_CODE_ORCHESTRATION_INSTRUCTIONS),
     },
     ...(Object.keys(extraArgs).length === 0 ? {} : { extraArgs }),
+    ...(input.appThreadId && isLookAroundThread(input.appThreadId)
+      ? claudeLookAroundOptions(input.mcpServers)
+      : {}),
   };
   const additionalDirectories = [
     ...(input.cwd === null ? [] : [input.cwd]),
@@ -972,6 +983,7 @@ export const CLAUDE_T3_MCP_TOOL_WILDCARD = "mcp__t3-code__*";
 // ClaudeAdapterV2.test.ts cross-checks this list against the toolkit.
 export const CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS: ReadonlyArray<string> = [
   "mcp__t3-code__orchestrator_capabilities",
+  "mcp__t3-code__bot_list",
   "mcp__t3-code__list_scheduled_tasks",
   "mcp__t3-code__t3_thread_list",
   "mcp__t3-code__t3_thread_wait",
@@ -1042,13 +1054,14 @@ export function claudeMcpQueryOverrides(input: {
   const mcpAllowedTools = input.readOnlySandbox
     ? CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS
     : [CLAUDE_T3_MCP_TOOL_WILDCARD];
-  const marketServers =
-    activeMcpMarket()?.serversForSession({
-      environmentId: session.environmentId,
-      threadId: session.threadId,
-      providerSessionId: session.providerSessionId,
-      driver: "claudeAgent",
-    }) ?? [];
+  const marketServers = isLookAroundThread(session.threadId)
+    ? []
+    : (activeMcpMarket()?.serversForSession({
+        environmentId: session.environmentId,
+        threadId: session.threadId,
+        providerSessionId: session.providerSessionId,
+        driver: "claudeAgent",
+      }) ?? []);
   return {
     allowedTools: Array.from(new Set([...(input.allowedTools ?? []), ...mcpAllowedTools])),
     mcpServers: {
@@ -7451,6 +7464,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         ) {
           const queryPolicy = claudeRuntimeQueryPolicyForRuntimePolicy(turnInput.runtimePolicy);
           const mcpSession = yield* mcpSessions.read(turnInput.threadId);
+          yield* checkLookAroundSession(turnInput.threadId, mcpSession);
           const mcpOverrides = claudeMcpQueryOverrides({
             mcpSession,
             readOnlySandbox:
@@ -7530,6 +7544,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           const shouldResume =
             resumeSessionAt !== undefined || openedWithResume || hasPersistedProviderTurn;
           const queryOptions = makeClaudeQueryOptions({
+            appThreadId: turnInput.threadId,
             modelSelection: turnInput.modelSelection,
             nativeThreadId,
             resume: shouldResume,
@@ -7621,6 +7636,19 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           publishClaudeLiveMode(context.mcpProviderSessionId, context.permissionMode);
           yield* querySession.messages.pipe(
             Stream.runForEach((message) => {
+              if (
+                message.type === "system" &&
+                message.subtype === "init" &&
+                isLookAroundThread(turnInput.threadId) &&
+                claudeLookAroundConnectionFailed(message.mcp_servers)
+              ) {
+                return querySession.close.pipe(
+                  Effect.ignore,
+                  Effect.andThen(
+                    Effect.fail(queryRunnerError(new LookAroundUnavailable(), "query")),
+                  ),
+                );
+              }
               if (
                 message.type === "system" &&
                 (message.subtype === "init" || message.subtype === "status") &&

@@ -207,3 +207,9 @@ it.effect("keys terminal failure items by provider turn across retries and fallb
     assert.equal(firstAttempt.ordinal, 101);
   }).pipe(Effect.provide(IdAllocator.layer)),
 );
+
+it("shows why a restricted Bot run could not start without exposing the underlying error", () => {
+  const message = "見回り用の接続を確認できません。設定を確認してください。";
+  const cause = { _tag: "LookAroundUnavailable", message, cause: new Error("private") };
+  assert.equal(makeProviderFailure({ cause: Cause.fail(cause) }).message, message);
+});

@@ -9,6 +9,7 @@ import {
 } from "./baseSchemas.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import { RuntimeMode } from "./providerPolicy.ts";
+import { ScheduledTaskUpsertSchedule } from "./scheduledTask.ts";
 
 export const Bot = Schema.Struct({
   id: ProjectId,
@@ -17,7 +18,7 @@ export const Bot = Schema.Struct({
   homeThreadId: Schema.NullOr(ThreadId),
   modelSelection: ModelSelection,
   runtimeMode: RuntimeMode,
-  folderStatus: Schema.Literals(["ok", "missing"]),
+  folderStatus: Schema.Literals(["ok", "missing", "unreadable"]),
   lookAround: Schema.Struct({
     enabled: Schema.Boolean,
     taskId: Schema.NullOr(ScheduledTaskId),
@@ -62,6 +63,37 @@ export const BotWriteProfileInput = Schema.Struct({
   memory: Schema.optionalKey(Schema.String),
 });
 export type BotWriteProfileInput = typeof BotWriteProfileInput.Type;
+
+export const BotLookAroundInput = Schema.Struct({
+  botId: ProjectId,
+  enabled: Schema.Boolean,
+  schedule: Schema.optionalKey(
+    ScheduledTaskUpsertSchedule.pipe(
+      Schema.refine(
+        (schedule): schedule is Exclude<ScheduledTaskUpsertSchedule, { type: "webhook" }> =>
+          schedule.type !== "webhook",
+      ),
+    ),
+  ),
+});
+export type BotLookAroundInput = typeof BotLookAroundInput.Type;
+
+export const BotSuggestionItem = Schema.Struct({
+  title: TrimmedNonEmptyString.annotate({ description: "A short name for the proposed task." }),
+  reason: TrimmedNonEmptyString.annotate({ description: "Why this task would help the user now." }),
+  prompt: TrimmedNonEmptyString.annotate({
+    description: "The exact message to send to the Bot only if the user accepts.",
+  }),
+});
+export type BotSuggestionItem = typeof BotSuggestionItem.Type;
+
+export const BotSuggestion = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  botId: ProjectId,
+  ...BotSuggestionItem.fields,
+  createdAt: IsoDateTime,
+});
+export type BotSuggestion = typeof BotSuggestion.Type;
 
 export class BotError extends Schema.TaggedError<BotError>()("BotError", {
   reason: Schema.Literals([

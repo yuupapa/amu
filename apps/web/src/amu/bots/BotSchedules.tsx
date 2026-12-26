@@ -99,7 +99,7 @@ export function BotSchedules({
         <Button
           size="sm"
           variant="outline"
-          disabled={!ready || !canOpen || !canEdit || busy || bot.folderStatus === "missing"}
+          disabled={!ready || !canOpen || !canEdit || busy || bot.folderStatus !== "ok"}
           onClick={add}
         >
           <PlusIcon />
@@ -148,7 +148,7 @@ export function BotSchedules({
             <Button
               variant="outline"
               size="sm"
-              disabled={busy || !canToggle || (!task.enabled && bot.folderStatus === "missing")}
+              disabled={busy || !canToggle || (!task.enabled && bot.folderStatus !== "ok")}
               onClick={() => pauseOrResume(task)}
             >
               {task.enabled ? "一時停止" : "再開"}

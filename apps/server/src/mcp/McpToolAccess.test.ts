@@ -24,7 +24,12 @@ const planThreadId = ThreadId.make("thread:plan");
 const fullAccessThreadId = ThreadId.make("thread:full-access");
 const endedThreadId = ThreadId.make("thread:ended");
 
+const patrolId = ThreadId.make("amu-look-around:check");
 const shells = new Map([
+  [
+    patrolId,
+    liveThreadShell(patrolId, { runtimeMode: "approval-required", interactionMode: "plan" }),
+  ],
   [supervisedThreadId, liveThreadShell(supervisedThreadId, { runtimeMode: "approval-required" })],
   [
     planThreadId,
@@ -198,6 +203,11 @@ const readOnlyClient = clientCaller("read-only");
 const previewOnly = { ...fullAccess, capabilities: new Set(["preview"] as const) };
 
 it.effect.each([
+  ["acts_as_caller", threadCaller(patrolId), {}, "capability_denied"],
+  ["writes", threadCaller(patrolId), {}, "capability_denied"],
+  ["writes_threads", threadCaller(patrolId), {}, "capability_denied"],
+  ["starts_threads", threadCaller(patrolId), {}, "capability_denied"],
+  ["writes_environment", threadCaller(patrolId), {}, "capability_denied"],
   // Reads are open to every caller, even one whose turn ended.
   ["reads", ended, {}, "ran"],
   ["reads", supervisedClient, {}, "ran"],

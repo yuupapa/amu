@@ -560,6 +560,10 @@ it.effect("refuses act-as-caller tools to a client caller", () =>
       { name: "delegate_task", arguments: { task: "Review", mode: "async" } },
       { name: "bot_list", arguments: {} },
       { name: "bot_ask", arguments: { botId: "bot", task: "Review", clientRequestId: "review-1" } },
+      {
+        name: "bot_suggest",
+        arguments: { items: [{ title: "確認", reason: "未確認", prompt: "確認する" }] },
+      },
     ]) {
       const result = yield* server
         .callTool(call)

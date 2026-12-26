@@ -17,6 +17,7 @@ import {
   TrimmedNonEmptyString,
   TurnItemId,
 } from "./baseSchemas.ts";
+import { BotSuggestionItem } from "./bots.ts";
 import {
   ScheduledTaskRunStatus,
   ScheduledTaskSchedule,
@@ -209,6 +210,11 @@ export const OrchestratorMcpBotAskInput = Schema.Struct({
   clientRequestId: OrchestratorMcpClientRequestId,
 });
 export type OrchestratorMcpBotAskInput = typeof OrchestratorMcpBotAskInput.Type;
+
+export const OrchestratorMcpBotSuggestInput = Schema.Struct({
+  items: Schema.Array(BotSuggestionItem).check(Schema.isMinLength(1), Schema.isMaxLength(5)),
+});
+export type OrchestratorMcpBotSuggestInput = typeof OrchestratorMcpBotSuggestInput.Type;
 
 /** The worker_done report as task_status returns it. */
 export const OrchestratorMcpWorkerReport = Schema.Struct({

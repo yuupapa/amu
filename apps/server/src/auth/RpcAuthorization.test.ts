@@ -42,6 +42,7 @@ describe("RPC authorization scopes", () => {
       WS_METHODS.botsList,
       WS_METHODS.botsSubscribe,
       WS_METHODS.botsReadProfile,
+      WS_METHODS.botsSuggestions,
     ]) {
       expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationReadScope);
     }
@@ -52,6 +53,9 @@ describe("RPC authorization scopes", () => {
       // Opening can recreate a deleted or archived home thread.
       WS_METHODS.botsOpenHome,
       WS_METHODS.botsRemove,
+      WS_METHODS.botsSetLookAround,
+      WS_METHODS.botsAcceptSuggestion,
+      WS_METHODS.botsDismissSuggestion,
     ]) {
       expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationOperateScope);
       expect(clientRpcRequiredScopes(method, undefined)).toEqual([AuthOrchestrationOperateScope]);

@@ -15,6 +15,7 @@ import {
   DispatchModeLimit,
   type DispatchModeRefusal,
 } from "../orchestration-v2/DispatchModeLimit.ts";
+import { isLookAroundThread } from "../amu/bots/lookAround.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import { resolveInteractionMode, resolveRuntimeMode } from "./OrchestratorMcpService.ts";
 import {
@@ -117,7 +118,20 @@ const refuseReadOnlyClient = McpInvocationContext.McpInvocationContext.pipe(
  * capability of their own (preview, device, worktree, pull requests) check it
  * themselves.
  */
+const refuseLookAround = McpInvocationContext.McpInvocationContext.pipe(
+  Effect.flatMap((scope) =>
+    scope.thread && isLookAroundThread(scope.thread.threadId)
+      ? Effect.fail(
+          new OrchestratorMcpFailure({
+            code: "capability_denied",
+            message: "見回り中は提案の保存だけができます。",
+          }),
+        )
+      : Effect.void,
+  ),
+);
 const writingCaller = refuseReadOnlyClient.pipe(
+  Effect.andThen(refuseLookAround),
   Effect.andThen(loadCaller()),
   Effect.tap(assertLiveCaller),
 );
@@ -143,6 +157,7 @@ const refuseWorker = (operation: string) =>
 
 /** The same, for tools whose only capability is controlling threads. */
 const orchestratingCaller = refuseReadOnlyClient.pipe(
+  Effect.andThen(refuseLookAround),
   Effect.andThen(readCaller()),
   Effect.tap(assertLiveCaller),
 );
@@ -168,6 +183,16 @@ export const actsAsCaller = <P, A, E, R>(handle: (params: P) => Effect.Effect<A,
   declare((params: P) =>
     requireThreadCaller.pipe(
       Effect.flatMap(() => writingCaller),
+      Effect.flatMap(() => handle(params)),
+    ),
+  );
+
+/** The sole write available to look-around runs. The service verifies the scheduled task. */
+export const recordsSuggestion = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>) =>
+  declare((params: P) =>
+    requireThreadCaller.pipe(
+      Effect.andThen(readCaller()),
+      Effect.tap(assertLiveCaller),
       Effect.flatMap(() => handle(params)),
     ),
   );

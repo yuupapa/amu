@@ -4,7 +4,7 @@ import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import { BotError, type BotProfile } from "@t3tools/contracts";
+import { type Bot, BotError, type BotProfile } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -30,7 +30,7 @@ export class BotFiles extends Context.Service<
   BotFiles,
   {
     readonly prepare: (input: PrepareInput) => Effect.Effect<string, BotError>;
-    readonly status: (root: string) => Effect.Effect<"ok" | "missing">;
+    readonly status: (root: string) => Effect.Effect<Bot["folderStatus"]>;
     readonly read: (root: string) => Effect.Effect<BotProfile, BotError>;
     readonly write: (root: string, edit: ProfileEdit) => Effect.Effect<BotProfile, BotError>;
   }
@@ -214,8 +214,15 @@ const make = Effect.gen(function* () {
   return BotFiles.of({
     prepare: (input) => attempt(() => prepare(input)),
     status: (root) =>
-      attempt(() => directory(root)).pipe(
-        Effect.match({ onFailure: () => "missing" as const, onSuccess: () => "ok" as const }),
+      attempt(async () => {
+        await directory(root);
+        await NodeFSP.access(root, NodeFS.constants.R_OK | NodeFS.constants.X_OK);
+      }).pipe(
+        Effect.match({
+          onFailure: (error) =>
+            error.reason === "missing" ? ("missing" as const) : ("unreadable" as const),
+          onSuccess: () => "ok" as const,
+        }),
       ),
     read: (root) => attempt(() => read(root)),
     write: (root, edit) => lock.withPermit(attempt(() => write(root, edit))),

@@ -4,6 +4,7 @@ import {
   TrimmedNonEmptyString,
   OrchestratorMcpBotAskInput,
   OrchestratorMcpBotListResult,
+  OrchestratorMcpBotSuggestInput,
   OrchestratorMcpCapabilitiesResult,
   OrchestratorMcpCreateThreadsInput,
   OrchestratorMcpCreateThreadsResult,
@@ -116,6 +117,18 @@ const BotAskTool = Tool.make("bot_ask", {
   .annotate(Tool.Title, "Ask a Bot")
   .annotate(Tool.Destructive, true)
   .annotate(Tool.OpenWorld, true);
+
+const BotSuggestTool = Tool.make("bot_suggest", {
+  description:
+    "Only a scheduled Bot look-around run can save one to five proposals for its own Bot. Include a title, a reason and a self-contained prompt for each. Leave execution to the user, who can accept or dismiss each proposal.",
+  parameters: OrchestratorMcpBotSuggestInput,
+  success: Schema.Struct({ saved: Schema.Int }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "Suggest work for a Bot")
+  .annotate(Tool.Destructive, false);
 
 // Some ACP clients omit tools with nested model option schemas from their catalog.
 const SimpleDelegateTool = Tool.make("amu_delegate", {
@@ -413,6 +426,7 @@ export const OrchestratorToolkit = Toolkit.make(
   DelegateTaskTool,
   BotListTool,
   BotAskTool,
+  BotSuggestTool,
   SimpleDelegateTool,
   WorkerStartTool,
   WorkerDoneTool,
