@@ -4,7 +4,9 @@ import {
   AuthFilesystemReadScope,
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
+  clientRpcRequiredScopes,
   DEFAULT_SERVER_SETTINGS,
+  ProjectId,
   ProviderInstanceId,
   ThreadId,
   AuthOrchestrationOperateScope,
@@ -33,6 +35,27 @@ import * as RpcAuthorization from "./RpcAuthorization.ts";
 describe("RPC authorization scopes", () => {
   it("declares exactly one scope for every RPC in the server group", () => {
     expect(new Set(Object.keys(RPC_REQUIRED_SCOPES))).toEqual(new Set(WsRpcGroup.requests.keys()));
+  });
+
+  it("keeps Bot reads available to observers and guards changes on both client and server", () => {
+    for (const method of [
+      WS_METHODS.botsList,
+      WS_METHODS.botsSubscribe,
+      WS_METHODS.botsReadProfile,
+    ]) {
+      expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationReadScope);
+    }
+    for (const method of [
+      WS_METHODS.botsCreate,
+      WS_METHODS.botsUpdate,
+      WS_METHODS.botsWriteProfile,
+      // Opening can recreate a deleted or archived home thread.
+      WS_METHODS.botsOpenHome,
+      WS_METHODS.botsRemove,
+    ]) {
+      expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationOperateScope);
+      expect(clientRpcRequiredScopes(method, undefined)).toEqual([AuthOrchestrationOperateScope]);
+    }
   });
 
   it("authorizes background policy reporting and observation deliberately", () => {
@@ -233,6 +256,35 @@ it("requires operate permission for tool updates even alongside a read-only chec
 });
 
 describe("RPC scope middleware", () => {
+  it.effect("does not recreate a Bot home for a read-only observer", () =>
+    Effect.gen(function* () {
+      const group = WsRpcGroup.omit(
+        ...[...WsRpcGroup.requests.keys()].filter(
+          (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, typeof WS_METHODS.botsOpenHome> =>
+            tag !== WS_METHODS.botsOpenHome,
+        ),
+      );
+      let handled = false;
+      const client = yield* RpcTest.makeClient(group).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            group.toLayerHandler(WS_METHODS.botsOpenHome, () =>
+              Effect.sync(() => {
+                handled = true;
+                return ThreadId.make("home");
+              }),
+            ),
+            RpcAuthorization.layer([AuthOrchestrationReadScope]),
+          ),
+        ),
+      );
+      expect(
+        yield* client[WS_METHODS.botsOpenHome]({ botId: ProjectId.make("bot") }).pipe(Effect.flip),
+      ).toMatchObject({ requiredPermission: AuthOrchestrationOperateScope });
+      expect(handled).toBe(false);
+    }).pipe(Effect.scoped),
+  );
+
   const tested = [WS_METHODS.serverProbe, WS_METHODS.serverRetryResourceTelemetry] as const;
   const group = WsRpcGroup.omit(
     ...[...WsRpcGroup.requests.keys()].filter(

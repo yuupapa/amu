@@ -38,7 +38,16 @@ import * as Schema from "effect/Schema";
 import * as Rpc from "effect/rpc/Rpc";
 import * as RpcGroup from "effect/rpc/RpcGroup";
 import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
-import { NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { NonNegativeInt, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import {
+  Bot,
+  BotCreateInput,
+  BotError,
+  BotIdInput,
+  BotProfile,
+  BotUpdateInput,
+  BotWriteProfileInput,
+} from "./bots.ts";
 import {
   CodexAuthCallbackInput,
   CodexAuthCallbackState,
@@ -568,6 +577,14 @@ export const WS_METHODS = {
   // Scheduled tasks
   scheduledTasksList: "scheduledTasks.list",
   scheduledTasksSubscribe: "scheduledTasks.subscribe",
+  botsList: "bots.list",
+  botsSubscribe: "bots.subscribe",
+  botsCreate: "bots.create",
+  botsUpdate: "bots.update",
+  botsReadProfile: "bots.readProfile",
+  botsWriteProfile: "bots.writeProfile",
+  botsOpenHome: "bots.openHome",
+  botsRemove: "bots.remove",
   routingSubscribe: "routing.subscribe",
   routingRespond: "routing.respond",
   routingCorrect: "routing.correct",
@@ -1926,6 +1943,49 @@ const WsScheduledTasksSubscribeRpc = Rpc.make(WS_METHODS.scheduledTasksSubscribe
   stream: true,
 });
 
+const BotRpcError = Schema.Union([BotError, EnvironmentAuthorizationError]);
+const WsBotsListRpc = Rpc.make(WS_METHODS.botsList, {
+  payload: Schema.Struct({}),
+  success: Schema.Array(Bot),
+  error: BotRpcError,
+});
+const WsBotsSubscribeRpc = Rpc.make(WS_METHODS.botsSubscribe, {
+  payload: Schema.Struct({}),
+  success: Schema.Array(Bot),
+  error: BotRpcError,
+  stream: true,
+});
+const WsBotsCreateRpc = Rpc.make(WS_METHODS.botsCreate, {
+  payload: BotCreateInput,
+  success: Bot,
+  error: BotRpcError,
+});
+const WsBotsUpdateRpc = Rpc.make(WS_METHODS.botsUpdate, {
+  payload: BotUpdateInput,
+  success: Bot,
+  error: BotRpcError,
+});
+const WsBotsReadProfileRpc = Rpc.make(WS_METHODS.botsReadProfile, {
+  payload: BotIdInput,
+  success: BotProfile,
+  error: BotRpcError,
+});
+const WsBotsWriteProfileRpc = Rpc.make(WS_METHODS.botsWriteProfile, {
+  payload: BotWriteProfileInput,
+  success: BotProfile,
+  error: BotRpcError,
+});
+const WsBotsOpenHomeRpc = Rpc.make(WS_METHODS.botsOpenHome, {
+  payload: BotIdInput,
+  success: ThreadId,
+  error: BotRpcError,
+});
+const WsBotsRemoveRpc = Rpc.make(WS_METHODS.botsRemove, {
+  payload: BotIdInput,
+  success: Schema.Void,
+  error: BotRpcError,
+});
+
 /** Streams the routing notebook: one snapshot on subscribe, then a fresh one after every change. */
 const WsRoutingSubscribeRpc = Rpc.make(WS_METHODS.routingSubscribe, {
   payload: RoutingSubscribeInput,
@@ -2084,6 +2144,17 @@ export const WsCreatorRpcGroup = RpcGroup.make(
   WsCreatorReadShotRpc,
   WsCreatorListRpc,
   WsCreatorSubscribeRpc,
+).middleware(RpcScopeAuthorization);
+
+export const WsBotsRpcGroup = RpcGroup.make(
+  WsBotsListRpc,
+  WsBotsSubscribeRpc,
+  WsBotsCreateRpc,
+  WsBotsUpdateRpc,
+  WsBotsReadProfileRpc,
+  WsBotsWriteProfileRpc,
+  WsBotsOpenHomeRpc,
+  WsBotsRemoveRpc,
 ).middleware(RpcScopeAuthorization);
 
 export const WsRpcGroup = RpcGroup.make(
@@ -2287,4 +2358,5 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2SubscribeThreadRpc,
 )
   .middleware(RpcScopeAuthorization)
-  .merge(WsCreatorRpcGroup);
+  .merge(WsCreatorRpcGroup)
+  .merge(WsBotsRpcGroup);

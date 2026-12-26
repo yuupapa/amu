@@ -1,0 +1,286 @@
+import {
+  type Bot,
+  type BotCreateInput,
+  BotError,
+  type BotProfile,
+  type BotUpdateInput,
+  type BotWriteProfileInput,
+  CommandId,
+  ProjectId,
+  type RuntimeMode,
+  type ScheduledTaskId,
+  ThreadId,
+} from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import * as Crypto from "effect/Crypto";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Semaphore from "effect/Semaphore";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
+
+import * as ServerConfig from "../../config.ts";
+import * as Launch from "../../orchestration-v2/ThreadLaunchService.ts";
+import * as Threads from "../../orchestration-v2/ThreadManagementService.ts";
+import * as Projects from "../../project/ProjectService.ts";
+import * as Files from "./BotFiles.ts";
+
+interface Row {
+  readonly project_id: ProjectId;
+  readonly home_thread_id: ThreadId | null;
+  readonly runtime_mode: RuntimeMode;
+  readonly look_around_task_id: ScheduledTaskId | null;
+  readonly created_at: string;
+}
+
+export class BotService extends Context.Service<
+  BotService,
+  {
+    readonly list: () => Effect.Effect<readonly Bot[], BotError>;
+    readonly changes: () => Stream.Stream<readonly Bot[], BotError>;
+    readonly create: (input: BotCreateInput) => Effect.Effect<Bot, BotError>;
+    readonly update: (input: BotUpdateInput) => Effect.Effect<Bot, BotError>;
+    readonly readProfile: (id: ProjectId) => Effect.Effect<BotProfile, BotError>;
+    readonly writeProfile: (input: BotWriteProfileInput) => Effect.Effect<BotProfile, BotError>;
+    readonly openHome: (id: ProjectId) => Effect.Effect<ThreadId, BotError>;
+    readonly remove: (id: ProjectId) => Effect.Effect<void, BotError>;
+  }
+>()("t3/amu/bots/BotService") {}
+
+const databaseError = (cause: unknown) => new BotError({ reason: "database", cause });
+const serviceError = (cause: unknown) => new BotError({ reason: "service", cause });
+
+const make = Effect.gen(function* () {
+  const uuid = (yield* Crypto.Crypto).randomUUIDv4.pipe(Effect.orDie);
+  const command = Effect.map(uuid, (id) => CommandId.make(id));
+  const sql = yield* SqlClient.SqlClient;
+  const { stateDir } = yield* ServerConfig.ServerConfig;
+  const files = yield* Files.BotFiles;
+  const projects = yield* Projects.ProjectService;
+  const launch = yield* Launch.ThreadLaunchService;
+  const threads = yield* Threads.ThreadManagementService;
+  const lock = yield* Semaphore.make(1);
+  const version = yield* SubscriptionRef.make(0);
+  const changed = SubscriptionRef.update(version, (n) => n + 1);
+  // Keep the fork's tables out of upstream's numbered migration sequence.
+  yield* sql`CREATE TABLE IF NOT EXISTS amu_bots (
+    project_id TEXT PRIMARY KEY, create_request_id TEXT NOT NULL UNIQUE, home_thread_id TEXT, runtime_mode TEXT NOT NULL,
+    look_around_task_id TEXT, created_at TEXT NOT NULL
+  )`.pipe(Effect.mapError(databaseError));
+
+  const hydrate = Effect.fn("BotService.hydrate")(function* (
+    row: Row,
+  ): Effect.fn.Return<Bot | null, BotError> {
+    const project = Option.getOrNull(
+      yield* projects.getById(row.project_id).pipe(Effect.mapError(serviceError)),
+    );
+    if (!project) return null;
+    const modelSelection =
+      project.defaultModelSelection ??
+      (row.home_thread_id
+        ? (yield* threads.getThreadShell(row.home_thread_id).pipe(Effect.mapError(serviceError)))
+            ?.modelSelection
+        : null);
+    if (!modelSelection) return null;
+    return {
+      id: row.project_id,
+      name: project.title,
+      workspaceRoot: project.workspaceRoot,
+      homeThreadId: row.home_thread_id,
+      modelSelection,
+      runtimeMode: row.runtime_mode,
+      folderStatus: yield* files.status(project.workspaceRoot),
+      lookAround: { enabled: row.look_around_task_id !== null, taskId: row.look_around_task_id },
+      createdAt: row.created_at,
+    };
+  });
+  const list = Effect.fn("BotService.list")(function* () {
+    const rows = yield* sql<Row>`SELECT * FROM amu_bots ORDER BY created_at, rowid`.pipe(
+      Effect.mapError(databaseError),
+    );
+    return (yield* Effect.forEach(rows, hydrate, { concurrency: 8 })).filter((bot) => bot !== null);
+  });
+  const find = Effect.fn("BotService.find")(function* (id: ProjectId) {
+    const [row] = yield* sql<Row>`SELECT * FROM amu_bots WHERE project_id=${id}`.pipe(
+      Effect.mapError(databaseError),
+    );
+    const bot = row && (yield* hydrate(row));
+    if (!bot) return yield* new BotError({ reason: "not-found" });
+    return bot;
+  });
+  const launchHome = (
+    bot: Pick<Bot, "id" | "name" | "modelSelection" | "runtimeMode">,
+    threadId: ThreadId,
+  ) =>
+    Effect.gen(function* () {
+      return yield* launch
+        .launch({
+          commandId: yield* command,
+          threadId,
+          projectId: bot.id,
+          title: bot.name,
+          modelSelection: bot.modelSelection,
+          runtimeMode: bot.runtimeMode,
+          interactionMode: "default",
+          workspaceStrategy: { type: "root" },
+          createdBy: "user",
+          creationSource: "web",
+        })
+        .pipe(Effect.mapError(serviceError));
+    });
+  const discardUnused = (threadId: ThreadId) =>
+    Effect.gen(function* () {
+      yield* threads
+        .dispatch({
+          type: "thread.delete",
+          commandId: yield* command,
+          threadId,
+          onlyIfUnused: true,
+        })
+        .pipe(Effect.ignore);
+    });
+  const create = Effect.fn("BotService.create")(
+    function* (input: BotCreateInput) {
+      const [prior] =
+        yield* sql<Row>`SELECT * FROM amu_bots WHERE create_request_id=${input.clientRequestId}`.pipe(
+          Effect.mapError(databaseError),
+        );
+      if (prior) return yield* find(prior.project_id);
+      const id = yield* uuid;
+      const workspaceRoot = yield* files.prepare({ ...input, id, stateDir });
+      const { project, created } = yield* projects
+        .bootstrap({
+          commandId: yield* command,
+          projectId: ProjectId.make(id),
+          title: input.name,
+          workspaceRoot,
+        })
+        .pipe(Effect.mapError(serviceError));
+      const projectId = project.id;
+      const home = ThreadId.make(yield* uuid);
+      const createdAt = DateTime.formatIso(yield* DateTime.now);
+      return yield* Effect.gen(function* () {
+        const existing = yield* sql`SELECT 1 FROM amu_bots WHERE project_id=${projectId}`.pipe(
+          Effect.mapError(databaseError),
+        );
+        if (existing.length) return yield* new BotError({ reason: "exists" });
+        yield* launchHome({ ...input, id: projectId }, home);
+        yield* sql`INSERT INTO amu_bots (project_id,create_request_id,home_thread_id,runtime_mode,created_at)
+        VALUES (${projectId},${input.clientRequestId},${home},${input.runtimeMode},${createdAt})`.pipe(
+          Effect.mapError(databaseError),
+        );
+        yield* projects
+          .update({
+            projectId,
+            commandId: yield* command,
+            title: input.name,
+            defaultModelSelection: input.modelSelection,
+          })
+          .pipe(Effect.mapError(serviceError));
+        return yield* find(projectId);
+      }).pipe(
+        Effect.onError(() =>
+          Effect.gen(function* () {
+            yield* sql`DELETE FROM amu_bots WHERE project_id=${projectId} AND home_thread_id=${home}`.pipe(
+              Effect.ignore,
+            );
+            yield* discardUnused(home);
+            if (created)
+              yield* projects.delete({ projectId, commandId: yield* command }).pipe(Effect.ignore);
+          }),
+        ),
+      );
+    },
+    Effect.tap(() => changed),
+    Effect.uninterruptible,
+    lock.withPermits(1),
+  );
+
+  const activeHome = Effect.fn("BotService.activeHome")(function* (bot: Bot) {
+    if (!bot.homeThreadId) return null;
+    const shell = yield* threads
+      .getThreadShell(bot.homeThreadId)
+      .pipe(Effect.mapError(serviceError));
+    return shell?.projectId === bot.id && !shell.archivedAt && !shell.deletedAt ? shell : null;
+  });
+  const openHome = Effect.fn("BotService.openHome")(function* (id: ProjectId) {
+    const bot = yield* find(id);
+    if (bot.folderStatus === "missing") return yield* new BotError({ reason: "missing" });
+    const shell = yield* activeHome(bot);
+    if (shell) return shell.id;
+    const home = ThreadId.make(yield* uuid);
+    yield* launchHome(bot, home);
+    yield* sql`UPDATE amu_bots SET home_thread_id=${home} WHERE project_id=${id}`.pipe(
+      Effect.mapError(databaseError),
+      Effect.onError(() => discardUnused(home)),
+    );
+    yield* changed;
+    return home;
+  }, lock.withPermits(1));
+
+  const update = Effect.fn("BotService.update")(
+    function* (input: BotUpdateInput) {
+      const bot = yield* find(input.botId);
+      const shell = yield* activeHome(bot);
+      if (input.runtimeMode) {
+        if (shell && shell.runtimeMode !== input.runtimeMode)
+          yield* threads
+            .dispatch({
+              type: "thread.runtime-mode.set",
+              threadId: shell.id,
+              commandId: yield* command,
+              runtimeMode: input.runtimeMode,
+            })
+            .pipe(Effect.mapError(serviceError));
+        yield* sql`UPDATE amu_bots SET runtime_mode=${input.runtimeMode} WHERE project_id=${bot.id}`.pipe(
+          Effect.mapError(databaseError),
+        );
+      }
+      if (shell && input.modelSelection)
+        yield* threads
+          .dispatch({
+            type: "thread.model-selection.set",
+            threadId: shell.id,
+            commandId: yield* command,
+            modelSelection: input.modelSelection,
+          })
+          .pipe(Effect.mapError(serviceError));
+      if (input.name || input.modelSelection)
+        yield* projects
+          .update({
+            projectId: bot.id,
+            commandId: yield* command,
+            ...(input.name ? { title: input.name } : {}),
+            ...(input.modelSelection ? { defaultModelSelection: input.modelSelection } : {}),
+          })
+          .pipe(Effect.mapError(serviceError));
+      return yield* find(bot.id);
+    },
+    Effect.tap(() => changed),
+    lock.withPermits(1),
+  );
+
+  const remove = Effect.fn("BotService.remove")(function* (id: ProjectId) {
+    yield* sql`DELETE FROM amu_bots WHERE project_id=${id}`.pipe(Effect.mapError(databaseError));
+    yield* changed;
+  }, lock.withPermits(1));
+
+  return BotService.of({
+    list,
+    changes: () => SubscriptionRef.changes(version).pipe(Stream.mapEffect(() => list())),
+    create,
+    update,
+    openHome,
+    remove,
+    readProfile: (id) => find(id).pipe(Effect.flatMap((bot) => files.read(bot.workspaceRoot))),
+    writeProfile: (input) =>
+      find(input.botId).pipe(
+        Effect.flatMap((bot) => files.write(bot.workspaceRoot, input)),
+        lock.withPermits(1),
+      ),
+  });
+});
+export const layer = Layer.effect(BotService, make).pipe(Layer.provide(Files.layer));

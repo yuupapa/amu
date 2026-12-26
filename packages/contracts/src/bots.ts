@@ -1,0 +1,105 @@
+import * as Schema from "effect/Schema";
+
+import {
+  IsoDateTime,
+  ProjectId,
+  ScheduledTaskId,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "./baseSchemas.ts";
+import { ModelSelection } from "./modelSelection.ts";
+import { RuntimeMode } from "./providerPolicy.ts";
+
+export const Bot = Schema.Struct({
+  id: ProjectId,
+  name: TrimmedNonEmptyString,
+  workspaceRoot: TrimmedNonEmptyString,
+  homeThreadId: Schema.NullOr(ThreadId),
+  modelSelection: ModelSelection,
+  runtimeMode: RuntimeMode,
+  folderStatus: Schema.Literals(["ok", "missing"]),
+  lookAround: Schema.Struct({
+    enabled: Schema.Boolean,
+    taskId: Schema.NullOr(ScheduledTaskId),
+  }),
+  createdAt: IsoDateTime,
+});
+export type Bot = typeof Bot.Type;
+
+export const BotProfile = Schema.Struct({
+  soul: Schema.String,
+  memory: Schema.String,
+  revision: TrimmedNonEmptyString,
+  skills: Schema.Array(Schema.Struct({ name: Schema.String, description: Schema.String })),
+  claudeSkillsWarning: Schema.NullOr(Schema.String),
+});
+export type BotProfile = typeof BotProfile.Type;
+
+export const BotIdInput = Schema.Struct({ botId: ProjectId });
+
+export const BotCreateInput = Schema.Struct({
+  clientRequestId: TrimmedNonEmptyString,
+  name: TrimmedNonEmptyString,
+  soul: Schema.String,
+  modelSelection: ModelSelection,
+  runtimeMode: RuntimeMode,
+  workspaceRoot: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type BotCreateInput = typeof BotCreateInput.Type;
+
+export const BotUpdateInput = Schema.Struct({
+  botId: ProjectId,
+  name: Schema.optionalKey(TrimmedNonEmptyString),
+  modelSelection: Schema.optionalKey(ModelSelection),
+  runtimeMode: Schema.optionalKey(RuntimeMode),
+});
+export type BotUpdateInput = typeof BotUpdateInput.Type;
+
+export const BotWriteProfileInput = Schema.Struct({
+  botId: ProjectId,
+  revision: TrimmedNonEmptyString,
+  soul: Schema.optionalKey(Schema.String),
+  memory: Schema.optionalKey(Schema.String),
+});
+export type BotWriteProfileInput = typeof BotWriteProfileInput.Type;
+
+export class BotError extends Schema.TaggedError<BotError>()("BotError", {
+  reason: Schema.Literals([
+    "missing",
+    "conflict",
+    "unsafe",
+    "files",
+    "invalid",
+    "not-found",
+    "exists",
+    "service",
+    "database",
+    "unsupported",
+  ]),
+  cause: Schema.optionalKey(Schema.Defect()),
+}) {
+  override get message(): string {
+    switch (this.reason) {
+      case "missing":
+        return "フォルダが見つかりません。";
+      case "conflict":
+        return "役割か記憶が変更されました。最新の内容を読み込んでから、もう一度編集してください。";
+      case "unsafe":
+        return "安全のため、このファイルやリンクは開けません。";
+      case "files":
+        return "Bot のファイルにアクセスできません。フォルダの権限を確認してください。";
+      case "invalid":
+        return "Bot の設定を確認してください。";
+      case "not-found":
+        return "Bot が見つかりません。";
+      case "exists":
+        return "このフォルダはすでに Bot に登録されています。";
+      case "service":
+        return "Bot の操作を完了できませんでした。";
+      case "database":
+        return "Bot の登録情報にアクセスできません。";
+      case "unsupported":
+        return "このモデルでは利用できません。";
+    }
+  }
+}

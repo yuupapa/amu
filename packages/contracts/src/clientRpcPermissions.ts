@@ -38,6 +38,11 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.vcsInit]: AuthSourceControlWriteScope,
 
   [WS_METHODS.scheduledTasksUpsert]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsCreate]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsUpdate]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsWriteProfile]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsOpenHome]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsRemove]: AuthOrchestrationOperateScope,
   [WS_METHODS.routingRespond]: AuthOrchestrationOperateScope,
   [WS_METHODS.routingCorrect]: AuthOrchestrationOperateScope,
   [WS_METHODS.routingUpdateRule]: AuthOrchestrationOperateScope,

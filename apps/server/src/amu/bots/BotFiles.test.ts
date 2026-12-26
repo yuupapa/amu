@@ -1,0 +1,140 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { expect, it } from "@effect/vitest";
+import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+
+import * as BotFiles from "./BotFiles.ts";
+
+const setup = Effect.gen(function* () {
+  const files = yield* BotFiles.BotFiles;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "amu-bots-" });
+  const input = { name: "../調査 担当", id: "12345678-1", soul: "資料を調べます。", stateDir };
+  return { files, fs, path, input };
+});
+
+it.layer(BotFiles.layer.pipe(Layer.provideMerge(NodeServices.layer)))("BotFiles", (it) => {
+  it.effect("creates separate, contained folders and instructions even for identical names", () =>
+    Effect.gen(function* () {
+      const { files, fs, path, input } = yield* setup;
+      const root = yield* files.prepare(input);
+      const other = yield* files.prepare({ ...input, id: "87654321-2" });
+      expect(other).not.toBe(root);
+      expect(path.dirname(root)).toBe(path.join(input.stateDir, "bots"));
+      expect(path.basename(root)).not.toMatch(/\s/);
+      expect((yield* fs.readFileString(path.join(root, "CLAUDE.md"))).trim()).toBe("@AGENTS.md");
+      const instructions = yield* fs.readFileString(path.join(root, "AGENTS.md"));
+      for (const term of ["SOUL.md", "MEMORY.md", "bot_list", "bot_ask", "日付", "課金"]) {
+        expect(instructions).toContain(term);
+      }
+      expect((yield* files.read(root)).soul).toBe(input.soul);
+      if (symlinksSupported) {
+        expect(yield* fs.readLink(path.join(root, ".claude", "skills"))).toBe(
+          path.join("..", ".agents", "skills"),
+        );
+        expect((yield* files.read(root)).claudeSkillsWarning).toBeNull();
+      }
+    }),
+  );
+
+  it.effect("adopts all existing files byte-for-byte and reports a blocked Claude link", () =>
+    Effect.gen(function* () {
+      const { files, fs, path, input } = yield* setup;
+      const workspaceRoot = input.stateDir;
+      const names = ["SOUL.md", "MEMORY.md", "AGENTS.md", "CLAUDE.md", ".claude/skills"];
+      yield* fs.makeDirectory(path.join(workspaceRoot, ".claude"));
+      for (const name of names) {
+        yield* fs.writeFileString(path.join(workspaceRoot, name), name + "\r\n  ");
+      }
+      const root = yield* files.prepare({ ...input, workspaceRoot });
+      for (const name of names) {
+        expect(yield* fs.readFileString(path.join(root, name))).toBe(name + "\r\n  ");
+      }
+      const skill = path.join(root, ".agents", "skills", "find");
+      yield* fs.makeDirectory(skill);
+      yield* fs.writeFileString(
+        path.join(skill, "SKILL.md"),
+        "---\nname: search\ndescription: 資料を探す\n---\n",
+      );
+      const profile = yield* files.read(root);
+      expect(profile.claudeSkillsWarning).toBeTruthy();
+      expect(profile.skills).toEqual([{ name: "search", description: "資料を探す" }]);
+      expect(profile.soul).toBe("SOUL.md\r\n  ");
+    }),
+  );
+
+  it.effect("refuses stale revisions after an external memory edit, even for a soul edit", () =>
+    Effect.gen(function* () {
+      const { files, fs, path, input } = yield* setup;
+      const root = yield* files.prepare(input);
+      const { revision } = yield* files.read(root);
+      yield* fs.writeFileString(path.join(root, "MEMORY.md"), "new");
+      const error = yield* Effect.flip(files.write(root, { revision, soul: "stale" }));
+      expect(error.reason).toBe("conflict");
+      const current = yield* files.read(root);
+      expect(current).toMatchObject({ memory: "new", soul: input.soul });
+      const saved = yield* files.write(root, { revision: current.revision, soul: "fresh" });
+      expect(saved).toMatchObject({ memory: "new", soul: "fresh" });
+      expect(saved.revision).not.toBe(current.revision);
+    }),
+  );
+
+  it.effect("allows only one of two simultaneous writes to the same revision", () =>
+    Effect.gen(function* () {
+      const { files, input } = yield* setup;
+      const root = yield* files.prepare(input);
+      const { revision } = yield* files.read(root);
+      const results = yield* Effect.forEach(
+        ["A", "B"],
+        (memory) => Effect.result(files.write(root, { revision, memory })),
+        { concurrency: 2 },
+      );
+      expect(results.map((result) => result._tag).sort()).toEqual(["Failure", "Success"]);
+    }),
+  );
+
+  it.effect("does not create a missing user-selected folder", () =>
+    Effect.gen(function* () {
+      const { files, fs, path, input } = yield* setup;
+      const workspaceRoot = path.join(input.stateDir, "unmounted");
+      const error = yield* Effect.flip(files.prepare({ ...input, workspaceRoot }));
+      expect(error.reason).toBe("missing");
+      expect(yield* files.status(workspaceRoot)).toBe("missing");
+      expect(yield* fs.exists(workspaceRoot)).toBe(false);
+    }),
+  );
+
+  it.effect.skipIf(!symlinksSupported)("refuses profile reads and writes through symlinks", () =>
+    Effect.gen(function* () {
+      const { files, fs, path, input } = yield* setup;
+      const root = yield* files.prepare(input);
+      const { revision } = yield* files.read(root);
+      const outside = path.join(input.stateDir, "outside.md");
+      const soul = path.join(root, "SOUL.md");
+      yield* fs.rename(soul, outside);
+      yield* fs.symlink(outside, soul);
+      expect((yield* Effect.flip(files.read(root))).reason).toBe("unsafe");
+      expect((yield* Effect.flip(files.write(root, { revision, soul: "bad" }))).reason).toBe(
+        "unsafe",
+      );
+      expect(yield* fs.readFileString(outside)).toBe(input.soul);
+    }),
+  );
+
+  it.effect.skipIf(!symlinksSupported)("never creates skills through a linked .agents folder", () =>
+    Effect.gen(function* () {
+      const { files, fs, path, input } = yield* setup;
+      const workspaceRoot = path.join(input.stateDir, "workspace");
+      yield* fs.makeDirectory(workspaceRoot);
+      yield* fs.symlink(input.stateDir, path.join(workspaceRoot, ".agents"));
+      expect((yield* Effect.flip(files.prepare({ ...input, workspaceRoot }))).reason).toBe(
+        "unsafe",
+      );
+      expect(yield* fs.exists(path.join(input.stateDir, "skills"))).toBe(false);
+    }),
+  );
+});

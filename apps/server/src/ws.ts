@@ -103,6 +103,7 @@ import {
   type TerminalMetadataStreamEvent,
   type PullRequestRef,
   WS_METHODS,
+  WsBotsRpcGroup,
   WsCreatorRpcGroup,
   WsRpcGroup,
 } from "@t3tools/contracts";
@@ -186,6 +187,7 @@ import { installOrchestrationSkill } from "./orchestration-mailbox/orchestration
 import * as TerminalManager from "./terminal/Manager.ts";
 import * as TerminalWorkerHost from "./orchestration-mailbox/TerminalWorkerHost.ts";
 import * as RoutingService from "./orchestration-mailbox/RoutingService.ts";
+import * as BotService from "./amu/bots/BotService.ts";
 import * as TextGeneration from "./textGeneration/TextGeneration.ts";
 import type { RoutingBuildDraftInput } from "@t3tools/contracts";
 import { withTerminalOutputWindow } from "./terminal/OutputProtocol.ts";
@@ -560,8 +562,11 @@ const ServerWsRpcGroup = WsRpcGroup.middleware(RpcInstrumentation);
 // Amu Creator's handlers form their own layer: in one handler object with the
 // rest, `toLayer` exceeds the type checker's instantiation depth.
 const ServerWsCreatorRpcGroup = WsCreatorRpcGroup.middleware(RpcInstrumentation);
+const ServerWsBotsRpcGroup = WsBotsRpcGroup.middleware(RpcInstrumentation);
+type BotsRpcTag = RpcGroup.Rpcs<typeof WsBotsRpcGroup>["_tag"];
 type CreatorRpcTag = RpcGroup.Rpcs<typeof WsCreatorRpcGroup>["_tag"];
 const ServerWsCoreRpcGroup = ServerWsRpcGroup.omit(
+  ...([...WsBotsRpcGroup.requests.keys()] as Array<BotsRpcTag>),
   ...([...WsCreatorRpcGroup.requests.keys()] as Array<CreatorRpcTag>),
 );
 // When a resuming client's cursor is more than this many events behind the
@@ -3318,7 +3323,22 @@ const layerWsRpc = (
   /** The desktop app's own session on a loopback socket; the Creator surface needs it. */
   desktopSession: boolean,
 ) =>
-  Layer.merge(
+  Layer.mergeAll(
+    ServerWsBotsRpcGroup.toLayer(
+      Effect.gen(function* () {
+        const bots = yield* BotService.BotService;
+        return ServerWsBotsRpcGroup.of({
+          [WS_METHODS.botsList]: () => bots.list(),
+          [WS_METHODS.botsSubscribe]: () => bots.changes(),
+          [WS_METHODS.botsCreate]: (input) => bots.create(input),
+          [WS_METHODS.botsUpdate]: (input) => bots.update(input),
+          [WS_METHODS.botsReadProfile]: ({ botId }) => bots.readProfile(botId),
+          [WS_METHODS.botsWriteProfile]: (input) => bots.writeProfile(input),
+          [WS_METHODS.botsOpenHome]: ({ botId }) => bots.openHome(botId),
+          [WS_METHODS.botsRemove]: ({ botId }) => bots.remove(botId),
+        });
+      }),
+    ),
     ServerWsCreatorRpcGroup.toLayer(
       Effect.succeed(
         ServerWsCreatorRpcGroup.of(

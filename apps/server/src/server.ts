@@ -59,6 +59,7 @@ import * as ProviderInstanceRegistryHydration from "./provider/ProviderInstanceR
 import * as TerminalManager from "./terminal/Manager.ts";
 import * as McpHttpServer from "./mcp/McpHttpServer.ts";
 import * as WorkerWorkspace from "./orchestration-mailbox/WorkerWorkspace.ts";
+import * as Bots from "./amu/bots/BotService.ts";
 import * as MailboxStore from "./orchestration-mailbox/MailboxStore.ts";
 import * as TerminalWorkerHost from "./orchestration-mailbox/TerminalWorkerHost.ts";
 import * as McpSessionRegistry from "./mcp/McpSessionRegistry.ts";
@@ -503,7 +504,7 @@ const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
   ),
 );
 
-const layerOrchestrationApplication = CheckpointDiffQuery.layer.pipe(
+const layerOrchestrationApplication = Layer.merge(CheckpointDiffQuery.layer, Bots.layer).pipe(
   Layer.provideMerge(layerCheckpointStore),
   Layer.provideMerge(layerOrchestrationV2Runtime),
 );
