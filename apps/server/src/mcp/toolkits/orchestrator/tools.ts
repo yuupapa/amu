@@ -120,7 +120,7 @@ const BotAskTool = Tool.make("bot_ask", {
 
 const BotSuggestTool = Tool.make("bot_suggest", {
   description:
-    "Only a scheduled Bot look-around run can save one to five proposals for its own Bot. Include a title, a reason and a self-contained prompt for each. Leave execution to the user, who can accept or dismiss each proposal.",
+    "Only a scheduled Bot look-around run can report up to five proposals for its own Bot. Always report once, with an empty items array if there are no proposals. Include a title, a reason and a self-contained prompt for each. Leave execution to the user, who can accept or dismiss each proposal.",
   parameters: OrchestratorMcpBotSuggestInput,
   success: Schema.Struct({ saved: Schema.Int }),
   failure: OrchestratorMcpFailure,

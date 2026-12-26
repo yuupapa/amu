@@ -8,6 +8,7 @@ import {
 } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -114,7 +115,12 @@ const services = Layer.mergeAll(
   }),
   Layer.mock(Terminals.TerminalManager)({}),
   Layer.mock(GitWorkflow.GitWorkflowService)({}),
-  Layer.mock(Setup.ProjectSetupScriptRunner)({}),
+  Layer.mock(Setup.ProjectSetupScriptRunner)({
+    runForThread: ({ threadId }) =>
+      threadId.startsWith("amu-look-around:")
+        ? Effect.die("Patrol attempted to execute a project script")
+        : Effect.succeed({ status: "no-script" as const }),
+  }),
   Layer.mock(Text.TextGeneration)({}),
 );
 const layer = OrchestratorMcp.layer.pipe(
@@ -267,7 +273,7 @@ it.effect(
       yield* Effect.flip(tasks.upsert({ ...ordinary, id }));
       yield* tasks.upsert(ordinary);
       const result = yield* tasks.runNow({ id });
-      assert.equal(result.task.lastRunStatus, "succeeded", result.task.lastRunError ?? undefined);
+      assert.equal(result.task.lastRunStatus, "running", result.task.lastRunError ?? undefined);
       const check = (yield* manager.getShellSnapshot()).threads.find((t) => t.id !== home);
       assert.isDefined(check);
       assert.isTrue(check.id.startsWith("amu-look-around:"));
@@ -290,6 +296,10 @@ it.effect(
         { items: [item] },
       );
       assert.equal(saved, 1);
+      assert.equal(
+        (yield* tasks.list()).tasks.find((t) => t.id === id)?.lastRunStatus,
+        "succeeded",
+      );
       const [proposal] = yield* bots.suggestions(bot.id);
       assert.isDefined(proposal);
       assert.isEmpty((yield* manager.getThreadProjection(home)).messages);
@@ -304,7 +314,7 @@ it.effect(
       );
       assert.isEmpty(yield* bots.suggestions(bot.id));
       yield* bots.setLookAround({ botId: bot.id, enabled: false });
-      yield* Effect.flip(bots.suggest(bot.id, id, [item]));
+      yield* Effect.flip(bots.suggest(bot.id, id, [item], check.id));
       assert.lengthOf((yield* tasks.list()).tasks, 1);
       yield* bots.setLookAround({ botId: bot.id, enabled: true });
       yield* bots.remove(bot.id);
@@ -360,6 +370,66 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32" || process.getu
     }).pipe(Effect.provide(layer)),
 );
 
+it.effect("runs Claude patrols outside plan mode and accepts an explicit empty report", () =>
+  Effect.gen(function* () {
+    const bots = yield* Bots.BotService;
+    const tasks = yield* Schedules.ScheduledTaskService;
+    const manager = yield* Threads.ThreadManagementService;
+    const instanceId = ProviderInstanceId.make("claudeAgent");
+    const bot = yield* bots.create({ ...input, modelSelection: { instanceId, model: "sonnet" } });
+    const {
+      lookAround: { taskId: id },
+    } = yield* bots.setLookAround({ botId: bot.id, enabled: true });
+    assert.isNotNull(id);
+    const task = (yield* tasks.runNow({ id })).task;
+    assert.equal(task.interactionMode, "default");
+    assert.equal(task.lastRunStatus, "running");
+    yield* Effect.flip(tasks.runNow({ id }));
+    const check = (yield* manager.getShellSnapshot()).threads.find(
+      (t) => t.id !== bot.homeThreadId,
+    );
+    assert.isDefined(check);
+    assert.equal(check.interactionMode, "default");
+    const mcp = yield* OrchestratorMcp.OrchestratorMcpService;
+    const result = yield* mcp.botSuggest(
+      {
+        environmentId: EnvironmentId.make("test"),
+        requestNamespace: "test",
+        capabilities: new Set(["orchestration"]),
+        issuedAt: 1,
+        thread: { threadId: check.id, providerSessionId: "test", providerInstanceId: instanceId },
+        client: undefined,
+      },
+      { items: [] },
+    );
+    assert.equal(result.saved, 0);
+    assert.equal((yield* tasks.list()).tasks[0]?.lastRunStatus, "succeeded");
+    assert.isEmpty(yield* bots.suggestions(bot.id));
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("hides managed schedules from legacy pollers and removes them on project deletion", () =>
+  Effect.gen(function* () {
+    const bots = yield* Bots.BotService;
+    const tasks = yield* Schedules.ScheduledTaskService;
+    const projects = yield* Projects.ProjectService;
+    const sql = yield* SqlClient.SqlClient;
+    const bot = yield* bots.create(input);
+    yield* bots.setLookAround({ botId: bot.id, enabled: true });
+    assert.isEmpty(yield* sql`SELECT task_id FROM scheduled_tasks WHERE enabled=1`);
+    const due = yield* Schedules.listDueTasks(DateTime.makeUnsafe("2030-01-01T00:00:00.000Z"));
+    assert.lengthOf(due, 1);
+    assert.isTrue(due[0]?.enabled);
+    yield* projects.delete({
+      commandId: CommandId.make("delete-bot"),
+      projectId: bot.id,
+      force: true,
+    });
+    assert.isEmpty((yield* tasks.list()).tasks);
+    assert.isEmpty(yield* bots.list());
+  }).pipe(Effect.provide(layer)),
+);
+
 it.effect("supplies current role and memory only for registered Bot projects", () =>
   Effect.gen(function* () {
     const bots = yield* Bots.BotService;
@@ -385,6 +455,138 @@ it.effect("supplies current role and memory only for registered Bot projects", (
       assert.equal(yield* fs.readFileString(workspaceRoot + "/" + name), "user instructions");
     yield* bots.remove(bot.id);
     assert.equal(yield* context.forTurn(bot.id), "");
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect.each(["thread.archive", "thread.delete"] as const)(
+  "moves bound schedules on home repair, including a repair triggered by firing after %s",
+  (type) =>
+    Effect.gen(function* () {
+      const bots = yield* Bots.BotService;
+      const tasks = yield* Schedules.ScheduledTaskService;
+      const manager = yield* Threads.ThreadManagementService;
+      const bot = yield* bots.create(input);
+      const home = yield* bots.openHome(bot.id);
+      const ordinary = {
+        title: "定期確認",
+        projectId: bot.id,
+        threadId: home,
+        schedule: { type: "interval" as const, everyMs: 60000 },
+        workspaceStrategy: { type: "root" as const },
+        modelSelection: input.modelSelection,
+        prompt: "進捗を確認してください。",
+        enabled: true,
+        interactionMode: "default" as const,
+        runtimeMode: input.runtimeMode,
+      };
+      const { task } = yield* tasks.upsert(ordinary);
+      const paused = (yield* tasks.upsert({ ...ordinary, enabled: false })).task;
+      const separate = (yield* tasks.upsert({ ...ordinary, threadId: null })).task;
+      yield* manager.dispatch({ type, threadId: home, commandId: CommandId.make(type) });
+      if (type === "thread.archive") {
+        const next = yield* bots.openHome(bot.id);
+        const bound = (yield* tasks.list()).tasks.find((row) => row.id === task.id);
+        assert.equal(bound?.threadId, next);
+        assert.equal(bound?.nextRunAt, task.nextRunAt);
+      }
+      const result = (yield* tasks.runNow({ id: task.id })).task;
+      assert.equal(result.lastRunStatus, "succeeded", result.lastRunError ?? undefined);
+      const next = yield* bots.openHome(bot.id);
+      assert.notEqual(next, home);
+      assert.equal(result.threadId, next);
+      assert.deepEqual(
+        (yield* manager.getThreadProjection(next)).messages.map((m) => m.text),
+        [ordinary.prompt],
+      );
+      const { tasks: rows } = yield* tasks.list();
+      assert.deepEqual(
+        rows.find((row) => row.id === paused.id),
+        { ...paused, threadId: next },
+      );
+      assert.deepEqual(
+        rows.find((row) => row.id === separate.id),
+        separate,
+      );
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect("cleans only the deleted project's managed patrol after a successful delete", () =>
+  Effect.gen(function* () {
+    const bots = yield* Bots.BotService;
+    const tasks = yield* Schedules.ScheduledTaskService;
+    const projects = yield* Projects.ProjectService;
+    const one = yield* bots.create(input);
+    const two = yield* bots.create({ ...input, clientRequestId: "second" });
+    yield* bots.setLookAround({ botId: one.id, enabled: true });
+    yield* bots.setLookAround({ botId: two.id, enabled: true });
+    yield* Effect.flip(projects.delete({ projectId: one.id, commandId: CommandId.make("reject") }));
+    assert.lengthOf((yield* tasks.list()).tasks, 2);
+    const remove = { commandId: CommandId.make("remove"), projectId: one.id, force: true };
+    yield* projects.delete(remove);
+    yield* projects.delete(remove);
+    assert.deepEqual(
+      (yield* tasks.list()).tasks.map((task) => task.projectId),
+      [two.id],
+    );
+    assert.deepEqual(
+      (yield* bots.list()).map((bot) => bot.id),
+      [two.id],
+    );
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("records a storage failure and rolls back partially saved suggestions", () =>
+  Effect.gen(function* () {
+    const bots = yield* Bots.BotService;
+    const tasks = yield* Schedules.ScheduledTaskService;
+    const manager = yield* Threads.ThreadManagementService;
+    const sql = yield* SqlClient.SqlClient;
+    const bot = yield* bots.create(input);
+    const {
+      lookAround: { taskId: id },
+    } = yield* bots.setLookAround({ botId: bot.id, enabled: true });
+    assert.isNotNull(id);
+    yield* tasks.runNow({ id });
+    const check = (yield* manager.getShellSnapshot()).threads.find(
+      (t) => t.id !== bot.homeThreadId,
+    );
+    assert.isDefined(check);
+    yield* sql`CREATE TRIGGER fail_second BEFORE INSERT ON amu_bot_suggestions
+      WHEN NEW.title='二件目' BEGIN SELECT RAISE(ABORT,'test'); END`;
+    yield* Effect.flip(bots.suggest(bot.id, id, [item, { ...item, title: "二件目" }], check.id));
+    const task = (yield* tasks.list()).tasks[0];
+    assert.equal(task?.lastRunStatus, "failed");
+    assert.include(task?.lastRunError ?? "", "空き容量");
+    assert.isEmpty(yield* bots.suggestions(bot.id));
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("reports a patrol that ended without saving instead of claiming success", () =>
+  Effect.gen(function* () {
+    const bots = yield* Bots.BotService;
+    const tasks = yield* Schedules.ScheduledTaskService;
+    const manager = yield* Threads.ThreadManagementService;
+    const bot = yield* bots.create(input);
+    const {
+      lookAround: { taskId: id },
+    } = yield* bots.setLookAround({ botId: bot.id, enabled: true });
+    assert.isNotNull(id);
+    const task = (yield* tasks.runNow({ id })).task;
+    assert.equal(task.lastRunStatus, "running");
+    const check = (yield* manager.getShellSnapshot()).threads.find(
+      (t) => t.id !== bot.homeThreadId,
+    );
+    assert.isDefined(check);
+    yield* manager.dispatch({
+      type: "thread.delete",
+      threadId: check.id,
+      commandId: CommandId.make("end-patrol"),
+    });
+    const result = yield* tasks.subscribeList().pipe(
+      Stream.filter(({ tasks }) => tasks[0]?.lastRunStatus === "failed"),
+      Stream.runHead,
+    );
+    assert.include(Option.getOrThrow(result).tasks[0]?.lastRunError ?? "", "見回りが中断");
   }).pipe(Effect.provide(layer)),
 );
 
@@ -468,5 +670,42 @@ it.effect(
       assert.deepEqual(project.defaultModelSelection, original.modelSelection);
       assert.isFalse(yield* fs.exists(workspaceRoot + "/SOUL.md"));
       assert.equal(yield* fs.readFileString(workspaceRoot + "/saved.md"), input.soul);
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect("recovers a committed project deletion when patrol cleanup was interrupted", () =>
+  Effect.gen(function* () {
+    const bots = yield* Bots.BotService;
+    const tasks = yield* Schedules.ScheduledTaskService;
+    const sql = yield* SqlClient.SqlClient;
+    const bot = yield* bots.create(input);
+    yield* bots.setLookAround({ botId: bot.id, enabled: true });
+    yield* sql`UPDATE projection_projects SET deleted_at='2026-12-26T00:00:00.000Z' WHERE project_id=${bot.id}`;
+    const restarted = yield* Bots.BotService.pipe(Effect.provide(Layer.fresh(Bots.layer)));
+    assert.isEmpty(yield* restarted.list());
+    assert.isEmpty((yield* tasks.list()).tasks);
+    assert.isEmpty(yield* sql`SELECT 1 FROM amu_bots WHERE project_id=${bot.id}`);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "upgrades only the previous build's active Claude patrol, including its mode and reporting instructions",
+  () =>
+    Effect.gen(function* () {
+      const bots = yield* Bots.BotService;
+      const sql = yield* SqlClient.SqlClient;
+      const schedules = yield* Schedules.ScheduledTaskService;
+      const bot = yield* bots.create({
+        ...input,
+        modelSelection: { model: "sonnet", instanceId: ProviderInstanceId.make("claudeAgent") },
+      });
+      yield* bots.setLookAround({ botId: bot.id, enabled: true });
+      yield* sql`UPDATE scheduled_tasks SET enabled=1,interaction_mode='plan',prompt='old'`;
+      yield* Bots.BotService.pipe(Effect.provide(Layer.fresh(Bots.layer)));
+      const task = (yield* schedules.list()).tasks[0];
+      assert.equal(task?.interactionMode, "default");
+      assert.isTrue(task?.enabled);
+      assert.include(task?.prompt ?? "", "bot_suggest");
+      assert.isEmpty(yield* sql`SELECT task_id FROM scheduled_tasks WHERE enabled=1`);
     }).pipe(Effect.provide(layer)),
 );

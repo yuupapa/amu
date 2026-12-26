@@ -21,6 +21,8 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as PubSub from "effect/PubSub";
+import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
@@ -30,6 +32,7 @@ import * as ServerConfig from "../../config.ts";
 import * as Receipts from "../../orchestration-v2/CommandReceiptStore.ts";
 import * as Providers from "../../provider/ProviderRegistry.ts";
 import * as Schedules from "../../scheduledTasks/ScheduledTaskService.ts";
+import * as Lifecycle from "./BotLifecycle.ts";
 import * as Suggestions from "./BotSuggestions.ts";
 import { lookAroundPrompt, lookAroundTaskId, managingLookAround } from "./lookAround.ts";
 import * as Launch from "../../orchestration-v2/ThreadLaunchService.ts";
@@ -62,6 +65,7 @@ export class BotService extends Context.Service<
       id: ProjectId,
       taskId: ScheduledTaskId,
       items: readonly BotSuggestionItem[],
+      threadId: ThreadId,
     ) => Effect.Effect<number, BotError>;
     readonly suggestions: (id: ProjectId) => Effect.Effect<readonly BotSuggestion[], BotError>;
     readonly acceptSuggestion: (id: string) => Effect.Effect<ThreadId, BotError>;
@@ -71,6 +75,7 @@ export class BotService extends Context.Service<
   }
 >()("t3/amu/bots/BotService") {}
 
+const isBotError = Schema.is(BotError);
 const databaseError = (cause: unknown) => new BotError({ reason: "database", cause });
 const serviceError = (cause: unknown) => new BotError({ reason: "service", cause });
 
@@ -91,6 +96,25 @@ const make = Effect.gen(function* () {
   const version = yield* SubscriptionRef.make(0);
   const changed = SubscriptionRef.update(version, (n) => n + 1);
   yield* ensureBotRegistry(sql);
+  // Upgrade only managed patrols saved by the first Bots build.
+  const legacy = yield* sql<{
+    task_id: string;
+    instance: string;
+  }>`SELECT task_id,json_extract(model_selection_json,'$.instanceId') AS instance
+    FROM scheduled_tasks JOIN amu_bots ON task_id=look_around_task_id
+    WHERE enabled=1 AND task_id GLOB 'amu-look-around:*'`.pipe(Effect.mapError(databaseError));
+  if (legacy.length) {
+    const available = yield* providers.getProviders;
+    for (const task of legacy) {
+      const mode =
+        available.find((p) => p.instanceId === task.instance)?.driver === "claudeAgent"
+          ? "default"
+          : "plan";
+      yield* sql`UPDATE scheduled_tasks SET enabled=0,interaction_mode=${mode},prompt=${lookAroundPrompt} WHERE task_id=${task.task_id}`.pipe(
+        Effect.mapError(databaseError),
+      );
+    }
+  }
 
   const hydrate = Effect.fn("BotService.hydrate")(function* (
     row: Row,
@@ -240,6 +264,7 @@ const make = Effect.gen(function* () {
       .pipe(Effect.mapError(serviceError));
     return shell?.projectId === bot.id && !shell.archivedAt && !shell.deletedAt ? shell : null;
   });
+  const lifecycle = yield* Lifecycle.BotLifecycle;
   const ensureHome = Effect.fn("BotService.openHome")(function* (id: ProjectId) {
     const bot = yield* find(id);
     if (bot.folderStatus !== "ok")
@@ -248,10 +273,21 @@ const make = Effect.gen(function* () {
     if (shell) return shell.id;
     const home = ThreadId.make(yield* uuid);
     yield* launchHome(bot, home);
-    yield* sql`UPDATE amu_bots SET home_thread_id=${home} WHERE project_id=${id}`.pipe(
-      Effect.mapError(databaseError),
-      Effect.onError(() => discardUnused(home)),
-    );
+    // Move only the old home's bindings. A full upsert could change a pending
+    // run's due time, webhook credentials, or concurrent edits to its prompt.
+    const moved = yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          yield* sql`UPDATE amu_bots SET home_thread_id=${home} WHERE project_id=${id}`;
+          return yield* sql`UPDATE scheduled_tasks SET thread_id=${home}
+        WHERE project_id=${id} AND thread_id=${bot.homeThreadId} RETURNING task_id`;
+        }),
+      )
+      .pipe(
+        Effect.mapError(databaseError),
+        Effect.onError(() => discardUnused(home)),
+      );
+    if (moved.length) yield* PubSub.publish(lifecycle.scheduleChanges, undefined);
     yield* changed;
     return home;
   });
@@ -264,11 +300,56 @@ const make = Effect.gen(function* () {
     )?.driver;
     if (driver !== "codex" && driver !== "claudeAgent")
       return yield* new BotError({ reason: "unsupported" });
+    return driver;
   });
   const disableLookAround = (id: ScheduledTaskId) =>
     schedules
       .delete({ id })
       .pipe(Effect.provideService(managingLookAround, true), Effect.mapError(serviceError));
+  const projectDeleted = Effect.fn("BotService.projectDeleted")(function* (projectId: ProjectId) {
+    // A failed create may clean up its unused project while already holding
+    // the Bot lock. It has removed its registration before deleting the project.
+    const registered = yield* sql`SELECT 1 FROM amu_bots WHERE project_id=${projectId}`.pipe(
+      Effect.mapError(databaseError),
+    );
+    if (!registered.length) return;
+    yield* lock.withPermits(1)(
+      Effect.gen(function* () {
+        const [patrol] = yield* sql<{ task_id: ScheduledTaskId }>`
+        SELECT t.task_id FROM amu_bots b JOIN scheduled_tasks t
+        ON b.project_id=t.project_id AND b.look_around_task_id=t.task_id
+        WHERE b.project_id=${projectId} AND t.task_id GLOB 'amu-look-around:*'
+      `.pipe(Effect.mapError(databaseError));
+        if (patrol) yield* disableLookAround(patrol.task_id);
+        yield* defaults.forget(projectId);
+        yield* sql`DELETE FROM amu_bots WHERE project_id=${projectId}`.pipe(
+          Effect.mapError(databaseError),
+        );
+        yield* changed;
+      }),
+    );
+  });
+  // A crash can separate the project deletion commit from the hook. Only an
+  // explicit tombstone qualifies, never an unavailable workspace or folder.
+  const deleted = yield* sql<{ project_id: ProjectId }>`
+    SELECT b.project_id FROM amu_bots b JOIN projection_projects p ON p.project_id=b.project_id
+    WHERE p.deleted_at IS NOT NULL
+  `.pipe(Effect.mapError(databaseError));
+  for (const { project_id } of deleted) yield* projectDeleted(project_id);
+  yield* lifecycle.register({
+    projectDeleted,
+    scheduledThread: (taskId, projectId, threadId) =>
+      Effect.gen(function* () {
+        // The home may already have been repaired after the scheduler loaded
+        // this task. Resolve the current binding, including that race.
+        const bound = yield* sql`SELECT 1 FROM amu_bots b JOIN scheduled_tasks t
+        ON b.project_id=t.project_id AND b.home_thread_id=t.thread_id
+        WHERE t.project_id=${projectId} AND t.task_id=${taskId}`.pipe(
+          Effect.mapError(databaseError),
+        );
+        return bound.length ? yield* openHome(projectId) : threadId;
+      }),
+  });
   const configureLookAround = Effect.fn("BotService.configureLookAround")(function* (
     bot: Bot,
     input: BotLookAroundInput,
@@ -280,7 +361,7 @@ const make = Effect.gen(function* () {
         return yield* new BotError({
           reason: bot.folderStatus === "missing" ? "missing" : "files",
         });
-      yield* requireSupportedModel(bot.modelSelection);
+      const driver = yield* requireSupportedModel(bot.modelSelection);
       const prior = current
         ? (yield* schedules.list().pipe(Effect.mapError(serviceError))).tasks.find(
             (task) => task.id === current,
@@ -305,7 +386,7 @@ const make = Effect.gen(function* () {
           prompt: lookAroundPrompt,
           modelSelection: bot.modelSelection,
           runtimeMode: "approval-required",
-          interactionMode: "plan",
+          interactionMode: driver === "claudeAgent" ? "default" : "plan",
         })
         .pipe(Effect.provideService(managingLookAround, true), Effect.mapError(serviceError));
     } else if (current) yield* disableLookAround(current);
@@ -398,10 +479,33 @@ const make = Effect.gen(function* () {
   );
 
   const suggest = Effect.fn("BotService.suggest")(
-    function* (id: ProjectId, taskId: ScheduledTaskId, items: readonly BotSuggestionItem[]) {
+    function* (
+      id: ProjectId,
+      taskId: ScheduledTaskId,
+      items: readonly BotSuggestionItem[],
+      threadId: ThreadId,
+    ) {
       const bot = yield* find(id);
       if (bot.lookAround.taskId !== taskId) return yield* new BotError({ reason: "invalid" });
-      return yield* proposals.save(id, items);
+      // The report and the proposals commit together. A late response must
+      // never finish the next patrol or revive a disabled task.
+      return yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const count = items.length ? yield* proposals.save(id, items) : 0;
+            yield* schedules.reportLookAround(taskId, threadId).pipe(Effect.mapError(serviceError));
+            return count;
+          }),
+        )
+        .pipe(
+          Effect.mapError((e) => (isBotError(e) ? e : databaseError(e))),
+          // Persist the explanation only after the proposal transaction rolled back.
+          Effect.tapError((error) =>
+            error.reason === "database"
+              ? schedules.reportLookAround(taskId, threadId, "storage-failed").pipe(Effect.ignore)
+              : Effect.void,
+          ),
+        );
     },
     Effect.tap(() => changed),
     lock.withPermits(1),
@@ -456,5 +560,5 @@ const make = Effect.gen(function* () {
   });
 });
 export const layer = Layer.effect(BotService, make).pipe(
-  Layer.provide(Layer.merge(Files.layer, Receipts.layer)),
+  Layer.provide(Layer.mergeAll(Files.layer, Receipts.layer, Lifecycle.layer)),
 );

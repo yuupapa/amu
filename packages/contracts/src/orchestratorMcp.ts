@@ -212,7 +212,7 @@ export const OrchestratorMcpBotAskInput = Schema.Struct({
 export type OrchestratorMcpBotAskInput = typeof OrchestratorMcpBotAskInput.Type;
 
 export const OrchestratorMcpBotSuggestInput = Schema.Struct({
-  items: Schema.Array(BotSuggestionItem).check(Schema.isMinLength(1), Schema.isMaxLength(5)),
+  items: Schema.Array(BotSuggestionItem).check(Schema.isMaxLength(5)),
 });
 export type OrchestratorMcpBotSuggestInput = typeof OrchestratorMcpBotSuggestInput.Type;
 

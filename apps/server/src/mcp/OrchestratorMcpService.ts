@@ -2229,6 +2229,9 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const { scope, parent } = yield* loadThreadCaller(callerScope, "bot_suggest");
         const run = parent.runs.find(ThreadManagementService.isActiveRun);
+        const driver = (yield* loadProviders).find(
+          (p) => p.instanceId === scope.thread.providerInstanceId,
+        )?.driver;
         const taskId =
           run &&
           parent.messages.find((message) => message.role === "user" && message.runId === run.id)
@@ -2240,12 +2243,15 @@ const make = Effect.gen(function* () {
           !run ||
           run.providerInstanceId !== scope.thread.providerInstanceId ||
           parent.thread.runtimeMode !== "approval-required" ||
-          parent.thread.interactionMode !== "plan"
+          !(
+            (driver === "codex" && parent.thread.interactionMode === "plan") ||
+            (driver === "claudeAgent" && parent.thread.interactionMode === "default")
+          )
         ) {
           return yield* failure("capability_denied", "提案を保存できるのは見回り中だけです。");
         }
         const saved = yield* bots.value
-          .suggest(parent.thread.projectId, taskId, input.items)
+          .suggest(parent.thread.projectId, taskId, input.items, scope.thread.threadId)
           .pipe(Effect.mapError((e) => failure("invalid_request", e.message)));
         return { saved };
       }),

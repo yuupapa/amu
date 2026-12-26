@@ -1,4 +1,5 @@
 import {
+  BOT_LOOK_AROUND_ERRORS,
   CommandId,
   MessageId,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
@@ -39,6 +40,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as BotLifecycle from "../amu/bots/BotLifecycle.ts";
 
 import {
   isLookAroundTask,
@@ -224,6 +226,11 @@ interface WebhookDeliveryRow {
 export class ScheduledTaskService extends Context.Service<
   ScheduledTaskService,
   {
+    readonly reportLookAround: (
+      id: ScheduledTaskId,
+      threadId: ThreadId,
+      outcome?: "saved" | "storage-failed",
+    ) => Effect.Effect<void, ScheduledTaskError>;
     readonly list: () => Effect.Effect<ScheduledTaskListResult, ScheduledTaskError>;
     /** Emits the full task list on subscribe and again after every change (CRUD, run transitions, reschedules). */
     readonly subscribeList: () => Stream.Stream<ScheduledTaskListResult, ScheduledTaskError>;
@@ -325,7 +332,7 @@ const decodeRow = (row: ScheduledTaskRow, origin: WebhookOrigin | null = null) =
       id: row.task_id,
       title: row.title,
       prompt: row.prompt,
-      enabled: row.enabled === 1,
+      enabled: row.enabled === 1 || isLookAroundTask(row.task_id),
       schedule,
       projectId: row.project_id,
       threadId: row.thread_id,
@@ -363,7 +370,7 @@ export const listDueTasks = Effect.fn("ScheduledTaskService.listDueTasks")(funct
   const sql = yield* SqlClient.SqlClient;
   const rows = yield* sql<ScheduledTaskRow>`
     SELECT * FROM scheduled_tasks
-    WHERE enabled = 1 AND next_run_at IS NOT NULL
+    WHERE (enabled = 1 OR task_id GLOB 'amu-look-around:*') AND next_run_at IS NOT NULL
       AND next_run_at <= ${iso(now)} AND last_run_status <> 'running'
     ORDER BY next_run_at ASC, task_id ASC
   `;
@@ -395,6 +402,7 @@ export const listDueTasks = Effect.fn("ScheduledTaskService.listDueTasks")(funct
 export const layer = Layer.effect(
   ScheduledTaskService,
   Effect.gen(function* () {
+    const serviceScope = yield* Effect.scope;
     const sql = yield* SqlClient.SqlClient;
     const crypto = yield* Crypto.Crypto;
     const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
@@ -415,7 +423,8 @@ export const layer = Layer.effect(
     // Sliding(1) coalesces the dirty-signal: every notification triggers a
     // full list() re-emit anyway, so a slow subscriber only ever needs the
     // latest signal — an unbounded backlog would just grow memory.
-    const changesPubSub = yield* PubSub.sliding<void>(1);
+    const botLifecycle = yield* BotLifecycle.BotLifecycle;
+    const changesPubSub = botLifecycle.scheduleChanges;
     const notifyChanged = PubSub.publish(changesPubSub, undefined).pipe(Effect.asVoid);
 
     const selectAllRows = () => sql<ScheduledTaskRow>`
@@ -518,6 +527,8 @@ export const layer = Layer.effect(
       return task;
     });
 
+    // Managed patrols stay disabled on disk so a legacy scheduler cannot
+    // launch them without the read-only adapter policy.
     // Run-state columns (last_run_*, run_count) are intentionally absent from
     // the conflict clause: they are owned by the run transitions below, and a
     // concurrent settings save must not overwrite an in-flight increment.
@@ -562,7 +573,7 @@ export const layer = Layer.effect(
           ${task.id},
           ${task.title},
           ${task.prompt},
-          ${task.enabled ? 1 : 0},
+          ${task.enabled && !isLookAroundTask(task.id) ? 1 : 0},
           ${JSON.stringify(task.schedule)},
           ${task.projectId},
           ${task.threadId},
@@ -712,6 +723,68 @@ export const layer = Layer.effect(
         ),
       );
 
+    // A patrol is still running after launch. Only bot_suggest can record a
+    // successful report, including a report of zero suggestions.
+    const reportLookAround: ScheduledTaskService["Service"]["reportLookAround"] = (
+      id,
+      threadId,
+      outcome = "saved",
+    ) =>
+      Effect.gen(function* () {
+        const task = yield* loadTask(id);
+        const started = task.lastRunAt && DateTime.make(task.lastRunAt);
+        if (
+          !isLookAroundTask(id) ||
+          !started ||
+          Option.isNone(started) ||
+          task.lastRunStatus !== "running" ||
+          !threadId.startsWith(id + ":" + DateTime.toEpochMillis(started.value) + ":")
+        )
+          return yield* taskError("見回りの報告先が見つかりません。", { taskId: id });
+        const now = yield* localNow;
+        yield* markCompleted({
+          id,
+          startedAtIso: iso(started.value),
+          completedAtIso: iso(now),
+          nextRunAtIso: nextRunAt(task, now),
+          status: outcome === "saved" ? "succeeded" : "failed",
+          error: outcome === "saved" ? null : BOT_LOOK_AROUND_ERRORS.storage,
+        });
+        yield* notifyChanged;
+      });
+
+    const watchLookAround = (task: ScheduledTask, threadId: ThreadId, startedAtIso: string) =>
+      Effect.gen(function* () {
+        const waited = yield* Effect.result(
+          threadManagement.waitForThread({
+            projectId: task.projectId,
+            threadId,
+            timeoutMs: 60 * 60 * 1000,
+          }),
+        );
+        const interrupted =
+          Result.isFailure(waited) ||
+          waited.success.timedOut ||
+          ["cancelled", "interrupted"].includes(waited.success.run?.status ?? "");
+        const now = yield* localNow;
+        const current = yield* findTask(task.id);
+        if (!current || current.lastRunStatus !== "running" || current.lastRunAt !== startedAtIso)
+          return;
+        yield* markCompleted({
+          id: task.id,
+          startedAtIso,
+          completedAtIso: iso(now),
+          nextRunAtIso: nextRunAt(current, now),
+          status: "failed",
+          error: interrupted
+            ? BOT_LOOK_AROUND_ERRORS.interrupted
+            : BOT_LOOK_AROUND_ERRORS.missingReport,
+        });
+        yield* notifyChanged;
+      }).pipe(
+        Effect.catch((cause) => Effect.logWarning("Could not finalize Bot patrol", { cause })),
+      );
+
     const runTask = Effect.fn("ScheduledTaskService.runTask")(function* (
       task: ScheduledTask,
       trigger: "scheduled" | "manual" | "webhook",
@@ -778,6 +851,7 @@ export const layer = Layer.effect(
           if (reason !== null) return yield* new WebhookDeliverySkipped({ reason });
         }
 
+        if (isLookAroundTask(active.id) && active.lastRunStatus === "running") return active;
         yield* markRunning(active.id, startedAtIso);
         yield* notifyChanged;
 
@@ -820,22 +894,34 @@ export const layer = Layer.effect(
                 }),
               )
             : yield* Effect.exit(
-                threadManagement.sendToThread({
-                  projectId: active.projectId,
-                  commandId,
-                  threadId: ThreadId.make(active.threadId),
-                  messageId,
-                  scheduledTaskId: active.id,
-                  text: prompt,
-                  attachments: [],
-                  modelSelection: active.modelSelection,
-                  // Scheduled prompts must not interrupt tools in the bound thread.
-                  mode: "queue",
-                  createdBy: active.createdBy,
-                  creationSource: active.creationSource,
-                }),
+                botLifecycle
+                  .scheduledThread(active.id, active.projectId, ThreadId.make(active.threadId))
+                  .pipe(
+                    Effect.flatMap((threadId) =>
+                      threadManagement.sendToThread({
+                        projectId: active.projectId,
+                        commandId,
+                        threadId,
+                        messageId,
+                        scheduledTaskId: active.id,
+                        text: prompt,
+                        attachments: [],
+                        modelSelection: active.modelSelection,
+                        // Scheduled prompts must not interrupt tools in the bound thread.
+                        mode: "queue",
+                        createdBy: active.createdBy,
+                        creationSource: active.creationSource,
+                      }),
+                    ),
+                  ),
               );
 
+        if (isLookAroundTask(active.id) && result._tag === "Success") {
+          yield* watchLookAround(active, lookAroundThreadId(fireKey), startedAtIso).pipe(
+            Effect.forkIn(serviceScope),
+          );
+          return yield* loadTask(active.id);
+        }
         const completedAt = yield* localNow;
         const runSucceeded = result._tag === "Success";
         const lastRunStatus = runSucceeded ? ("succeeded" as const) : ("failed" as const);
@@ -1173,6 +1259,8 @@ export const layer = Layer.effect(
     const runNow: ScheduledTaskService["Service"]["runNow"] = (input: ScheduledTaskRunNowInput) =>
       Effect.gen(function* () {
         const task = yield* loadTask(input.id);
+        if (isLookAroundTask(task.id) && task.lastRunStatus === "running")
+          return yield* taskError("見回りの報告を待っています。", { taskId: task.id });
         if (task.schedule.type === "webhook") {
           // There is no request to render the prompt from.
           return yield* taskError("Webhook tasks run when their URL receives a request.", {
@@ -1385,7 +1473,6 @@ export const layer = Layer.effect(
 
     // Detached from the request so the HTTP response does not wait for the
     // run; scoped to the service so shutdown interrupts it.
-    const serviceScope = yield* Effect.scope;
 
     /**
      * Records one handled request on the span and in metrics. `outcome` is
@@ -1674,6 +1761,7 @@ export const layer = Layer.effect(
       });
 
     return ScheduledTaskService.of({
+      reportLookAround,
       list,
       subscribeList,
       upsert,
@@ -1686,4 +1774,4 @@ export const layer = Layer.effect(
       triggerWebhook,
     });
   }),
-);
+).pipe(Layer.provide(BotLifecycle.layer));

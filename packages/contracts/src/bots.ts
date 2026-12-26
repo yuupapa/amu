@@ -64,6 +64,15 @@ export const BotWriteProfileInput = Schema.Struct({
 });
 export type BotWriteProfileInput = typeof BotWriteProfileInput.Type;
 
+// Only these known, user-facing schedule errors can be displayed verbatim.
+export const BOT_LOOK_AROUND_ERRORS = {
+  interrupted: "見回りが中断されました。もう一度実行してください。",
+  missingReport:
+    "提案の保存を確認できませんでした。AI の接続と権限を確認して、もう一度実行してください。",
+  storage:
+    "提案を保存できませんでした。空き容量と書き込み権限を確認して、もう一度実行してください。",
+} as const;
+
 export const BotLookAroundInput = Schema.Struct({
   botId: ProjectId,
   enabled: Schema.Boolean,
