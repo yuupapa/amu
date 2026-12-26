@@ -1,3 +1,4 @@
+import { useLayoutEffect } from "react";
 import { themeCssLoadsRemoteFiles } from "@t3tools/shared/themeCss";
 import { shouldReduceMotion } from "./themeMotion";
 import { THEME_CSS_MAX_LENGTH } from "@t3tools/contracts";
@@ -8,6 +9,40 @@ import { THEME_CSS_MAX_LENGTH } from "@t3tools/contracts";
 let themeSheet: CSSStyleSheet | undefined;
 let appliedCss = "";
 let stopped = false;
+let decisions = 0;
+const bundled = new Set<string>();
+
+// Only the lazy loader of packaged assets registers exact sheet contents.
+// A theme name or id from an import is never proof of origin.
+export function registerBundledCss(css: string) {
+  bundled.add(css);
+}
+
+function syncThemeSheet() {
+  if (!themeSheet) return;
+  const show = decisions === 0 || bundled.has(appliedCss);
+  const sheets = document.adoptedStyleSheets;
+  if (show !== sheets.includes(themeSheet)) {
+    document.adoptedStyleSheets = show
+      ? [...sheets, themeSheet]
+      : sheets.filter((sheet) => sheet !== themeSheet);
+  }
+}
+
+// Detach untrusted rules before paint. Sampling rects or hit testing misses
+// pseudo-elements, delayed rules and obscured ancestors.
+export function protectDecision() {
+  decisions++;
+  syncThemeSheet();
+  return () => {
+    decisions--;
+    syncThemeSheet();
+  };
+}
+
+export function useDecisionProtection(active = true) {
+  useLayoutEffect(() => (active ? protectDecision() : undefined), [active]);
+}
 
 type RuleParent = Pick<CSSStyleSheet, "cssRules" | "deleteRule">;
 
@@ -105,13 +140,12 @@ export function applyThemeCss(css: string | undefined): void {
       sheet = undefined;
     }
   }
-  if (themeSheet || sheet) {
-    const others = document.adoptedStyleSheets.filter((item) => item !== themeSheet);
-    document.adoptedStyleSheets = sheet ? [...others, sheet] : others;
-  }
+  if (themeSheet)
+    document.adoptedStyleSheets = document.adoptedStyleSheets.filter((item) => item !== themeSheet);
   themeSheet = sheet;
   appliedCss = sheet ? next : "";
   stopped = reduce;
+  syncThemeSheet();
 }
 
 export function refreshThemeMotion(): void {

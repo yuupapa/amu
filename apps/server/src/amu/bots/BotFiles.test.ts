@@ -1,3 +1,6 @@
+import { vi } from "vite-plus/test";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Inject a failure into the native rename used by BotFiles.
+import * as NodeFSP from "node:fs/promises";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
@@ -7,6 +10,8 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
 import * as BotFiles from "./BotFiles.ts";
+
+vi.mock("node:fs/promises", { spy: true });
 
 const setup = Effect.gen(function* () {
   const files = yield* BotFiles.BotFiles;
@@ -18,6 +23,41 @@ const setup = Effect.gen(function* () {
 });
 
 it.layer(BotFiles.layer.pipe(Layer.provideMerge(NodeServices.layer)))("BotFiles", (it) => {
+  it.effect.each(["failure", "changed", "append", "during rollback"] as const)(
+    "recovers a two-file edit on %s",
+    (scenario) =>
+      Effect.gen(function* () {
+        const { files, path, input } = yield* setup;
+        const root = yield* files.prepare(input);
+        const { revision } = yield* files.read(root);
+        const original = yield* Effect.promise(
+          async () => (await vi.importActual<typeof NodeFSP>("node:fs/promises")).rename,
+        );
+        const soul = path.join(root, "SOUL.md");
+        const memory = path.join(root, "MEMORY.md");
+        vi.mocked(NodeFSP.rename).mockImplementation(async (from, to) => {
+          if (to === memory) {
+            if (scenario === "changed") await NodeFSP.writeFile(soul, "other writer");
+            throw new Error("replace failed");
+          }
+          await original(from, to);
+          if (from === soul && scenario === "during rollback")
+            await NodeFSP.writeFile(soul, "other writer");
+          if (to === soul && scenario === "append") await NodeFSP.appendFile(memory, "new entry");
+        });
+        const error = yield* Effect.flip(
+          files.write(root, { revision, soul: "edited", memory: "mine" }),
+        ).pipe(Effect.ensuring(Effect.sync(() => vi.mocked(NodeFSP.rename).mockReset())));
+        const concurrent = scenario === "changed" || scenario === "during rollback";
+        expect(error.reason).toBe(
+          concurrent ? "rollback" : scenario === "append" ? "conflict" : "files",
+        );
+        const profile = yield* files.read(root);
+        expect(profile.soul).toBe(concurrent ? "other writer" : input.soul);
+        expect(profile.memory).toBe(scenario === "append" ? "new entry" : "");
+      }),
+  );
+
   it.effect("creates separate, contained folders and instructions even for identical names", () =>
     Effect.gen(function* () {
       const { files, fs, path, input } = yield* setup;

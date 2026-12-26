@@ -22,6 +22,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   OrchestrationV2ThreadProjectionJson,
+  RunId,
   ScheduledTaskId,
   type ServerProvider,
   ThreadId,
@@ -357,6 +358,41 @@ it.effect.each(
       assert.equal(turnItem?.text, task.prompt);
       assert.equal(turnItem?.scheduledTaskId, task.id);
     }).pipe(Effect.provide(Layer.mergeAll(harness.layer, layerScheduledTasks)));
+  },
+);
+
+it.effect(
+  "an empty Bot home has no setup to resume or retry; ordinary root launches still run setup",
+  () => {
+    const harness = makeHarness();
+    return Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const home = launchInput({ command: "command:home", thread: "thread:home" });
+      const first = yield* launches.launch(home, "bot-home");
+      assert.isEmpty(first.projection.runs);
+      assert.isTrue((yield* launches.launch(home)).resumed);
+      yield* Effect.flip(
+        launches.retryPreparation({
+          commandId: CommandId.make("command:home:retry"),
+          threadId: home.threadId,
+          runId: RunId.make("no-preparation"),
+        }),
+      );
+      const ordinary = {
+        ...launchInput({ command: "command:ordinary", thread: "thread:ordinary" }),
+        purpose: "bot-home",
+      };
+      yield* launches.launch(ordinary);
+      yield* waitUntil(() =>
+        Effect.sync(() =>
+          harness.runSetup.mock.calls.some(([args]) => args.threadId === ordinary.threadId),
+        ),
+      );
+      assert.deepEqual(
+        harness.runSetup.mock.calls.map(([args]) => args.threadId),
+        [ordinary.threadId],
+      );
+    }).pipe(Effect.provide(harness.layer));
   },
 );
 

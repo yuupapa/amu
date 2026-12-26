@@ -108,6 +108,7 @@ export class BotError extends Schema.TaggedError<BotError>()("BotError", {
   reason: Schema.Literals([
     "missing",
     "conflict",
+    "rollback",
     "unsafe",
     "files",
     "invalid",
@@ -127,6 +128,8 @@ export class BotError extends Schema.TaggedError<BotError>()("BotError", {
         return this.file
           ? this.file + " が見つかりません。ファイルを元の場所に戻して再読み込みしてください。"
           : "フォルダが見つかりません。";
+      case "rollback":
+        return "保存に失敗し、SOUL.md を元に戻せませんでした。SOUL.md と MEMORY.md の内容を確認してください。";
       case "conflict":
         return "役割か記憶が変更されました。最新の内容を読み込んでから、もう一度編集してください。";
       case "unsafe":

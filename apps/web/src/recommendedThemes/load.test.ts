@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { RECOMMENDED_THEMES } from "@t3tools/shared/recommendedThemes";
 import { themeCssLoadsRemoteFiles } from "@t3tools/shared/themeCss";
-import { applyThemeCss } from "../themeCss";
+import { applyThemeCss, protectDecision } from "../themeCss";
 import { installThemeRecovery } from "../themeRecovery";
 import { setStopMotion } from "../themeMotion";
 import {
@@ -77,6 +77,13 @@ it.each(RECOMMENDED_THEMES)(
     expect(bundle.definition.label).toBe(item.name);
     expect(await previewRecommendedTheme(item.id)).toBe(true);
     expect(root.dataset.appliedRecommendation).toBe(item.id);
+    const before = css();
+    const close = protectDecision();
+    try {
+      expect(css()).toBe(before);
+    } finally {
+      close();
+    }
     expect(root.classList.contains("dark")).toBe(item.appearance === "dark");
     expect(wallpaper().length > 0).toBe(item.number === 8);
     expect(localStorage.getItem(storageKey)).toBe(item.slug);

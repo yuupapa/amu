@@ -65,6 +65,7 @@ const threads = Threads.layer.pipe(
     }),
   ),
 );
+const setupCalls = new Set<string>();
 const services = Layer.mergeAll(
   Runtime.layerProjectService.pipe(
     Layer.provide(
@@ -119,10 +120,12 @@ const services = Layer.mergeAll(
   Layer.mock(Terminals.TerminalManager)({}),
   Layer.mock(GitWorkflow.GitWorkflowService)({}),
   Layer.mock(Setup.ProjectSetupScriptRunner)({
-    runForThread: ({ threadId }) =>
-      threadId.startsWith("amu-look-around:")
+    runForThread: ({ threadId }) => {
+      setupCalls.add(threadId);
+      return threadId.startsWith("amu-look-around:")
         ? Effect.die("Patrol attempted to execute a project script")
-        : Effect.succeed({ status: "no-script" as const }),
+        : Effect.succeed({ status: "no-script" as const });
+    },
   }),
   Layer.mock(Text.TextGeneration)({}),
 );
@@ -157,6 +160,8 @@ it.effect(
       assert.deepEqual(bot.lookAround, { enabled: false, taskId: null });
       const home = yield* bots.openHome(bot.id);
       assert.equal(home, bot.homeThreadId);
+      assert.isFalse(setupCalls.has(home));
+      assert.isEmpty((yield* manager.getThreadProjection(home)).runs);
       assert.equal((yield* manager.getThreadShell(home))?.projectId, bot.id);
       assert.equal((yield* bots.readProfile(bot.id)).soul, input.soul);
       const updated = yield* bots.update({ botId: bot.id, name: "担当者", runtimeMode: "auto" });
@@ -176,6 +181,7 @@ it.effect(
         soul: "別の役割",
       });
       assert.equal(adopted.id, bot.id);
+      assert.isFalse(setupCalls.has(adopted.homeThreadId!));
       assert.equal((yield* bots.readProfile(bot.id)).soul, input.soul);
       assert.equal(
         (yield* Effect.flip(
@@ -209,6 +215,7 @@ it.effect(
         });
         assert.notEqual(a, threadId);
         assert.equal(a, b);
+        assert.isFalse(setupCalls.has(a));
         assert.equal((yield* bots.readProfile(bot.id)).memory, "記録");
       }
       yield* fs.rename(bot.workspaceRoot, bot.workspaceRoot + "-offline");

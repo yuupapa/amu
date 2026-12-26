@@ -1,3 +1,4 @@
+import { useDecisionProtection } from "../../themeCss";
 import {
   type ProviderApprovalDecision,
   type ProviderApprovalOption,
@@ -37,6 +38,7 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
   options = DEFAULT_APPROVAL_OPTIONS,
   onRespondToApproval,
 }: ComposerPendingApprovalActionsProps) {
+  useDecisionProtection();
   const primaryOptions = options.filter(
     (option) => option.decision === "decline" || option.decision === "accept",
   );

@@ -1,5 +1,7 @@
 import { MessageId, ThreadId } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
+import * as Fiber from "effect/Fiber";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
@@ -49,7 +51,7 @@ it.effect("a message queued at the desktop leaves the phone's run on the phone",
     );
     expect(yield* requesters.isRemote(threadId)).toBe(true);
     // Answering a question of the running turn at the desktop moves it there.
-    yield* requesters.note({ threadId, messageId: null, remote: false });
+    yield* requesters.answer(threadId, false, Effect.void);
     expect(yield* requesters.isRemote(threadId)).toBe(false);
   }),
 );
@@ -76,6 +78,35 @@ it.effect("a message steered from the phone into the desktop's turn moves it to 
     runs.push({ status: "running", userMessageId: desk, startedAt: null });
     yield* requesters.note({ threadId, messageId: phone, remote: true });
     yield* requesters.accepted(threadId, phone);
+    expect(yield* requesters.isRemote(threadId)).toBe(true);
+  }),
+);
+
+it.effect("a rejected answer cannot redirect an accepted answer or a racing open", () =>
+  Effect.gen(function* () {
+    const { requesters } = yield* setup;
+    yield* Effect.flip(requesters.answer(threadId, true, Effect.fail("rejected")));
+    expect(yield* requesters.isRemote(threadId)).toBe(false);
+    const entered = yield* Deferred.make<void>();
+    const commit = yield* Deferred.make<void>();
+    const first = yield* requesters
+      .answer(
+        threadId,
+        true,
+        Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(commit))),
+      )
+      .pipe(Effect.forkChild);
+    yield* Deferred.await(entered);
+    const open = yield* requesters.isRemote(threadId).pipe(Effect.forkChild);
+    const second = yield* requesters
+      .answer(threadId, false, Effect.fail("duplicate"))
+      .pipe(Effect.flip, Effect.forkChild);
+    yield* Effect.yieldNow;
+    expect(open.pollUnsafe()).toBeUndefined();
+    yield* Deferred.succeed(commit, undefined);
+    yield* Fiber.join(first);
+    expect(yield* Fiber.join(open)).toBe(true);
+    expect(yield* Fiber.join(second)).toBe("duplicate");
     expect(yield* requesters.isRemote(threadId)).toBe(true);
   }),
 );

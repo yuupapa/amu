@@ -1,3 +1,4 @@
+import { registerBundledCss } from "../themeCss";
 import { EnvironmentThemeFile } from "@t3tools/contracts";
 import type { RECOMMENDED_THEMES } from "@t3tools/shared/recommendedThemes";
 import * as Schema from "effect/Schema";
@@ -21,6 +22,7 @@ export async function loadRecommendedTheme(item: Recommendation) {
       ? createVividThemeColors(item.appearance, file.canvas, file.accent)
       : getStandardThemeColors(item.appearance);
   const css = (file.css ?? "") + "\n" + labelContrast(item.number);
+  registerBundledCss(css);
   const definition = {
     id: item.slug,
     label: item.name,

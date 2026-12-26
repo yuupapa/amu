@@ -188,18 +188,21 @@ const make = Effect.gen(function* () {
   ) =>
     Effect.gen(function* () {
       return yield* launch
-        .launch({
-          commandId: yield* command,
-          threadId,
-          projectId: bot.id,
-          title: bot.name,
-          modelSelection: bot.modelSelection,
-          runtimeMode: bot.runtimeMode,
-          interactionMode: "default",
-          workspaceStrategy: { type: "root" },
-          createdBy: "user",
-          creationSource: "web",
-        })
+        .launch(
+          {
+            commandId: yield* command,
+            threadId,
+            projectId: bot.id,
+            title: bot.name,
+            modelSelection: bot.modelSelection,
+            runtimeMode: bot.runtimeMode,
+            interactionMode: "default",
+            workspaceStrategy: { type: "root" },
+            createdBy: "user",
+            creationSource: "web",
+          },
+          "bot-home",
+        )
         .pipe(Effect.mapError(serviceError));
     });
   const discardUnused = (threadId: ThreadId) =>

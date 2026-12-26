@@ -1218,6 +1218,8 @@ const layerWsCoreRpc = (
   serverBrowser: ServerBrowser.ServerBrowser["Service"],
   /** Records whether this client's messages come from another device. */
   noteRequester: (threadId: ThreadId, messageId: MessageId | null) => Effect.Effect<void>,
+  answer: RemoteRequesters.RemoteRequesters["Service"]["answer"],
+  remote: boolean,
   acceptRequest: (threadId: ThreadId, messageId: MessageId) => Effect.Effect<void>,
 ) =>
   ServerWsCoreRpcGroup.toLayer(
@@ -1965,9 +1967,7 @@ const layerWsCoreRpc = (
             Effect.andThen(
               command.type === "message.dispatch"
                 ? noteRequester(command.threadId, command.messageId)
-                : command.type === "runtime-request.respond"
-                  ? noteRequester(command.threadId, null)
-                  : Effect.void,
+                : Effect.void,
             ),
             Effect.andThen(
               startup
@@ -1982,7 +1982,11 @@ const layerWsCoreRpc = (
                             "creationSource" in command ? command.creationSource : "web",
                         }),
                       )
-                  ).pipe(Effect.provide(intakeContext)),
+                  ).pipe(Effect.provide(intakeContext), (dispatch) =>
+                    command.type === "runtime-request.respond"
+                      ? answer(command.threadId, remote, dispatch)
+                      : dispatch,
+                  ),
                 )
                 .pipe(
                   Effect.tap(() =>
@@ -3398,6 +3402,8 @@ const layerWsRpc = (
       serverBrowser,
       (threadId, messageId) =>
         remoteRequesters.note({ threadId, messageId, remote: !desktopSession }),
+      remoteRequesters.answer,
+      !desktopSession,
       remoteRequesters.accepted,
     ),
   );

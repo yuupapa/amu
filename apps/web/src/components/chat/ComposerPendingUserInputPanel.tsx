@@ -1,3 +1,4 @@
+import { useDecisionProtection } from "../../themeCss";
 import { type RuntimeRequestId } from "@t3tools/contracts";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { type PendingUserInput } from "../../session-logic";
@@ -38,6 +39,7 @@ export const ComposerPendingUserInputPanel = memo(function ComposerPendingUserIn
   onCustomAnswer,
   onDismiss,
 }: PendingUserInputPanelProps) {
+  useDecisionProtection(pendingUserInputs.length > 0);
   if (pendingUserInputs.length === 0) return null;
   const activePrompt = pendingUserInputs[0];
   if (!activePrompt) return null;

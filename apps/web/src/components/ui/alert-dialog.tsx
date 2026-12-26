@@ -1,5 +1,6 @@
 "use client";
 
+import { useDecisionProtection } from "../../themeCss";
 import { AlertDialog as AlertDialogPrimitive } from "@base-ui/react/alert-dialog";
 
 import { cn } from "~/lib/utils";
@@ -15,6 +16,7 @@ const AlertDialog = AlertDialogPrimitive.Root;
 const AlertDialogPortal = AlertDialogPrimitive.Portal;
 
 function AlertDialogBackdrop({ className, ...props }: AlertDialogPrimitive.Backdrop.Props) {
+  useDecisionProtection();
   return (
     <AlertDialogPrimitive.Backdrop
       forceRender

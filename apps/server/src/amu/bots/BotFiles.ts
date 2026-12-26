@@ -295,12 +295,50 @@ async function read(root: string): Promise<BotProfile> {
   };
 }
 
+async function restoreSoul(
+  root: string,
+  installed: NodeFS.Stats,
+  expected: string,
+  original: string,
+) {
+  const dest = NodePath.join(root, "SOUL.md");
+  const saved = dest + "." + NodeCrypto.randomUUID() + ".recovery";
+  // Move before checking ownership. A concurrent replacement must never be
+  // clobbered by rollback. link fails if another writer has recreated dest.
+  await directory(root);
+  const before = await NodeFSP.lstat(dest);
+  if (
+    before.ino !== installed.ino ||
+    before.dev !== installed.dev ||
+    (await readText(dest)) !== expected
+  )
+    throw new BotError({ reason: "conflict" });
+  await NodeFSP.rename(dest, saved);
+  try {
+    const stat = await NodeFSP.lstat(saved);
+    if (
+      stat.ino !== installed.ino ||
+      stat.dev !== installed.dev ||
+      (await readText(saved)) !== expected
+    )
+      throw new BotError({ reason: "conflict" });
+    await NodeFSP.writeFile(dest, original, { flag: "wx", mode: 0o600 });
+  } catch (cause) {
+    // If both paths now have new content, retain the recovery copy as well.
+    await NodeFSP.link(saved, dest);
+    await NodeFSP.unlink(saved);
+    throw cause;
+  }
+  await NodeFSP.unlink(saved);
+}
+
 async function write(root: string, edit: ProfileEdit) {
   const current = await profileText(root);
   if (current.revision !== edit.revision) throw new BotError({ reason: "conflict" });
   // Stage only changed files. Re-read both immediately before replacing them, since
   // the provider may update MEMORY.md independently of the service's write lock.
-  const pending = new Map<string, string>();
+  const pending = new Map<string, { dest: string; previous: string }>();
+  let installed: NodeFS.Stats | undefined;
   try {
     for (const field of ["soul", "memory"] as const) {
       const value = edit[field];
@@ -308,15 +346,31 @@ async function write(root: string, edit: ProfileEdit) {
       const dest = NodePath.join(root, field.toUpperCase() + ".md");
       const temp = dest + "." + NodeCrypto.randomUUID() + ".tmp";
       await NodeFSP.writeFile(temp, value, { flag: "wx", mode: 0o600 });
-      pending.set(temp, dest);
+      pending.set(temp, { dest, previous: current[field] });
     }
     if ((await profileText(root)).revision !== edit.revision) {
       throw new BotError({ reason: "conflict" });
     }
-    for (const [temp, dest] of pending) {
+    for (const [temp, { dest, previous }] of pending) {
+      const first = pending.size === 2 ? await NodeFSP.lstat(temp) : undefined;
+      if ((await readText(dest)) !== previous) throw new BotError({ reason: "conflict" });
       await NodeFSP.rename(temp, dest);
+      installed = first;
       pending.delete(temp);
     }
+  } catch (cause) {
+    if (installed) {
+      try {
+        await restoreSoul(root, installed, edit.soul!, current.soul);
+      } catch (rollback) {
+        throw new BotError({
+          reason: "rollback",
+          file: "SOUL.md",
+          cause: new AggregateError([cause, rollback]),
+        });
+      }
+    }
+    throw cause;
   } finally {
     for (const temp of pending.keys()) await NodeFSP.unlink(temp).catch(() => undefined);
   }

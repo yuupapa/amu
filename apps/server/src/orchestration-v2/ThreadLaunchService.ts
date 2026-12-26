@@ -168,6 +168,7 @@ export class ThreadLaunchService extends Context.Service<
   {
     readonly launch: (
       input: ThreadLaunchInput,
+      purpose?: "bot-home",
     ) => Effect.Effect<ThreadLaunchResult, ThreadLaunchError>;
     /**
      * Fails when a new worktree's base ref cannot give provisioning a commit.
@@ -758,7 +759,7 @@ const make = Effect.gen(function* () {
   });
 
   const launch: ThreadLaunchService["Service"]["launch"] = Effect.fn("ThreadLaunchService.launch")(
-    function* (input) {
+    function* (input, purpose) {
       yield* ProjectCloneTracker.rejectCommandsDuringClone(cloneTracker, {
         type: "thread.create",
         projectId: input.projectId,
@@ -947,7 +948,13 @@ const make = Effect.gen(function* () {
                 branch: workspaceStrategy.branch,
               }
             : workspaceStrategy;
-        if (shouldSchedule) {
+        // Bot homes are empty root threads. No prepared run exists for startup or retry
+        // to resume. Keep this decision outside the client-supplied launch input.
+        const emptyHome =
+          purpose === "bot-home" &&
+          input.workspaceStrategy.type === "root" &&
+          !input.initialMessage;
+        if (shouldSchedule && !emptyHome) {
           const ownsPreparation = yield* reservePreparation(input.commandId);
           if (ownsPreparation) {
             yield* Effect.gen(function* () {

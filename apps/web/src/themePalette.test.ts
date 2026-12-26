@@ -1,3 +1,5 @@
+import { RECOMMENDED_THEMES } from "@t3tools/shared/recommendedThemes";
+import { loadRecommendedTheme } from "./recommendedThemes/load";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { converter } from "culori/fn";
 import { AMU_THEMES, BUILT_IN_THEMES, THEME_COLOR_ROLES } from "@t3tools/shared/themePalettes";
@@ -81,6 +83,32 @@ function contrastRatio(first: string, second: string): number {
   const darker = Math.min(luminance(first), luminance(second));
   return (lighter + 0.05) / (darker + 0.05);
 }
+
+it.each(RECOMMENDED_THEMES)("keeps error and warning text readable for $slug", async (item) => {
+  const { definition } = await loadRecommendedTheme(item);
+  const { readTheme } = await import("./recommendedThemes/assets");
+  const source = (await readTheme(item.slug)) as {
+    variants?: Partial<Record<"light" | "dark", Record<string, string>>>;
+  };
+  const palettes = [definition.colors];
+  for (const mode of ["light", "dark"] as const) {
+    const variant = source.variants?.[mode];
+    if (variant) palettes.push({ ...getDefaultThemeColors(mode), ...variant });
+  }
+  for (const colors of palettes) {
+    for (const [foreground, surface] of [
+      [colors.errorForeground, colors.errorSurface],
+      [colors.warningForeground, colors.warningSurface],
+    ] as const) {
+      for (const background of [surface, colors.canvas]) {
+        expect(
+          contrastRatio(foreground, background),
+          foreground + " on " + background,
+        ).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  }
+});
 
 describe("theme files", () => {
   it("keeps every built-in palette value in canonical OKLCH form", () => {

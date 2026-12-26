@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
-import { applyThemeCss, refreshThemeMotion } from "./themeCss";
+import { protectDecision, applyThemeCss, refreshThemeMotion } from "./themeCss";
 import { setStopMotion, watchThemeMotion } from "./themeMotion";
 import { installThemeRecovery } from "./themeRecovery";
 import { getThemeSnapshot, refreshTheme, setTheme } from "./hooks/useTheme";
@@ -126,4 +126,25 @@ it.each([true, false])("recovers a hidden interface with storage writable = %s",
   } finally {
     cleanup();
   }
+});
+
+it("keeps custom sheets detached across overlapping decisions and live previews", () => {
+  applyThemeCss("body {display:none!important}");
+  expect(text()).toContain("none");
+  const closeFirst = protectDecision();
+  const closeLast = protectDecision();
+  try {
+    expect(text()).toBe("");
+    applyThemeCss("body::after {content:'cover';position:fixed;inset:0}");
+    refreshThemeMotion();
+    expect(text()).toBe("");
+  } finally {
+    closeFirst();
+    try {
+      expect(text()).toBe("");
+    } finally {
+      closeLast();
+    }
+  }
+  expect(text()).toContain("cover");
 });
