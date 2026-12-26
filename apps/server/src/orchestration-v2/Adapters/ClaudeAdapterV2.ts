@@ -126,6 +126,7 @@ import {
 } from "@t3tools/provider-core/server/mcpToolPresentation";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import { botAskApproval } from "../../amu/bots/botApproval.ts";
 import { isLookAroundThread } from "../../amu/bots/lookAround.ts";
 import {
   checkLookAroundSession,
@@ -7281,7 +7282,15 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           }
 
           const requestKind = providerRequestKindFromClaudeTool(toolName);
+          const botPrompt =
+            toolName === "mcp__t3-code__bot_ask"
+              ? yield* botAskApproval(
+                  toolInput,
+                  (yield* mcpSessions.read(context.input.threadId))?.resolveProjectTitle,
+                )
+              : undefined;
           const prompt =
+            botPrompt ??
             callbackOptions.title ??
             callbackOptions.description ??
             callbackOptions.decisionReason ??

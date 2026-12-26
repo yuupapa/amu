@@ -643,7 +643,16 @@ export const layerWithOptions = (
                   browserToolsAvailable,
                   capabilities,
                 });
-                yield* mcpSessions.set(credential.config);
+                yield* mcpSessions.set({
+                  ...credential.config,
+                  resolveProjectTitle: (id) =>
+                    Option.isSome(projectService)
+                      ? projectService.value.getById(id).pipe(
+                          Effect.map((row) => Option.getOrUndefined(row)?.title),
+                          Effect.catch(() => Effect.succeed(undefined)),
+                        )
+                      : Effect.succeed(undefined),
+                });
                 reserveMcpCredential(threadId, credential.config.providerSessionId);
                 return { mcpCredentialId: credential.config.providerSessionId, issued: true };
               }),

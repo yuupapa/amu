@@ -120,6 +120,7 @@ import { codexAppServerArgs, resolveCodexLaunchArgs } from "../../provider/codex
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import { codexBotAskApproval } from "../../amu/bots/botApproval.ts";
 import { isLookAroundThread, lookAroundPrompt } from "../../amu/bots/lookAround.ts";
 import {
   checkLookAroundServers,
@@ -5613,13 +5614,18 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 ? payload.elicitationId
                 : `mcp-elicitation:${payload.serverName}`;
             const described = describeMcpElicitation(payload);
+            const botPrompt = yield* codexBotAskApproval(
+              payload,
+              (yield* Ref.get(runningDynamicToolsByTurn)).get(context.nativeTurnId)?.values(),
+              (yield* mcpSessions.read(context.input.threadId))?.resolveProjectTitle,
+            );
             const artifacts = yield* buildApprovalRequestArtifacts({
               context,
               nativeItemId: nativeRequestId,
               nativeRequestId,
               requestKind: "mcp-elicitation",
-              prompt: payload.message,
-              appName: described.appName,
+              prompt: botPrompt ?? payload.message,
+              appName: botPrompt ? "Bot への依頼" : described.appName,
               options: described.options,
             });
             const decision = yield* Deferred.make<ProviderApprovalDecision, never>();

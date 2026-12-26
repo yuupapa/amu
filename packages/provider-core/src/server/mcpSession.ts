@@ -1,4 +1,5 @@
-import type { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import type * as Effect from "effect/Effect";
 
 export interface McpProviderSessionConfig {
   readonly environmentId: EnvironmentId;
@@ -7,6 +8,8 @@ export interface McpProviderSessionConfig {
   readonly providerInstanceId: ProviderInstanceId;
   readonly endpoint: string;
   readonly authorizationHeader: string;
+  /** For displaying the destination of an approval. Never sent to the provider. */
+  readonly resolveProjectTitle?: (id: ProjectId) => Effect.Effect<string | undefined>;
   /**
    * Whether this credential includes the "preview" capability. Adapters read
    * it to keep developer instructions truthful: when the user withholds agent
