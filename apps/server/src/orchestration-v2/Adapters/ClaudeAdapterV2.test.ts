@@ -194,6 +194,22 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
     assert.include(options.settings, { showThinkingSummaries: true });
   });
 
+  it("requires approval for Bot requests despite the normal MCP wildcard, preserving stricter rules", () => {
+    const options = ClaudeAdapterV2.makeClaudeQueryOptions({
+      modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+      nativeThreadId: "approval-thread",
+      resume: false,
+      cwd: "/workspace",
+      requireBotApproval: true,
+      allowedTools: [ClaudeAdapterV2.CLAUDE_T3_MCP_TOOL_WILDCARD],
+      sdkSettings: { permissions: { ask: ["Bash"], deny: ["Write"] } },
+    });
+    assert.deepEqual(typeof options.settings === "object" && options.settings.permissions, {
+      ask: ["Bash", "mcp__t3-code__bot_ask"],
+      deny: ["Write"],
+    });
+  });
+
   it("preserves an explicit omitted thinking display", () => {
     const options = ClaudeAdapterV2.makeClaudeQueryOptions({
       modelSelection: CLAUDE_TEST_MODEL_SELECTION,

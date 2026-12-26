@@ -852,6 +852,7 @@ export const layerQueryRunner: Layer.Layer<
 
 export function makeClaudeQueryOptions(input: {
   readonly appThreadId?: ThreadId;
+  readonly requireBotApproval?: boolean;
   readonly modelSelection: ModelSelection;
   readonly nativeThreadId: string;
   readonly resume: boolean;
@@ -903,13 +904,27 @@ export function makeClaudeQueryOptions(input: {
       : typeof input.sdkSettings === "object" && input.sdkSettings !== null
         ? ({ ...input.sdkSettings, ...selectionSettings } as ClaudeSdkSettings)
         : selectionSettings;
-  const effectiveQuerySettings =
+  const compactSettings =
     input.settings?.autoCompactWindow === undefined || input.settings.autoCompactWindow.length === 0
       ? querySettings
       : ({
           ...(typeof querySettings === "object" && querySettings !== null ? querySettings : {}),
           autoCompactWindow: Number(input.settings.autoCompactWindow),
         } as ClaudeSdkSettings);
+  // The normal T3 wildcard would otherwise skip the approval callback.
+  // Keep any existing deny and ask rules, including user-configured restrictions.
+  const effectiveQuerySettings =
+    input.requireBotApproval && typeof compactSettings !== "string"
+      ? {
+          ...compactSettings,
+          permissions: {
+            ...compactSettings?.permissions,
+            ask: [
+              ...new Set([...(compactSettings?.permissions?.ask ?? []), "mcp__t3-code__bot_ask"]),
+            ],
+          },
+        }
+      : compactSettings;
   const options: ClaudeAgentSdkQueryOptions = {
     model: compiledSelection.apiModelId,
     tools: claudeAgentSdkQueryToolsForSdk(selectedTools),
@@ -7554,6 +7569,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             resumeSessionAt !== undefined || openedWithResume || hasPersistedProviderTurn;
           const queryOptions = makeClaudeQueryOptions({
             appThreadId: turnInput.threadId,
+            requireBotApproval:
+              mcpSession !== undefined &&
+              queryPolicy.installPermissionCallback &&
+              !isLookAroundThread(turnInput.threadId),
             modelSelection: turnInput.modelSelection,
             nativeThreadId,
             resume: shouldResume,
