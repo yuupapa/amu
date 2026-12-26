@@ -21,6 +21,20 @@ const handlers = {
       return yield* service.delegateTask(scope, input);
     }),
   ),
+  bot_list: McpToolAccess.readsAsCaller(() =>
+    Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+      return yield* service.botList(scope);
+    }),
+  ),
+  bot_ask: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+      return yield* service.botAsk(scope, input);
+    }),
+  ),
   amu_delegate: McpToolAccess.actsAsCaller(({ task, providerInstanceId, model, clientRequestId }) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;

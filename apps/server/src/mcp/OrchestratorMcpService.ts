@@ -26,6 +26,8 @@ import {
   type OrchestratorMcpCreateThreadsResult,
   type OrchestratorMcpCreatedThread,
   type OrchestratorMcpDelegateTaskInput,
+  type OrchestratorMcpBotAskInput,
+  type OrchestratorMcpBotListResult,
   type OrchestratorMcpDelegateTaskResult,
   type OrchestratorMcpInteractionMode,
   type OrchestratorMcpDeleteScheduledTaskInput,
@@ -97,6 +99,8 @@ import {
   DispatchModeLimit,
   type DispatchModeRefusal,
 } from "../orchestration-v2/DispatchModeLimit.ts";
+import * as Bots from "../amu/bots/BotService.ts";
+import * as BotDelegation from "../amu/bots/BotDelegation.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -149,6 +153,13 @@ export interface OrchestratorMcpServiceShape {
   readonly capabilities: (
     scope: McpInvocationScope,
   ) => Effect.Effect<OrchestratorMcpCapabilitiesResult, OrchestratorMcpFailure>;
+  readonly botList: (
+    scope: McpInvocationScope,
+  ) => Effect.Effect<OrchestratorMcpBotListResult, OrchestratorMcpFailure>;
+  readonly botAsk: (
+    scope: McpInvocationScope,
+    input: OrchestratorMcpBotAskInput,
+  ) => Effect.Effect<OrchestratorMcpDelegateTaskResult, OrchestratorMcpFailure>;
   readonly delegateTask: (
     scope: McpInvocationScope,
     input: OrchestratorMcpDelegateTaskInput,
@@ -997,6 +1008,8 @@ const make = Effect.gen(function* () {
         )
       : Effect.succeed(project.defaultModelSelection);
   const secretRequests = yield* SecretRequests.SecretRequests;
+  const bots = yield* Effect.serviceOption(Bots.BotService);
+  const botDelegation = yield* Effect.serviceOption(BotDelegation.BotDelegation);
   const workerWorkspaces = yield* Effect.serviceOption(WorkerWorkspace.WorkerWorkspaceProvisioner);
   const mailboxStore = yield* Effect.serviceOption(MailboxStore.MailboxStore);
   const routing = yield* Effect.serviceOption(RoutingService.RoutingService);
@@ -1651,7 +1664,8 @@ const make = Effect.gen(function* () {
                 ? { status: task.status }
                 : childRun,
             )
-          : workState === "result_available"
+          : workState === "result_available" ||
+              (task.botProjectId !== undefined && (taskResultRun ?? childRun)?.status === "waiting")
             ? taskStatusForRun(taskResultRun ?? childRun)
             : taskStatusForRun(taskResultRun ?? childRun) === "queued"
               ? "queued"
@@ -2197,6 +2211,103 @@ const make = Effect.gen(function* () {
             maxBatchThreads: 20,
           },
         };
+      }),
+    botList: (scope) =>
+      Effect.gen(function* () {
+        yield* requireCapability(scope);
+        yield* requireThreadScope(scope, "bot_list");
+        if (Option.isNone(bots))
+          return yield* failure("invalid_request", "Bots を利用できません。");
+        const service = bots.value;
+        const { threads } = yield* threadManagement
+          .getShellSnapshot()
+          .pipe(
+            Effect.mapError(() =>
+              failure("orchestration_error", "作業状況を確認できませんでした。"),
+            ),
+          );
+        const busy = new Set(threads.filter((t) => t.activeRunId !== null).map((t) => t.projectId));
+        const registered = yield* service
+          .list()
+          .pipe(Effect.mapError((error) => failure("orchestration_error", error.message)));
+        return {
+          bots: yield* Effect.forEach(
+            registered,
+            (bot) =>
+              Effect.gen(function* () {
+                const role = yield* service.readProfile(bot.id).pipe(
+                  Effect.map((profile) => Array.from(profile.soul).slice(0, 200).join("")),
+                  Effect.orElseSucceed(() => ""),
+                );
+                return { botId: bot.id, name: bot.name, role, busy: busy.has(bot.id) };
+              }),
+            { concurrency: 4 },
+          ),
+        };
+      }),
+    botAsk: (callerScope, input) =>
+      Effect.gen(function* () {
+        const { scope, parent } = yield* loadThreadCaller(callerScope, "bot_ask");
+        if (Option.isNone(bots) || Option.isNone(botDelegation))
+          return yield* failure("invalid_request", "Bots を利用できません。");
+        const service = bots.value;
+        if (parent.thread.projectId === input.botId)
+          return yield* failure("invalid_request", "自分自身には頼めません。");
+        const commandId = CommandId.make(
+          `command:mcp:bot-ask:${stablePart(scope.thread.threadId)}:${stablePart(input.clientRequestId)}`,
+        );
+        const prompt =
+          "開始時に SOUL.md と MEMORY.md を読み、役割と記憶を確認してください。\n\n" + input.task;
+        const taskId = yield* botDelegation.value.start(
+          { commandId, caller: scope.thread.threadId, botId: input.botId, prompt },
+          () =>
+            Effect.gen(function* () {
+              const parentRun = parent.runs
+                .filter(ThreadManagementService.isActiveRun)
+                .toSorted((a, b) => b.ordinal - a.ordinal)[0];
+              if (
+                !parentRun ||
+                !parentRun.rootNodeId ||
+                parentRun.providerInstanceId !== scope.thread.providerInstanceId
+              )
+                return yield* failure("parent_not_active", "依頼元の処理が終了しました。");
+              const registered = yield* service
+                .list()
+                .pipe(Effect.mapError((error) => failure("orchestration_error", error.message)));
+              const bot = registered.find((b) => b.id === input.botId);
+              if (!bot || bot.folderStatus !== "ok")
+                return yield* failure(
+                  "invalid_request",
+                  "依頼先の Bot またはフォルダが見つかりません。",
+                );
+              yield* service
+                .readProfile(bot.id)
+                .pipe(Effect.mapError((error) => failure("invalid_request", error.message)));
+              yield* threadManagement
+                .dispatch({
+                  type: "delegated_task.request",
+                  createdBy: "agent",
+                  creationSource: "mcp",
+                  commandId,
+                  parentThreadId: scope.thread.threadId,
+                  parentRunId: parentRun.id,
+                  parentNodeId: parentRun.rootNodeId,
+                  botProjectId: bot.id,
+                  task: prompt,
+                  title: bot.name + " · " + Array.from(input.task).slice(0, 60).join(""),
+                  modelSelection: bot.modelSelection,
+                  runtimeMode: lowerRuntimeMode(parent.thread.runtimeMode, bot.runtimeMode),
+                  interactionMode: parent.thread.interactionMode,
+                  completionWake: "always",
+                })
+                .pipe(
+                  Effect.mapError(() =>
+                    failure("orchestration_error", "Bot に依頼できませんでした。"),
+                  ),
+                );
+            }),
+        );
+        return yield* readTask(scope, taskId, false, true);
       }),
     delegateTask: (callerScope, input) =>
       Effect.gen(function* () {

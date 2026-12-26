@@ -1,4 +1,5 @@
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
@@ -8,6 +9,7 @@ import {
   MessageId,
   type ModelSelection,
   NodeId,
+  OrchestrationV2RpcSchemas,
   type OrchestrationV2Run,
   ProjectId,
   ProviderDriverKind,
@@ -19,7 +21,9 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
@@ -37,6 +41,7 @@ import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import * as ProviderContinuationService from "./ProviderContinuationService.ts";
 import { continueRestartedRun } from "./RestartContinuation.ts";
 import * as RuntimeLayer from "./runtimeLayer.ts";
 import * as ProviderTurnStartServiceTestkit from "./ProviderTurnStartService.testkit.ts";
@@ -139,6 +144,146 @@ const layerTest = Layer.mergeAll(RuntimeLayer.layer, RuntimeLayer.layerEventSink
   Layer.provide(ServerSettings.layerTest()),
   Layer.provide(layerTestProviderInstanceRegistry),
   Layer.provide(layerPlatformTest),
+);
+
+const decodeClientCommand = Schema.decodeUnknownEffect(
+  OrchestrationV2RpcSchemas.dispatchCommand.input,
+);
+
+it.effect("routes Bot work to the target root and recovers one completion for the caller", () =>
+  Effect.gen(function* () {
+    const projects = yield* ProjectService.ProjectService;
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const sink = yield* EventSink.EventSinkV2;
+    const fs = yield* FileSystem.FileSystem;
+    const caller = ProjectId.make("project:caller");
+    const botProjectId = ProjectId.make("project:bot");
+    const parentThreadId = ThreadId.make("thread:caller");
+    const callerCheckout = yield* fs.makeTempDirectoryScoped();
+    const botRoot = yield* fs.makeTempDirectoryScoped();
+    for (const projectId of [caller, botProjectId]) {
+      yield* projects.create({
+        commandId: CommandId.make(`create:${projectId}`),
+        projectId,
+        title: projectId,
+        workspaceRoot: projectId === caller ? yield* fs.makeTempDirectoryScoped() : botRoot,
+      });
+    }
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("thread:create:caller"),
+      threadId: parentThreadId,
+      projectId: caller,
+      title: "Caller",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: "caller-branch",
+      worktreePath: callerCheckout,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("message:send:caller"),
+      threadId: parentThreadId,
+      messageId: MessageId.make("message:caller"),
+      text: "Ask another Bot.",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const run = (yield* orchestrator.getThreadProjection(parentThreadId)).runs[0]!;
+    const command = {
+      type: "delegated_task.request",
+      commandId: CommandId.make("delegate:bot"),
+      parentThreadId,
+      parentNodeId: run.rootNodeId!,
+      parentRunId: run.id,
+      botProjectId,
+      task: "Summarize the report.",
+      modelSelection: { ...modelSelection, model: "bot-model" },
+      runtimeMode: "approval-required",
+      interactionMode: "default",
+      completionWake: "always",
+      createdBy: "agent",
+      creationSource: "mcp",
+    } as const;
+    // The server-only routing field must never reach the orchestrator via a client RPC.
+    const fromClient = yield* decodeClientCommand(command);
+    assert.notProperty(fromClient, "botProjectId");
+    yield* orchestrator.dispatch(command);
+    yield* orchestrator.dispatch(command);
+    const parent = yield* orchestrator.getThreadProjection(parentThreadId);
+    assert.lengthOf(parent.subagents, 1);
+    const task = parent.subagents[0]!;
+    assert.equal(task.botProjectId, botProjectId);
+    const child = yield* orchestrator.getThreadProjection(task.childThreadId!);
+    assert.equal(child.thread.projectId, botProjectId);
+    assert.equal(child.thread.lineage.parentThreadId, parentThreadId);
+    assert.isNull(child.thread.worktreePath);
+    assert.isNull(child.thread.branch);
+    assert.equal(child.thread.modelSelection.model, "bot-model");
+    assert.equal(child.thread.runtimeMode, "approval-required");
+    assert.equal(child.checkpointScopes[0]?.cwd, botRoot);
+    assert.equal(parent.checkpointScopes[0]?.cwd, callerCheckout);
+    const resultRun = child.runs[0]!;
+    const now = yield* DateTime.now;
+    // Reconciliation is excluded from the live listener, like a run that ended before boot.
+    yield* sink.write({
+      commandId: CommandId.make("command:runtime-reconcile:bot"),
+      events: [
+        {
+          id: EventId.make("event:bot:done"),
+          type: "run.updated",
+          threadId: child.thread.id,
+          runId: resultRun.id,
+          occurredAt: now,
+          payload: { ...resultRun, status: "completed", startedAt: now, completedAt: now },
+        },
+      ],
+    });
+    const afterSequence = yield* sink.latestSequence();
+    yield* orchestrator.recoverDelegatedTasks;
+    yield* sink
+      .stream({ threadId: parentThreadId, afterSequence, eventType: "message.updated" })
+      .pipe(
+        Stream.filter(
+          ({ event }) =>
+            event.type === "message.updated" &&
+            event.payload.delegatedCompletion?.taskIds.includes(task.id) === true,
+        ),
+        Stream.runHead,
+      );
+    yield* orchestrator.recoverDelegatedTasks;
+    const recovered = yield* orchestrator.getThreadProjection(parentThreadId);
+    assert.equal(recovered.subagents[0]?.botProjectId, botProjectId);
+    assert.equal(recovered.subagents[0]?.status, "completed");
+    assert.lengthOf(
+      recovered.messages.filter((message) =>
+        message.delegatedCompletion?.taskIds.includes(task.id),
+      ),
+      1,
+    );
+    assert.lengthOf(
+      recovered.contextTransfers.filter((transfer) => transfer.type === "subagent_result"),
+      1,
+    );
+  }).pipe(
+    Effect.provide(
+      ProviderContinuationService.layer.pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(
+            layerTest,
+            NodeServices.layer,
+            IdAllocator.layer,
+            ProviderContinuationRequests.layer,
+          ),
+        ),
+      ),
+    ),
+  ),
 );
 
 const seedParentWithTerminalTask = (input: {

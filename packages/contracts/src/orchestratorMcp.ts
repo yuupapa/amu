@@ -191,6 +191,25 @@ export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
 });
 export type OrchestratorMcpDelegateTaskInput = typeof OrchestratorMcpDelegateTaskInput.Type;
 
+export const OrchestratorMcpBotListResult = Schema.Struct({
+  bots: Schema.Array(
+    Schema.Struct({
+      botId: ProjectId,
+      name: TrimmedNonEmptyString,
+      role: Schema.String,
+      busy: Schema.Boolean,
+    }),
+  ),
+});
+export type OrchestratorMcpBotListResult = typeof OrchestratorMcpBotListResult.Type;
+
+export const OrchestratorMcpBotAskInput = Schema.Struct({
+  botId: ProjectId.annotate({ description: "The destination Bot ID returned by bot_list." }),
+  task: OrchestratorMcpPrompt,
+  clientRequestId: OrchestratorMcpClientRequestId,
+});
+export type OrchestratorMcpBotAskInput = typeof OrchestratorMcpBotAskInput.Type;
+
 /** The worker_done report as task_status returns it. */
 export const OrchestratorMcpWorkerReport = Schema.Struct({
   outcome: Schema.Literals(["succeeded", "failed"]),

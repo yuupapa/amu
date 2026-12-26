@@ -1,8 +1,11 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
+  type Bot,
   CommandId,
+  MessageId,
   EnvironmentId,
+  EventId,
   NodeId,
   type OrchestrationV2ThreadShell,
   type ScheduledTask,
@@ -25,6 +28,11 @@ import * as Ref from "effect/Ref";
 import * as TestClock from "effect/testing/TestClock";
 import * as Duration from "effect/Duration";
 
+import * as BotDelegation from "../amu/bots/BotDelegation.ts";
+import * as BotService from "../amu/bots/BotService.ts";
+import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import * as EventSink from "../orchestration-v2/EventSink.ts";
+import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
 import {
   DispatchModeLimit,
   type DispatchModeRefusal,
@@ -881,6 +889,240 @@ describe("OrchestratorMcpService provider resolution", () => {
     providerThreads: [],
     turnItems: [],
   } as unknown as OrchestrationV2ThreadProjection;
+
+  describe("Bot delegation", () => {
+    const destination: Bot = {
+      id: ProjectId.make("bot:research"),
+      name: "調査担当",
+      workspaceRoot: "/bots/research",
+      homeThreadId: ThreadId.make("thread:research-home"),
+      modelSelection: {
+        instanceId: ProviderInstanceId.make("codex-research"),
+        model: "research-model",
+      },
+      runtimeMode: "full-access",
+      folderStatus: "ok",
+      lookAround: { enabled: false, taskId: null },
+      createdAt: "2026-12-26T00:00:00.000Z",
+    };
+    const input = {
+      botId: destination.id,
+      task: "資料を調べてください。",
+      clientRequestId: "ask-research",
+    };
+    const role = "調査".repeat(100);
+    const registry = ProviderAdapterRegistry.layerFromAdapters(
+      [codexInstanceId, destination.modelSelection.instanceId].map(
+        (instanceId): ProviderAdapter.ProviderAdapterV2["Service"] => ({
+          instanceId,
+          driver: ProviderDriverKind.make("codex"),
+          getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+          planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
+          openSession: () => Effect.die("Bot tests never start a real provider"),
+        }),
+      ),
+    );
+    const database = SqlitePersistence.layerMemory;
+    const threads = ThreadManagementService.layer.pipe(
+      Layer.provideMerge(
+        ProviderReplayHarness.layerWithRegistry({ name: "bot-delegation" }, registry, {
+          databaseLayer: database,
+          runEffectWorker: false,
+        }),
+      ),
+    );
+    const layerFor = (target: Bot, ...others: Bot[]) =>
+      OrchestratorMcpService.layer.pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(
+            NodeServices.layer,
+            threads,
+            registry,
+            providerRegistryLayer([
+              providerSnapshot({
+                instanceId: codexInstanceId,
+                driver: ProviderDriverKind.make("codex"),
+                model: "gpt-5.4",
+              }),
+              providerSnapshot({
+                ...target.modelSelection,
+                driver: ProviderDriverKind.make("codex"),
+              }),
+            ]),
+            BotDelegation.layer.pipe(Layer.provide(database)),
+            Layer.mock(BotService.BotService)({
+              list: () => Effect.succeed([target, ...others]),
+              readProfile: () =>
+                Effect.succeed({
+                  soul: role + "非表示",
+                  memory: "private",
+                  revision: "1",
+                  skills: [],
+                  claudeSkillsWarning: null,
+                }),
+            }),
+            Layer.mock(ProjectService.ProjectService)({}),
+            Layer.mock(SecretRequests.SecretRequests)({}),
+            Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+          ),
+        ),
+      );
+
+    const startParent = (runtimeMode: Bot["runtimeMode"], callerProjectId = projectId) =>
+      Effect.gen(function* () {
+        const manager = yield* ThreadManagementService.ThreadManagementService;
+        yield* manager.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("bot-parent-create"),
+          threadId: parentThreadId,
+          projectId: callerProjectId,
+          title: "依頼元",
+          modelSelection: { instanceId: codexInstanceId, model: "gpt-5.4" },
+          runtimeMode,
+          interactionMode: "default",
+          branch: "working",
+          worktreePath: "/other-checkout",
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* manager.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("bot-parent-send"),
+          threadId: parentThreadId,
+          messageId: MessageId.make("bot-parent-message"),
+          text: "調査を依頼してください。",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        return { manager, service: yield* OrchestratorMcpService.OrchestratorMcpService };
+      });
+
+    it.effect(
+      "replays one task in the destination project under the caller's stricter permissions",
+      () =>
+        Effect.gen(function* () {
+          const { service, manager } = yield* startParent("approval-required");
+          const summary = { botId: destination.id, name: destination.name, role };
+          assert.deepEqual((yield* service.botList(scope)).bots, [{ ...summary, busy: false }]);
+          const [first, retry] = yield* Effect.all(
+            [service.botAsk(scope, input), service.botAsk(scope, input)],
+            { concurrency: 2 },
+          );
+          assert.equal(first.taskId, retry.taskId);
+          assert.equal(first.childThreadId, retry.childThreadId);
+          assert.notEqual(first.childThreadId, destination.homeThreadId);
+          const child = yield* manager.getThreadProjection(first.childThreadId);
+          assert.equal(child.thread.projectId, destination.id);
+          assert.isNull(child.thread.worktreePath);
+          assert.isNull(child.thread.branch);
+          assert.deepEqual(child.thread.modelSelection, destination.modelSelection);
+          assert.equal(child.thread.runtimeMode, "approval-required");
+          assert.lengthOf(child.runs, 1);
+          assert.include(child.messages[0]?.text ?? "", "SOUL.md");
+          assert.include(child.messages[0]?.text ?? "", "MEMORY.md");
+          assert.include(child.messages[0]?.text ?? "", input.task);
+          assert.lengthOf((yield* manager.getThreadProjection(parentThreadId)).subagents, 1);
+          assert.equal((yield* service.taskStatus(scope, first.taskId)).status, "running");
+          assert.deepEqual((yield* service.botList(scope)).bots, [{ ...summary, busy: true }]);
+        }).pipe(Effect.provide(layerFor(destination))),
+    );
+
+    it.effect("respects the destination's stricter permissions", () =>
+      Effect.gen(function* () {
+        const { service, manager } = yield* startParent("full-access");
+        const { childThreadId } = yield* service.botAsk(scope, input);
+        assert.equal(
+          (yield* manager.getThreadShell(childThreadId))?.runtimeMode,
+          "approval-required",
+        );
+      }).pipe(Effect.provide(layerFor({ ...destination, runtimeMode: "approval-required" }))),
+    );
+
+    it.effect.each(["waiting", "failed", "cancelled"] as const)(
+      "reports %s to the caller without marking work complete",
+      (status) =>
+        Effect.gen(function* () {
+          const { service, manager } = yield* startParent("approval-required");
+          const sink = yield* EventSink.EventSinkV2;
+          const { taskId, childThreadId } = yield* service.botAsk(scope, input);
+          const [run] = (yield* manager.getThreadProjection(childThreadId)).runs;
+          assert.isDefined(run);
+          const now = yield* DateTime.now;
+          yield* sink.write({
+            commandId: CommandId.make("command:runtime-reconcile:bot-status"),
+            events: [
+              {
+                id: EventId.make("bot-status"),
+                type: "run.updated",
+                threadId: childThreadId,
+                runId: run.id,
+                occurredAt: now,
+                payload: {
+                  ...run,
+                  status,
+                  startedAt: now,
+                  completedAt: status === "waiting" ? null : now,
+                },
+              },
+            ],
+          });
+          const result = yield* service.taskStatus(scope, taskId);
+          assert.equal(result.status, status);
+          assert.equal(result.latestTerminalStatus, status === "waiting" ? null : status);
+        }).pipe(Effect.provide(layerFor(destination))),
+    );
+
+    it.effect("rejects a handoff back to the sending Bot", () =>
+      Effect.gen(function* () {
+        const { service, manager } = yield* startParent("full-access");
+        const first = yield* service.botAsk(scope, input);
+        const childScope: McpInvocationScope = {
+          ...scope,
+          requestNamespace: "research-request",
+          thread: {
+            threadId: first.childThreadId,
+            providerInstanceId: destination.modelSelection.instanceId,
+            providerSessionId: "research-session",
+          },
+        };
+        const result = yield* Effect.flip(
+          service.botAsk(childScope, {
+            ...input,
+            clientRequestId: "return",
+            botId: projectId,
+          }),
+        );
+        assert.equal(result.code, "capability_denied");
+        assert.isEmpty((yield* manager.getThreadProjection(first.childThreadId)).subagents);
+      }).pipe(
+        Effect.provide(
+          layerFor(destination, {
+            ...destination,
+            id: projectId,
+            name: "依頼元",
+            workspaceRoot: "/other",
+          }),
+        ),
+      ),
+    );
+
+    it.effect.each(["self", "missing folder"])("refuses %s without dispatching work", (testCase) =>
+      Effect.gen(function* () {
+        const { service, manager } = yield* startParent(
+          "full-access",
+          testCase === "self" ? destination.id : projectId,
+        );
+        yield* Effect.flip(service.botAsk(scope, input));
+        assert.isEmpty((yield* manager.getThreadProjection(parentThreadId)).subagents);
+      }).pipe(
+        Effect.provide(
+          layerFor(testCase === "self" ? destination : { ...destination, folderStatus: "missing" }),
+        ),
+      ),
+    );
+  });
 
   it.effect(
     "advertises orchestration capability from registered adapters rather than a driver allowlist",

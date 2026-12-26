@@ -59,6 +59,7 @@ import * as ProviderInstanceRegistryHydration from "./provider/ProviderInstanceR
 import * as TerminalManager from "./terminal/Manager.ts";
 import * as McpHttpServer from "./mcp/McpHttpServer.ts";
 import * as WorkerWorkspace from "./orchestration-mailbox/WorkerWorkspace.ts";
+import * as BotDelegation from "./amu/bots/BotDelegation.ts";
 import * as Bots from "./amu/bots/BotService.ts";
 import * as MailboxStore from "./orchestration-mailbox/MailboxStore.ts";
 import * as TerminalWorkerHost from "./orchestration-mailbox/TerminalWorkerHost.ts";
@@ -504,10 +505,11 @@ const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
   ),
 );
 
-const layerOrchestrationApplication = Layer.merge(CheckpointDiffQuery.layer, Bots.layer).pipe(
-  Layer.provideMerge(layerCheckpointStore),
-  Layer.provideMerge(layerOrchestrationV2Runtime),
-);
+const layerOrchestrationApplication = Layer.mergeAll(
+  CheckpointDiffQuery.layer,
+  Bots.layer,
+  BotDelegation.layer,
+).pipe(Layer.provideMerge(layerCheckpointStore), Layer.provideMerge(layerOrchestrationV2Runtime));
 
 // Automatic thread settlement (#8600): a server-owned sweep evaluates
 // inactivity and merged pull requests, then settles through the orchestrator

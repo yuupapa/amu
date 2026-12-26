@@ -739,6 +739,8 @@ export const OrchestrationV2Subagent = Schema.Struct({
   completionDelivery: Schema.optional(OrchestrationV2DelegatedCompletionTaskDelivery),
   // Present only on tasks started with worker_start; absent on legacy rows.
   worker: Schema.optional(OrchestrationV2SubagentWorker),
+  /** Destination of a bot_ask. The parent still owns result delivery and cancellation. */
+  botProjectId: Schema.optionalKey(ProjectId),
   status: Schema.Literals([
     "idle",
     "pending",
@@ -3262,8 +3264,13 @@ const OrchestrationV2InternalCommand = Schema.Union([
 ]);
 export type OrchestrationV2InternalCommand = typeof OrchestrationV2InternalCommand.Type;
 
-/** Everything the server's orchestrator accepts: client commands plus internal ones. */
-export type OrchestrationV2ServerCommand = OrchestrationV2Command | OrchestrationV2InternalCommand;
+type DelegatedRequest = Extract<OrchestrationV2Command, { type: "delegated_task.request" }>;
+
+/** Only the server can bind a delegation to a Bot. The client decoder drops this field. */
+export type OrchestrationV2ServerCommand =
+  | Exclude<OrchestrationV2Command, DelegatedRequest>
+  | (DelegatedRequest & { readonly botProjectId?: ProjectId })
+  | OrchestrationV2InternalCommand;
 
 export const ORCHESTRATION_V2_WS_METHODS = {
   dispatchCommand: "orchestration.dispatchCommand",

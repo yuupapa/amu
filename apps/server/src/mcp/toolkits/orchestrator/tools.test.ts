@@ -1,5 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
+import { ProjectId } from "@t3tools/contracts";
 import { Tool } from "effect/ai";
+import * as Schema from "effect/Schema";
 
 import {
   CreateThreadsTool,
@@ -10,6 +12,27 @@ import {
 } from "./tools.ts";
 
 describe("orchestrator MCP tool guidance", () => {
+  it("exposes Bot roles and availability without leaking the profile", () => {
+    const decode = Schema.decodeUnknownSync(OrchestratorToolkit.tools.bot_list.successSchema);
+    const summary = { botId: ProjectId.make("bot-1"), name: "調査", role: "調べる", busy: true };
+    assert.deepEqual(decode({ bots: [{ ...summary, memory: "private" }] }), { bots: [summary] });
+  });
+
+  it("requires a Bot, a task and a stable retry key without accepting permission overrides", () => {
+    const ask = OrchestratorToolkit.tools.bot_ask;
+    const decode = Schema.decodeUnknownSync(ask.parametersSchema);
+    const request = { botId: "bot-1", task: "資料を調べる", clientRequestId: "attempt-1" };
+    assert.deepEqual(decode({ ...request, runtimeMode: "full-access", target: {} }), request);
+    assert.throws(() => decode({ botId: "bot-1", task: request.task }));
+    assert.throws(() => decode({ ...request, clientRequestId: " " }));
+    assert.throws(() => decode({ ...request, task: " " }));
+    assert.throws(() => decode({ ...request, botId: " " }));
+    assert.deepEqual(
+      Tool.getJsonSchemaFromSchema(ask.successSchema),
+      Tool.getJsonSchemaFromSchema(OrchestratorToolkit.tools.task_status.successSchema),
+    );
+  });
+
   it("directs subagent requests to delegation instead of ordinary threads", () => {
     assert.include(DelegateTaskTool.description ?? "", "child agent/subagent");
     assert.include(DelegateTaskTool.description ?? "", "cross-provider");
