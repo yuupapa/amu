@@ -17,6 +17,7 @@ import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 import { McpAttachmentInput } from "./attachment/input.ts";
 import { McpSchema, McpServer, Tool } from "effect/ai";
 import { FetchHttpClient } from "effect/http";
@@ -27,11 +28,13 @@ import {
   OrchestratorProjectionError,
 } from "../../orchestration-v2/Orchestrator.ts";
 
+import * as BotDelegation from "../../amu/bots/BotDelegation.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../../config.ts";
 import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadSearch from "../../orchestration-v2/ThreadSearch.ts";
+import * as Sqlite from "../../persistence/Sqlite.ts";
 import * as PreviewBrowser from "../../preview/PreviewBrowser.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
 import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
@@ -414,6 +417,83 @@ const clientScope = (
   issuedAt: 0,
   capabilities: new Set(["orchestration", "worktree", "pull-requests"]),
 });
+
+it.effect("Bot work cannot change another thread, including from a descendant", () =>
+  Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const sql = yield* SqlClient.SqlClient;
+    const other = ThreadId.make("other-thread");
+    const helper = ThreadId.make("helper-thread");
+    yield* sql`INSERT INTO orchestration_v2_projection_subagents
+      (subagent_id, thread_id, parent_node_id, provider, driver, provider_instance_id,
+       child_thread_id, origin, status, updated_at, payload_json)
+      VALUES
+        ('asked','root','node','codex','codex','codex',${threadId},'app_owned','running',
+         '2026-12-26',json_object('botProjectId','bot')),
+        ('nested',${threadId},'node','codex','codex','codex',${helper},'app_owned','running',
+         '2026-12-26','{}')`;
+    const call = (id: ThreadId, name: string, args: Record<string, unknown>) =>
+      server.callTool({ name, arguments: args }).pipe(
+        Effect.provideService(McpInvocationContext.McpInvocationContext, {
+          ...scope,
+          thread: { ...scope.thread!, threadId: id },
+        }),
+        Effect.provideService(McpSchema.McpServerClient, client),
+      );
+    const edit = { queuedRunId: "queued", text: "Change the request" };
+    const queue = { threadId: other, queuedRunId: "queued" };
+    const sourcePoint = { type: "latest_stable" };
+    for (const id of [threadId, helper]) {
+      for (const [name, args] of [
+        ["t3_queue_edit", { ...edit, threadId: other }],
+        ["t3_queue_cancel", queue],
+        ["t3_queue_reorder", { ...queue, beforeRunId: null }],
+        ["t3_queue_promote_to_steer", { ...queue, targetRunId: "running" }],
+        [
+          "t3_pending_request_respond",
+          { threadId: other, requestId: "q", answers: { field: "yes" } },
+        ],
+        ["t3_thread_organize", { threadId: other, action: "pin" }],
+        [
+          "t3_thread_configure",
+          { threadId: other, modelSelection: { instanceId: "codex", model: "gpt-5" } },
+        ],
+        ["t3_thread_fork", { threadId: other, sourcePoint }],
+        ["t3_thread_merge_back", { sourceThreadId: other, targetThreadId: id, sourcePoint }],
+      ] as const) {
+        const result = yield* call(id, name, args);
+        expect(declaredFailure(result), name).toMatchObject({ code: "capability_denied" });
+      }
+      expect((yield* call(id, "t3_queue_edit", edit)).isError).toBe(false);
+      expect((yield* call(id, "t3_queue_edit", { ...edit, threadId: id })).isError).toBe(false);
+      expect((yield* call(id, "t3_thread_configuration", { threadId: other })).isError).toBe(false);
+    }
+    const normal = yield* call(ThreadId.make("ordinary"), "t3_queue_edit", {
+      ...edit,
+      threadId: other,
+    });
+    expect(normal.isError).toBe(false);
+  }).pipe(
+    Effect.provide(
+      layerThreadToolkit.pipe(
+        Layer.provideMerge(McpServer.McpServer.layer),
+        Layer.provide(NodeCrypto.layer),
+        Layer.provide(
+          Layer.mock(ThreadManagement.ThreadManagementService)({
+            getThreadShell: (id) => Effect.succeed(McpToolAccessTestkit.liveThreadShell(id)),
+            getProjectThreadRecords: ({ threadId: id }) =>
+              Effect.succeed(
+                McpToolAccessTestkit.idleThreadProjection(McpToolAccessTestkit.liveThreadShell(id)),
+              ),
+            dispatch: () => Effect.succeed({ sequence: 7, storedEvents: [] }),
+          }),
+        ),
+        Layer.provide(BotDelegation.layer),
+        Layer.provideMerge(Sqlite.layerMemory),
+      ),
+    ),
+  ),
+);
 
 it.effect("a client caller targets any thread within its ceiling and cannot act as a thread", () =>
   Effect.gen(function* () {

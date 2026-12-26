@@ -168,7 +168,7 @@ const requireThreadCaller = McpInvocationContext.McpInvocationContext.pipe(
   Effect.flatMap((scope) => McpInvocationContext.requireThreadScope(scope, "This tool")),
 );
 
-/** A new top-level chat, manual run or forwarded prompt has no parent task. */
+/** An independent chat would lose the caller's Bot delegation restrictions. */
 export const assertIndependent = Effect.gen(function* () {
   const { thread } = yield* McpInvocationContext.McpInvocationContext;
   if (!thread) return;
@@ -213,7 +213,8 @@ export const writes = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>
 
 /**
  * Changes the threads `threads` names. An omitted id is the caller's own
- * thread; any other thread must run within the caller's modes, checked here
+ * thread. Bot jobs and their descendants can change only their own thread.
+ * Any other thread must run within the caller's modes, checked here
  * and again by the orchestrator when it applies each command. A thread that
  * does not exist is the handler's to report.
  */
@@ -224,9 +225,14 @@ export const writesThreads = <P, A, E, R>(
   declare((params: P) =>
     Effect.gen(function* () {
       const caller = yield* writingCaller;
-      for (const threadId of threads(params)) {
-        if (threadId === undefined || threadId === caller.scope.thread?.threadId) continue;
+      const targets = threads(params).filter(
+        (id): id is ThreadId => id !== undefined && id !== caller.scope.thread?.threadId,
+      );
+      if (targets.length > 0) {
         yield* refuseWorker("change other threads");
+        yield* assertIndependent;
+      }
+      for (const threadId of targets) {
         const target = yield* caller.threads
           .getThreadShell(threadId)
           .pipe(Effect.mapError(unavailable));

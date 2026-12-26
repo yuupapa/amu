@@ -82,7 +82,6 @@ export const layer = McpToolAccess.toLayer(
         (input) =>
           Effect.gen(function* () {
             const { caller, projection } = yield* readThread(input.threadId, ["messages"]);
-            if (caller?.id !== projection.thread.id) yield* McpToolAccess.assertIndependent;
             if (projection.thread.archivedAt !== null)
               return yield* new OrchestratorMcpFailure({
                 code: "invalid_request",

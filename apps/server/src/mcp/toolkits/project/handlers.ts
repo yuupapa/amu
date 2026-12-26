@@ -258,6 +258,8 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
   ),
   t3_project_delete: McpToolAccess.writesEnvironment((input) =>
     Effect.gen(function* () {
+      // Forced deletion also deletes every thread in the project.
+      if (input.force) yield* McpToolAccess.assertIndependent;
       const projects = yield* Project.ProjectService;
       return yield* projects
         .delete({ ...input, commandId: yield* newCommandId() })

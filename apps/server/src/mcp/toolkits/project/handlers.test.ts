@@ -41,7 +41,7 @@ it.effect.each([false, true])("checks launch origins (Bot job: %s)", (delegated)
       projectId,
       providerInstanceId,
       modelSelection,
-      runtimeMode: "approval-required",
+      runtimeMode: delegated ? "full-access" : "approval-required",
       interactionMode: "default",
       activeRunId: "active-run",
       archivedAt: null,
@@ -92,7 +92,9 @@ it.effect.each([false, true])("checks launch origins (Bot job: %s)", (delegated)
           } as unknown as ThreadLaunch.ThreadLaunchResult);
         },
       }),
-      Layer.mock(Project.ProjectService)({}),
+      Layer.mock(Project.ProjectService)({
+        delete: () => Effect.fail(new Project.ProjectNotFoundError({ projectId })),
+      }),
       Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/projects" }),
       Layer.mock(GitVcsDriver.GitVcsDriver)({}),
       NodeServices.layer,
@@ -122,6 +124,13 @@ it.effect.each([false, true])("checks launch origins (Bot job: %s)", (delegated)
       for (const call of [result, empty]) {
         expect(call.at(-1)?.result).toMatchObject({ code: "capability_denied" });
       }
+      const deletion = yield* toolkit
+        .handle("t3_project_delete", { projectId, force: true })
+        .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(layerDependencies));
+      expect(deletion.at(-1)?.result).toMatchObject({
+        code: "capability_denied",
+        message: "再依頼できません。",
+      });
     } else {
       expect(empty.at(-1)?.result).toMatchObject({ projectId, modelSelection, runId: null });
     }
