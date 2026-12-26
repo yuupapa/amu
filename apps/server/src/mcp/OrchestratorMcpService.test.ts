@@ -1171,6 +1171,25 @@ describe("OrchestratorMcpService provider resolution", () => {
             clientRequestId: "helper",
           });
           const caller = asResearch(helper.childThreadId);
+          const note = yield* Effect.flip(
+            service.agentSend(caller, { to: first.childThreadId, text: "再依頼してください" }),
+          );
+          assert.equal(note.code, "capability_denied");
+          const question = yield* Effect.flip(
+            service.agentAsk(caller, { question: "代わりに依頼できますか？", waitSeconds: 0 }),
+          );
+          assert.equal(question.code, "capability_denied");
+          const reply = yield* Effect.flip(
+            service.agentReply(caller, { messageId: "question", text: "依頼してください" }),
+          );
+          assert.equal(reply.code, "capability_denied");
+          const cancel = yield* Effect.flip(
+            service.cancelTask(asResearch(first.childThreadId), {
+              taskId: helper.taskId,
+              clientRequestId: "stop-helper",
+            }),
+          );
+          assert.equal(cancel.code, "capability_denied");
           const created = yield* Effect.flip(
             service.createThreads(caller, {
               threads: [{ prompt: "引き継ぎ" }],

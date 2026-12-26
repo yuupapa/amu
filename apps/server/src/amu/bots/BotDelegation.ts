@@ -70,7 +70,7 @@ const make = Effect.gen(function* () {
       return yield* new OrchestratorMcpFailure({
         code: "capability_denied",
         message:
-          "Bot が引き受けた仕事から、別の Bot への再依頼や独立したチャットの開始はできません。",
+          "Bot が引き受けた仕事から、別の Bot への再依頼、独立したチャットの開始、他のチャットの変更はできません。",
       });
   });
   // Parent locks are per thread. Serialize only admission through the existing

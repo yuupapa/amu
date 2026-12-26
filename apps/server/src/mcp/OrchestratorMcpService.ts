@@ -1378,6 +1378,7 @@ const make = Effect.gen(function* () {
   const mailboxCaller = (callerScope: McpInvocationScope, operation: string) =>
     Effect.gen(function* () {
       const scope = yield* requireThreadScope(callerScope, operation);
+      if (operation !== "mailbox_check") yield* assertIndependent(scope);
       if (Option.isNone(mailboxStore)) {
         return yield* failure("orchestration_error", "The mailbox is not available here.");
       }
@@ -2924,6 +2925,7 @@ const make = Effect.gen(function* () {
     cancelTask: (callerScope, input) =>
       Effect.gen(function* () {
         const scope = yield* requireThreadScope(callerScope, "task_cancel");
+        yield* assertIndependent(scope);
         const current = yield* readTask(scope, input.taskId);
         const key = yield* requestKey(input.clientRequestId);
         const parentProjection = yield* loadProjection(scope.thread.threadId);
