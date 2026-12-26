@@ -1,3 +1,4 @@
+import { RECOMMENDED_THEMES } from "@t3tools/shared/recommendedThemes";
 import { THEME_CSS_MAX_LENGTH } from "@t3tools/contracts";
 import { themeCssLoadsRemoteFiles } from "@t3tools/shared/themeCss";
 import { applyThemeCss } from "./themeCss";
@@ -1142,6 +1143,14 @@ function loadBundledThemeFonts(themeId: string): void {
   });
 }
 
+// Colons cannot occur in user or server theme IDs. The bundled themes are
+// immutable, so keep them out of the editor and the writable theme library.
+export function recommendedTheme(id: string) {
+  return id.startsWith("amu-recommended:")
+    ? RECOMMENDED_THEMES.find((item) => item.id === id)
+    : undefined;
+}
+
 export function getThemeDefinition(theme: ThemePreference): ThemeDefinition | null {
   const themeId = themeIdFromPreference(theme);
   return (
@@ -1191,7 +1200,7 @@ export function getThemePreferenceMode(theme: ThemePreference): ThemeAppearance 
   if (theme === "light" || theme === "dark") return theme;
   const legacyMode = legacyThemeMode(theme);
   if (legacyMode) return legacyMode;
-  return getThemeDefinition(theme)?.appearance ?? null;
+  return recommendedTheme(theme)?.appearance ?? getThemeDefinition(theme)?.appearance ?? null;
 }
 
 export function themeIdFromName(name: string): string {
@@ -1625,6 +1634,7 @@ export function applyThemeColorPreview(
   applyThemeCss(previewCss);
   if (previewCss) root.dataset.themeCss = "";
   else delete root.dataset.themeCss;
+  delete root.dataset.appliedRecommendation;
   root.dataset.themeId = THEME_PREVIEW_ID;
   root.classList.toggle("dark", appearance === "dark");
   for (const [role, value] of Object.entries(colors) as Array<[ThemeColorRole, string]>) {
@@ -1633,20 +1643,28 @@ export function applyThemeColorPreview(
   }
 }
 
-export function applyThemePalette(theme: ThemePreference, appearance?: ThemeAppearance): void {
+export function applyThemePalette(
+  theme: ThemePreference,
+  appearance?: ThemeAppearance,
+  bundled?: { definition: ThemeDefinition; wallpaper?: string },
+): void {
   if (typeof document === "undefined") return;
 
   const root = document.documentElement;
   if (!root?.style) return;
 
-  setThemePreviewSidebarArtwork(null);
-  const palette = getThemeDefinition(theme);
+  setThemePreviewSidebarArtwork(bundled ? false : null);
+  const palette = bundled?.definition ?? getThemeDefinition(theme);
+  // The original selectors may match exactly [data-theme-id="..."].
+  if (bundled) root.dataset.appliedRecommendation = theme;
+  else delete root.dataset.appliedRecommendation;
   applyThemeCss(palette?.css);
   if (palette?.css) root.dataset.themeCss = "";
   else delete root.dataset.themeCss;
   // A local theme with the same id takes priority over the published one.
   applyThemeBackground(
     palette && environmentThemeDefinitions.includes(palette) ? palette.id : undefined,
+    bundled?.wallpaper,
   );
 
   if (palette) {
@@ -1724,7 +1742,7 @@ export function resolveDesktopTheme(
 
 export function isKnownThemePreference(theme: string): boolean {
   if (theme === "light" || theme === "dark" || theme === "system") return true;
-  return getThemeDefinition(theme) !== null;
+  return recommendedTheme(theme) !== undefined || getThemeDefinition(theme) !== null;
 }
 
 /**

@@ -2,6 +2,7 @@
 
 import { threadPullRequestLinkMode } from "@t3tools/client-runtime/thread-pull-request-compatibility";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
+import { RECOMMENDED_THEMES } from "@t3tools/shared/recommendedThemes";
 
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
@@ -98,7 +99,9 @@ import { useEnvironmentThemeDefinitions } from "../hooks/useEnvironmentTheme";
 import { BUILT_IN_THEME_DEFINITIONS, getThemeDefinition } from "../themePalette";
 import {
   STANDARD_THEME_CARDS,
+  assignedRecommendation,
   getThemeCardDefinition,
+  recommendedPreviewColors,
   ThemePreviewCircle,
 } from "./settings/ThemePreviewCircles";
 import { readLocalApi } from "../localApi";
@@ -2156,10 +2159,16 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
+  const assigned = assignedRecommendation(theme, themeHalves);
+  const currentThemeId =
+    themeHalves?.[resolvedTheme] ??
+    (assigned?.appearance === resolvedTheme
+      ? assigned.id
+      : (getThemeDefinition(theme)?.id ?? null));
   const changeThemeItem: CommandPaletteSubmenuItem = {
     kind: "submenu",
     value: "action:change-theme",
-    searchTerms: ["change theme", "appearance", "colors", "palette"],
+    searchTerms: ["change theme", "appearance", "colors", "palette", "recommended", "おすすめ"],
     title: "Change theme",
     icon: <PaletteIcon className={ITEM_ICON_CLASS} />,
     addonIcon: <PaletteIcon className={ADDON_ICON_CLASS} />,
@@ -2177,7 +2186,7 @@ function OpenCommandPaletteDialog(props: {
           icon: <PaletteIcon className={ITEM_ICON_CLASS} />,
           titleTrailingContent: (
             <span className="flex shrink-0 items-center gap-2">
-              {(themeHalves?.[resolvedTheme] ?? getThemeDefinition(theme)?.id ?? null) === id ? (
+              {currentThemeId === id ? (
                 <span className="text-xs text-muted-foreground/70">Current</span>
               ) : null}
               <span className="flex items-center gap-1" aria-hidden>
@@ -2204,6 +2213,42 @@ function OpenCommandPaletteDialog(props: {
               return;
             }
             if (!setTheme(id ?? appearanceMode)) notifyThemeSaveFailure();
+          },
+        })),
+      },
+      {
+        value: "recommended-themes",
+        label: "Recommended",
+        items: RECOMMENDED_THEMES.map((item) => ({
+          kind: "action",
+          value: `theme:palette:${item.id}`,
+          title: item.name,
+          description: item.author,
+          searchTerms: [
+            item.name,
+            item.slug,
+            item.author,
+            item.appearance,
+            item.appearance === "light" ? "ライト" : "ダーク",
+            "recommended",
+            "おすすめ",
+            "theme",
+            "テーマ",
+          ],
+          icon: <PaletteIcon className={ITEM_ICON_CLASS} />,
+          titleTrailingContent: (
+            <span className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
+              {currentThemeId === item.id && <span>Current</span>}
+              <span>{item.appearance === "light" ? "Light" : "Dark"}</span>
+              <ThemePreviewCircle
+                colors={recommendedPreviewColors(item)}
+                mode={item.appearance}
+                className="size-3 border-0"
+              />
+            </span>
+          ),
+          run: async () => {
+            if (!setTheme(item.id)) notifyThemeSaveFailure();
           },
         })),
       },

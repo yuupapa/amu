@@ -196,7 +196,9 @@ function BotGroup({ environment, showLabel }: { environment: BotEnvironment; sho
                     >
                       <BotIconForProject environmentId={environmentId} bot={bot} />
                       <span translate="no" className="min-w-0 flex-1">
-                        <span className="block truncate">{bot.name}</span>
+                        <span data-bot-name="" className="block truncate">
+                          {bot.name}
+                        </span>
                         {folderHints.has(bot.id) && (
                           <span dir="rtl" className="block truncate text-left text-xs">
                             <bdi dir="ltr">{folderHints.get(bot.id)}</bdi>

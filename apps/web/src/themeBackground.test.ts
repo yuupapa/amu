@@ -96,6 +96,19 @@ function setup(storage: Record<string, string> = {}) {
 }
 
 describe("theme backgrounds", () => {
+  it("keeps a bundled wallpaper offline when switching hosts or losing the environment", () => {
+    using t = setup();
+    const wallpaper = "data:image/webp;base64,UklGRg==";
+    applyThemeBackground(undefined, wallpaper);
+    syncThemeBackground(EnvironmentId.make("remote"), [published]);
+    syncThemeBackground(null, []);
+    t.browser.dispatchEvent(new Event("online"));
+    expect(t.properties.get(BACKGROUND)).toBe(`url("${wallpaper}")`);
+    expect(t.fetchBackground).not.toHaveBeenCalled();
+    applyThemeBackground(undefined);
+    expect(t.properties.has(BACKGROUND)).toBe(false);
+  });
+
   it("retries a failed download after 1, 2, 4 and 8 seconds", async () => {
     using t = setup();
     t.fetchBackground

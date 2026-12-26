@@ -10,6 +10,7 @@ const RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 8_000];
 
 // The editor's draft preview replaces the root's theme id, so retries track this instead.
 let appliedThemeId: string | undefined;
+let bundledWallpaper: string | undefined;
 let shownKey: string | null = null;
 let loading: AbortController | null = null;
 let objectUrl: string | null = null;
@@ -66,9 +67,20 @@ async function loadBackground(
  * Sets `--theme-background-image` to the image published beside `themeId`, or clears it.
  * The image is copied into a blob URL once per revision, so the signed URL may expire.
  */
-export function applyThemeBackground(themeId: string | undefined): void {
+export function applyThemeBackground(themeId: string | undefined, wallpaper?: string): void {
   if (typeof document === "undefined") return;
   appliedThemeId = themeId;
+  // Bundled images are local client assets, independent of the environment.
+  if (wallpaper !== bundledWallpaper) {
+    bundledWallpaper = wallpaper;
+    shownKey = null;
+    loading?.abort();
+    loading = null;
+    show(null);
+    if (wallpaper)
+      document.documentElement.style.setProperty(THEME_BACKGROUND_VARIABLE, `url("${wallpaper}")`);
+  }
+  if (wallpaper) return;
   const environmentId = sourceId;
   const revision =
     themeId === undefined ? undefined : published.find((theme) => theme.id === themeId)?.background;
@@ -125,11 +137,11 @@ export function syncThemeBackground(
 ): void {
   sourceId = environmentId;
   published = themes;
-  applyThemeBackground(appliedThemeId);
+  applyThemeBackground(appliedThemeId, bundledWallpaper);
 }
 
 export function startThemeBackground(): () => void {
-  const reapply = () => applyThemeBackground(appliedThemeId);
+  const reapply = () => applyThemeBackground(appliedThemeId, bundledWallpaper);
   window.addEventListener("online", reapply);
   return () => {
     sourceId = null;
@@ -138,6 +150,6 @@ export function startThemeBackground(): () => void {
     loading?.abort();
     loading = null;
     shownKey = null;
-    show(null);
+    if (!bundledWallpaper) show(null);
   };
 }

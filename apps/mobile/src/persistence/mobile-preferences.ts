@@ -9,6 +9,10 @@ import type { ProviderInstanceId, SidebarProjectGroupingMode } from "@t3tools/co
 import type { ComposerEnterBehavior } from "../lib/composerEnterBehavior";
 import type { FollowUpBehavior } from "../lib/followUpBehavior";
 import { MOBILE_THEME_IDS, type MobileThemeId, type MobileThemeMode } from "../lib/mobileTheme";
+import {
+  recommendedThemeForAppearance,
+  type RecommendedMobileThemeId,
+} from "../lib/recommendedMobileThemes";
 import * as MobileDatabase from "./mobile-database";
 import * as MobileSecureStorage from "./mobile-secure-storage";
 import { MobileStorageDecodeError, MobileStorageEncodeError } from "./mobile-storage";
@@ -23,6 +27,8 @@ export interface Preferences {
   readonly darkThemeId?: MobileThemeId;
   readonly lightPublishedThemeKey?: string | null;
   readonly darkPublishedThemeKey?: string | null;
+  readonly lightRecommendedThemeId?: RecommendedMobileThemeId | null;
+  readonly darkRecommendedThemeId?: RecommendedMobileThemeId | null;
   readonly themeMode?: MobileThemeMode;
   readonly baseFontSize?: number;
   readonly terminalFontSize?: number | null;
@@ -101,6 +107,8 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     darkThemeId?: MobileThemeId;
     lightPublishedThemeKey?: string | null;
     darkPublishedThemeKey?: string | null;
+    lightRecommendedThemeId?: RecommendedMobileThemeId | null;
+    darkRecommendedThemeId?: RecommendedMobileThemeId | null;
     themeMode?: MobileThemeMode;
     baseFontSize?: number;
     terminalFontSize?: number | null;
@@ -147,6 +155,12 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     if (value === null || (typeof value === "string" && value.length <= 1024)) {
       preferences[key] = value;
     }
+  }
+  for (const appearance of ["light", "dark"] as const) {
+    const key = `${appearance}RecommendedThemeId` as const;
+    const value = parsed[key];
+    const theme = recommendedThemeForAppearance(value, appearance);
+    if (value === null || theme) preferences[key] = theme?.id ?? null;
   }
   if (
     parsed.themeMode === "system" ||

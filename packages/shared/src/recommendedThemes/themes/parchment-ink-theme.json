@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "name": "Parchment & Ink",
+  "appearance": "light",
+  "canvas": "#f4ecd8",
+  "accent": "#17696a",
+  "colors": {
+    "surface": "#f8f2e2", "surfaceRaised": "#fcf8ec", "surfaceOverlay": "#fcf8ec",
+    "text": "#15120d", "textMuted": "#5e5442", "accentForeground": "#fcf8ec",
+    "error": "#a82a25", "warning": "#7f5a08",
+    "codeBackground": "#fcf8ec", "codeForeground": "#15120d",
+    "sidebar": "#efe6cf", "sidebarForeground": "#15120d", "sidebarMutedForeground": "#5e5442"
+  },
+  "variants": {
+    "dark": {
+      "canvas": "#0d0c0b", "accent": "#4fc1bd",
+      "surface": "#161514", "surfaceRaised": "#1e1d1b", "surfaceOverlay": "#252422",
+      "text": "#f7f4ec", "textMuted": "#a8a294", "accentForeground": "#0d0c0b",
+      "error": "#f0716a", "warning": "#e6b43c",
+      "codeBackground": "#161514", "codeForeground": "#d3cec0",
+      "sidebar": "#121110", "sidebarForeground": "#f7f4ec", "sidebarMutedForeground": "#a8a294"
+    }
+  }
+}

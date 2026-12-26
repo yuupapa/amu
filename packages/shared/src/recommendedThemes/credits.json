@@ -1,0 +1,204 @@
+{
+  "verdigris": {
+    "originalName": "Verdigris",
+    "author": "Karan Sharma (@mr-karan)",
+    "sourceUrl": "https://github.com/mr-karan/verdigris/blob/e32438b8d11d4425c4bf6b89e2bbc9e3238f71c1/ports/t3code/verdigris.json",
+    "commit": "e32438b8d11d4425c4bf6b89e2bbc9e3238f71c1",
+    "fileSHA256": "d9dbb7bc80f0e8bf36187819f82ff4e63f26cb5d3f256e28016b5fb5335ccc53",
+    "copyright": "Copyright (c) 2026 Karan Sharma",
+    "license": "MIT",
+    "licenseText": "MIT License\n\nCopyright (c) 2026 Karan Sharma\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.\n"
+  },
+  "parchment-ink-theme": {
+    "originalName": "Parchment & Ink",
+    "author": "Daniel Illescas Romero (@illescasDaniel)",
+    "sourceUrl": "https://github.com/illescasDaniel/parchment-ink-t3-code-theme/blob/116f3c1eec13a29d7652075a3ff006236f4ac1ec/parchment-ink.theme.json",
+    "commit": "116f3c1eec13a29d7652075a3ff006236f4ac1ec",
+    "fileSHA256": "03aa766308bfcfa0efb5379dcc8829a1ccd95176f11a38cf70aef42ea0c2aaf4",
+    "copyright": "Copyright (c) 2026 Daniel Illescas Romero",
+    "license": "MIT",
+    "licenseText": "MIT License\n\nCopyright (c) 2026 Daniel Illescas Romero\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.\n"
+  },
+  "rtech-fall": {
+    "originalName": "rTech · Fall",
+    "author": "Rico (@rodaddy)",
+    "sourceUrl": "https://github.com/rodaddy/rTech-themes/blob/6cd424517c6999964cc40475949cecad66fe37ec/themes/rtech-fall.json",
+    "commit": "6cd424517c6999964cc40475949cecad66fe37ec",
+    "fileSHA256": "1a7187106b233490d16d94562886e4cf59b73a4da2683bd4d88500262af8ebca",
+    "copyright": "Copyright (c) 2026 Rico",
+    "license": "MIT",
+    "licenseText": "MIT License\n\nCopyright (c) 2026 Rico\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.\n"
+  },
+  "frosted-mist": {
+    "originalName": "Frosted Mist",
+    "author": "PranavG19",
+    "sourceUrl": "https://github.com/PranavG19/t3-frosted-theme/blob/05848576768d69cd12f5c940e29d8c106df435fb/frosted-mist.json",
+    "commit": "05848576768d69cd12f5c940e29d8c106df435fb",
+    "fileSHA256": "7e426755543fb074c3d7742275d3266cf46e8c6d2a9d537f5ae166ea18c9e829",
+    "copyright": "Copyright (c) 2026 PranavG19",
+    "license": "MIT",
+    "licenseText": "MIT License\n\nCopyright (c) 2026 PranavG19\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.\n"
+  },
+  "slate-reflection": {
+    "originalName": "Slate Reflection",
+    "author": "vishanand",
+    "sourceUrl": "https://github.com/vishanand/t3-themes/blob/937494807e146e4dd4bb20893ce4d9d8f1cbba8f/themes/slate-reflection.json",
+    "commit": "937494807e146e4dd4bb20893ce4d9d8f1cbba8f",
+    "fileSHA256": "0906892c89660cd512f6c729b3417f353a10286e137a3b145e7534865c875211",
+    "copyright": "Copyright (c) 2026 vishanand",
+    "license": "MIT",
+    "licenseText": "MIT License\n\nCopyright (c) 2026 vishanand\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.\n"
+  },
+  "frutiger-horizon": {
+    "originalName": "Frutiger Horizon",
+    "author": "vishanand",
+    "sourceUrl": "https://github.com/vishanand/t3-themes/blob/937494807e146e4dd4bb20893ce4d9d8f1cbba8f/themes/frutiger-horizon.json",
+    "commit": "937494807e146e4dd4bb20893ce4d9d8f1cbba8f",
+    "fileSHA256": "b015346504f7585c0d628b5c112b3ca2f3f0aedcfecf524b5316b8cba7ebab16",
+    "copyright": "Copyright (c) 2026 vishanand",
+    "license": "MIT",
+    "licenseText": "MIT License\n\nCopyright (c) 2026 vishanand\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.\n",
+    "backgroundUrl": "https://github.com/vishanand/t3-themes/blob/937494807e146e4dd4bb20893ce4d9d8f1cbba8f/themes/frutiger-horizon.webp",
+    "backgroundSHA256": "04f63c820fee2052bf3c579e4c8ff52e8f0ea3c586dc91599e42eb37b23902b8"
+  },
+  "inkgrid": {
+    "originalName": "Inkgrid",
+    "author": "juninaba",
+    "sourceUrl": "https://github.com/juninaba/t3code-inkgrid-theme/blob/07c874e6d008ebcc3d0838040d091114eab9df5a/inkgrid.json",
+    "commit": "07c874e6d008ebcc3d0838040d091114eab9df5a",
+    "fileSHA256": "980e4da29b72ececccf248f9d9572e2853a94d7a4201070165fff6f66e363098",
+    "copyright": "Copyright (c) 2026 juninaba",
+    "license": "MIT",
+    "licenseText": "MIT License\n\nCopyright (c) 2026 juninaba\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.\n"
+  },
+  "acid-01-light": {
+    "originalName": "ACID-01 · Daylight Instrument",
+    "author": "tsirbiladze",
+    "sourceUrl": "https://github.com/tsirbiladze/t3code-theme-acid-01/blob/9fe7a5124a0133f7905dc177ec76d71a3b163973/acid-01-light.json",
+    "commit": "9fe7a5124a0133f7905dc177ec76d71a3b163973",
+    "fileSHA256": "f6c1215940b333591aa17863601efecf8ad080b4bf649f85676c29066e36c0ef",
+    "copyright": "Copyright (c) 2026 tsirbiladze",
+    "license": "MIT",
+    "licenseText": "MIT License\n\nCopyright (c) 2026 tsirbiladze\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.\n"
+  },
+  "fogbank": {
+    "originalName": "Fogbank",
+    "author": "Josh Saint Jacque (@joshsaintjacque)",
+    "sourceUrl": "https://github.com/joshsaintjacque/t3code-theme-fogbank/blob/7d2b62a2b007f3af1dda23899781ec7676340ac1/fogbank.json",
+    "commit": "7d2b62a2b007f3af1dda23899781ec7676340ac1",
+    "fileSHA256": "00d9ceda1e8dbed83c09f784951233788e171f1fc72406e4ea9f9dc14ba77250",
+    "copyright": "Copyright (c) 2026 Josh Saint Jacque",
+    "license": "MIT",
+    "licenseText": "MIT License\n\nCopyright (c) 2026 Josh Saint Jacque\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.\n"
+  },
+  "rtech-prairie": {
+    "originalName": "rTech · Prairie",
+    "author": "Rico (@rodaddy)",
+    "sourceUrl": "https://github.com/rodaddy/rTech-themes/blob/6cd424517c6999964cc40475949cecad66fe37ec/themes/rtech-prairie.json",
+    "commit": "6cd424517c6999964cc40475949cecad66fe37ec",
+    "fileSHA256": "bb5f0e191929eca6ce21ecaab5d6e257415a9ef294b5ce25b90d801cfec0422d",
+    "copyright": "Copyright (c) 2026 Rico",
+    "license": "MIT",
+    "licenseText": "MIT License\n\nCopyright (c) 2026 Rico\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.\n"
+  },
+  "graphite-sage": {
+    "originalName": "Graphite Sage",
+    "author": "xiaohu31",
+    "sourceUrl": "https://github.com/xiaohu31/t3-code-themes/blob/ff909825ef3c668d462d6e365f17bbe8029c862b/themes/graphite-sage.json",
+    "commit": "ff909825ef3c668d462d6e365f17bbe8029c862b",
+    "fileSHA256": "2e5ea67c2e59c15fc57bdaafbc7d35e28c5e039b380d5b70507c6f57b4280a41",
+    "copyright": "Copyright (c) 2026 xiaohu31",
+    "license": "MIT",
+    "licenseText": "MIT License\n\nCopyright (c) 2026 xiaohu31\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.\n"
+  },
+  "afterglow": {
+    "originalName": "Afterglow",
+    "author": "danschewy",
+    "sourceUrl": "https://github.com/danschewy/afterglow-theme/blob/dfc98e24e2fb73b88c714448b71c6ae48735b95c/afterglow.theme.json",
+    "commit": "dfc98e24e2fb73b88c714448b71c6ae48735b95c",
+    "fileSHA256": "fcd47130518fb2b9d796d9a0e8f580325488259136a3323aebb12259c0859522",
+    "copyright": "Copyright (c) 2026 danschewy",
+    "license": "MIT",
+    "licenseText": "MIT License\n\nCopyright (c) 2026 danschewy\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.\n"
+  },
+  "candy": {
+    "originalName": "Candy",
+    "author": "abhimanyu891998",
+    "sourceUrl": "https://github.com/abhimanyu891998/t3code-charcoal-themes/blob/fddbd06b5a7933a57fb2a8511f8de2cb4a43cee5/themes/candy.json",
+    "commit": "fddbd06b5a7933a57fb2a8511f8de2cb4a43cee5",
+    "fileSHA256": "7e4d834ed8e6fde949b6b9684e3686fbbd60723bb45ab307d6bce77fc00617be",
+    "copyright": "Copyright (c) 2026 abhimanyu891998",
+    "license": "MIT",
+    "licenseText": "MIT License\n\nCopyright (c) 2026 abhimanyu891998\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.\n"
+  },
+  "acid-wave": {
+    "originalName": "Acid Wave",
+    "author": "Matthew (@matthewblack)",
+    "sourceUrl": "https://github.com/matthewblack/acid-wave-t3-theme/blob/0ff64bc341d0d5fb91cbd2ecdd95abaeb1392445/acid-wave.json",
+    "commit": "0ff64bc341d0d5fb91cbd2ecdd95abaeb1392445",
+    "fileSHA256": "6ae429dd767f1a867346aa0a3cd1edd13fa9e4e96f2042d1fd55de218a346e40",
+    "copyright": "Copyright (c) 2026 Matthew",
+    "license": "MIT",
+    "licenseText": "MIT License\n\nCopyright (c) 2026 Matthew\n\nPermission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the \"Software\"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.\n"
+  },
+  "facelift": {
+    "originalName": "Facelift",
+    "author": "hafiezul",
+    "sourceUrl": "https://github.com/hafiezul/facelift/blob/a25942996097e2f79f9a970102e8489331fbc866/theme/facelift.json",
+    "commit": "a25942996097e2f79f9a970102e8489331fbc866",
+    "fileSHA256": "cea434d2795ecce4ae68cc9966ef5ff8b47c9b3710e1e1d175fa2e527a20f83d",
+    "copyright": "Copyright (c) 2026 hafiezul",
+    "license": "MIT",
+    "licenseText": "MIT License\n\nCopyright (c) 2026 hafiezul\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.\n"
+  },
+  "rtech-bioluminescence": {
+    "originalName": "rTech · Bioluminescence",
+    "author": "Rico (@rodaddy)",
+    "sourceUrl": "https://github.com/rodaddy/rTech-themes/blob/6cd424517c6999964cc40475949cecad66fe37ec/themes/rtech-bioluminescence.json",
+    "commit": "6cd424517c6999964cc40475949cecad66fe37ec",
+    "fileSHA256": "4473ba740c460ad00ca5822210cc3db81c8b1639060b3186fc322e952eea50ea",
+    "copyright": "Copyright (c) 2026 Rico",
+    "license": "MIT",
+    "licenseText": "MIT License\n\nCopyright (c) 2026 Rico\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.\n"
+  },
+  "rtech-diwali": {
+    "originalName": "rTech · Diwali (Animated)",
+    "author": "Rico (@rodaddy)",
+    "sourceUrl": "https://github.com/rodaddy/rTech-themes/blob/6cd424517c6999964cc40475949cecad66fe37ec/themes/rtech-diwali.json",
+    "commit": "6cd424517c6999964cc40475949cecad66fe37ec",
+    "fileSHA256": "0c5a343d526060e680851e0a382c4152228f34cd6354490d20b2776b94a9ff76",
+    "copyright": "Copyright (c) 2026 Rico",
+    "license": "MIT",
+    "licenseText": "MIT License\n\nCopyright (c) 2026 Rico\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.\n"
+  },
+  "frosted-aurora": {
+    "originalName": "Frosted Aurora",
+    "author": "PranavG19",
+    "sourceUrl": "https://github.com/PranavG19/t3-frosted-theme/blob/05848576768d69cd12f5c940e29d8c106df435fb/frosted-aurora.json",
+    "commit": "05848576768d69cd12f5c940e29d8c106df435fb",
+    "fileSHA256": "0b25eb47208c086a9edf16ea8b332117134b9fe9f0105005c816ba1d60823211",
+    "copyright": "Copyright (c) 2026 PranavG19",
+    "license": "MIT",
+    "licenseText": "MIT License\n\nCopyright (c) 2026 PranavG19\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.\n"
+  },
+  "rtech-abyssal-bio": {
+    "originalName": "rTech · Abyssal Bio (Animated)",
+    "author": "Rico (@rodaddy)",
+    "sourceUrl": "https://github.com/rodaddy/rTech-themes/blob/6cd424517c6999964cc40475949cecad66fe37ec/themes/rtech-abyssal-bio.json",
+    "commit": "6cd424517c6999964cc40475949cecad66fe37ec",
+    "fileSHA256": "a399a009fe5112b1783c4af192bfea1a971b9d2abe5e935ed8313ac3b6f3fac5",
+    "copyright": "Copyright (c) 2026 Rico",
+    "license": "MIT",
+    "licenseText": "MIT License\n\nCopyright (c) 2026 Rico\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.\n"
+  },
+  "rtech-neon-noir": {
+    "originalName": "rTech · Neon Noir (Animated)",
+    "author": "Rico (@rodaddy)",
+    "sourceUrl": "https://github.com/rodaddy/rTech-themes/blob/6cd424517c6999964cc40475949cecad66fe37ec/themes/rtech-neon-noir.json",
+    "commit": "6cd424517c6999964cc40475949cecad66fe37ec",
+    "fileSHA256": "bd8bc269dca407c94eec2ce749e3c7c51191ac953f0861d980d505284ea55f20",
+    "copyright": "Copyright (c) 2026 Rico",
+    "license": "MIT",
+    "licenseText": "MIT License\n\nCopyright (c) 2026 Rico\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.\n"
+  }
+}

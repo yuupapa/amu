@@ -15,6 +15,7 @@ import { readThemeHalvesRaw } from "../../hooks/useTheme";
 import { cn } from "../../lib/utils";
 import {
   getThemeDefinition,
+  recommendedTheme,
   singleAppearanceOf,
   getThemeModes,
   removeCustomThemes,
@@ -38,9 +39,13 @@ import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
 import { ThemeImportDialog } from "./ThemeImportDialog";
 import { searchableSetting } from "./settingsSearch";
+import { SettingsSearchTarget } from "./settingsLayout";
+import { RecommendedThemes } from "./RecommendedThemes";
 import { useThemeEditorStore } from "./themeEditorStore";
 import {
   STANDARD_THEME_CARDS,
+  assignedRecommendation,
+  recommendedPreviewColors,
   getThemeCardDefinition,
   previewColorsOf,
   ThemePreviewCircles,
@@ -618,8 +623,11 @@ export function ThemeLibrary({
   // The pair model: one theme owns light, one owns dark, and the global
   // appearance mode (light / dark / auto) decides which is showing.
   const baseCardId = getThemeDefinition(theme)?.id ?? null;
-  const lightOwner = themeHalves?.light ?? baseCardId;
-  const darkOwner = themeHalves?.dark ?? baseCardId;
+  const recommended = assignedRecommendation(theme, themeHalves);
+  const lightOwner =
+    themeHalves?.light ?? (recommended?.appearance === "light" ? recommended.id : baseCardId);
+  const darkOwner =
+    themeHalves?.dark ?? (recommended?.appearance === "dark" ? recommended.id : baseCardId);
 
   const assignHalf = useCallback(
     (appearance: ThemeAppearance, cardId: string | null) => {
@@ -627,13 +635,16 @@ export function ThemeLibrary({
       // Picking the default over a themed base cannot be stored as a half:
       // the base would still own that appearance. Convert the base into an
       // explicit half on the other side so this side falls back to default.
-      if (cardId === null && baseCardId !== null) {
+      if (
+        cardId === null &&
+        (baseCardId !== null || recommendedTheme(theme)?.appearance === appearance)
+      ) {
         // Read raw, before persistTheme clears the mix: the other half may
         // name a published theme that has not streamed in yet, and falling
         // back to the base would silently rewrite it.
         const otherOwner = readThemeHalvesRaw()[otherAppearance] ?? baseCardId;
         if (!persistTheme(appearanceMode === "system" ? "system" : appearanceMode)) return;
-        if (!setThemeHalf(otherAppearance, otherOwner)) {
+        if (otherOwner !== null && !setThemeHalf(otherAppearance, otherOwner)) {
           // Best-effort rollback: restore the whole-theme selection rather
           // than leaving the user with no theme at all.
           setTheme(theme);
@@ -668,6 +679,7 @@ export function ThemeLibrary({
   };
 
   const pickColors = (id: string | null, appearance: ThemeAppearance) => {
+    if (recommended && id === recommended.id) return recommendedPreviewColors(recommended);
     const card = cardDefById(id);
     return previewColorsOf(card, appearance) ?? card.previews[0]!.colors;
   };
@@ -880,7 +892,16 @@ export function ThemeLibrary({
         {searchableSetting("color-scheme").title}
       </h3>
       {renderModeTiles()}
-      <div className="flex min-h-8 flex-wrap items-center justify-between gap-3 px-3 pt-2 sm:px-4">
+      <RecommendedThemes
+        assigned={recommended}
+        appearance={initialAppearance}
+        onApply={persistTheme}
+        onSaveError={notifyThemeSaveFailure}
+      />
+      <SettingsSearchTarget
+        id={searchableSetting("theme").id}
+        className="flex min-h-8 flex-wrap items-center justify-between gap-3 px-3 pt-2 sm:px-4"
+      >
         <h3 className="text-sm font-normal text-foreground/70">
           {searchableSetting("theme").title}
         </h3>
@@ -905,7 +926,7 @@ export function ThemeLibrary({
             Add theme
           </Button>
         </div>
-      </div>
+      </SettingsSearchTarget>
       {renderPairGrid()}
       <ThemeImportDialog
         onImportedMany={(importedThemes, { updated }) => {

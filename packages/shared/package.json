@@ -31,6 +31,8 @@
       "types": "./src/themeCss.ts",
       "import": "./src/themeCss.ts"
     },
+    "./recommendedThemes": "./src/recommendedThemes/index.ts",
+    "./recommendedThemes/*": "./src/recommendedThemes/*",
     "./themePreview": {
       "types": "./src/themePreview.ts",
       "import": "./src/themePreview.ts"

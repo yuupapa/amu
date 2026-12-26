@@ -1,8 +1,8 @@
-import { pipe } from "effect/Function";
 import type { DesktopBridge } from "@t3tools/contracts";
 import { safeErrorLogAttributes } from "@t3tools/client-runtime/errors";
 import * as Schema from "effect/Schema";
 import { useSyncExternalStore } from "react";
+import { loadRecommendedTheme } from "../recommendedThemes/load";
 import {
   applyThemePalette,
   CUSTOM_THEMES_STORAGE_KEY,
@@ -11,6 +11,7 @@ import {
   isKnownThemePreference,
   getThemePreferenceMode,
   parseThemeHalves,
+  recommendedTheme,
   resolveDesktopTheme,
   resolveThemeAppearance,
   resolveThemeHalf,
@@ -313,12 +314,71 @@ export function syncBrowserChromeTheme() {
   }
 }
 
+let previewId: string | null = null;
+let paintRequest = 0;
+
+function resetPreview() {
+  if (previewId === null) return;
+  previewId = null;
+  lastAppliedTheme = null;
+  paintRequest++;
+}
+
+export function useRecommendedThemePreviewId() {
+  return useSyncExternalStore(
+    subscribe,
+    () => previewId,
+    () => null,
+  );
+}
+
+// The preview is transient. OS and server updates still refresh the saved
+// snapshot, so cancelling restores the most recent choice, including mixes.
+export async function previewRecommendedTheme(id: string): Promise<boolean> {
+  const item = recommendedTheme(id);
+  if (!item || typeof document === "undefined") return false;
+  previewId = id;
+  lastAppliedTheme = null;
+  emitChange();
+  const ok = await paintRecommendedTheme(item);
+  if (!ok) cancelRecommendedThemePreview();
+  return ok;
+}
+
+export function cancelRecommendedThemePreview(): void {
+  if (previewId === null) return;
+  resetPreview();
+  refreshTheme();
+}
+
+async function paintRecommendedTheme(item: NonNullable<ReturnType<typeof recommendedTheme>>) {
+  const request = ++paintRequest;
+  try {
+    const bundle = await loadRecommendedTheme(item);
+    if (request !== paintRequest || document.documentElement.dataset.themeId === THEME_PREVIEW_ID)
+      return true;
+    applyThemePalette(item.id, item.appearance, bundle);
+    document.documentElement.classList.toggle("dark", item.appearance === "dark");
+    syncBrowserChromeTheme();
+    return true;
+  } catch {
+    // Never leave a previous theme on screen under a different name.
+    if (request !== paintRequest) return true;
+    applyThemePalette("system");
+    syncBrowserChromeTheme();
+    return false;
+  }
+}
+
 function applyTheme(
   snapshot: ThemeSnapshot,
   { suppressTransitions = false, preservePreview = true } = {},
 ) {
   if (typeof document === "undefined" || typeof window === "undefined") return;
-  if (preservePreview && document.documentElement.dataset?.themeId === THEME_PREVIEW_ID) {
+  if (
+    preservePreview &&
+    (previewId !== null || document.documentElement.dataset?.themeId === THEME_PREVIEW_ID)
+  ) {
     return;
   }
   const { theme, resolvedTheme, themeHalves } = snapshot;
@@ -335,7 +395,16 @@ function applyTheme(
   if (suppressTransitions) {
     document.documentElement.classList.add("no-transitions");
   }
-  applyThemePalette(resolveThemeHalf(theme, themeHalves, resolvedTheme), resolvedTheme);
+  const active = resolveThemeHalf(theme, themeHalves, resolvedTheme);
+  const item = recommendedTheme(active);
+  paintRequest++;
+  if (item && item.appearance === resolvedTheme) {
+    void paintRecommendedTheme(item).then((ok) => {
+      if (!ok && lastAppliedTheme === snapshot) recoverBasicTheme();
+    });
+  } else {
+    applyThemePalette(active, resolvedTheme);
+  }
   document.documentElement.classList.toggle("dark", resolvedTheme === "dark");
   lastAppliedTheme = snapshot;
   syncBrowserChromeTheme();
@@ -466,6 +535,7 @@ function handleSystemAppearanceChange() {
 }
 
 function handleStorageChange(e: StorageEvent) {
+  if (e.key === STORAGE_KEY || e.key === null) resetPreview();
   if (
     e.key === STORAGE_KEY ||
     e.key === THEME_FOLLOW_SYSTEM_STORAGE_KEY ||
@@ -521,13 +591,20 @@ export function setTheme(next: Theme): boolean {
   if (typeof window === "undefined") return false;
   try {
     // Save the current mode first; inferring it from the new theme can switch dark to light.
-    pipe(getStored(), readAppearanceModePreference, writeAppearanceModePreference);
+    const selected = recommendedTheme(next);
+    const priorMode = readAppearanceModePreference(getStored());
+    writeAppearanceModePreference(selected?.appearance ?? priorMode);
     // A whole theme replaces the mix; retain it to restore on a failed preference write.
     const previousHalvesRaw = window.localStorage.getItem(THEME_HALVES_STORAGE_KEY);
     window.localStorage.removeItem(THEME_HALVES_STORAGE_KEY);
     try {
       writeThemePreference(next);
     } catch (cause) {
+      if (selected && selected.appearance !== priorMode) {
+        try {
+          writeAppearanceModePreference(priorMode);
+        } catch {}
+      }
       if (previousHalvesRaw !== null) {
         try {
           window.localStorage.setItem(THEME_HALVES_STORAGE_KEY, previousHalvesRaw);
@@ -553,6 +630,7 @@ export function setTheme(next: Theme): boolean {
     return false;
   }
   temporaryBasic = false;
+  resetPreview();
   applyTheme(readSnapshot({ theme: canonicalThemePreference(next) }), {
     suppressTransitions: true,
   });
@@ -579,6 +657,7 @@ export function setAppearanceMode(nextAppearanceMode: ThemePreferenceMode): bool
     });
     return false;
   }
+  resetPreview();
   applyTheme(readSnapshot(), { suppressTransitions: true });
   emitChange();
   return true;
@@ -609,6 +688,7 @@ function setThemeHalf(appearance: ThemeAppearance, themeId: string | null): bool
     });
     return false;
   }
+  resetPreview();
   applyTheme(readSnapshot(), { suppressTransitions: true });
   emitChange();
   return true;
@@ -631,6 +711,7 @@ function clearThemeHalves(): boolean {
     });
     return false;
   }
+  resetPreview();
   applyTheme(readSnapshot(), { suppressTransitions: true });
   emitChange();
   return true;
@@ -638,6 +719,7 @@ function clearThemeHalves(): boolean {
 
 export function refreshTheme({ preservePreview = false } = {}): void {
   if (typeof window === "undefined") return;
+  if (!preservePreview) resetPreview();
   lastAppliedTheme = null;
   applyTheme(readSnapshot(), { suppressTransitions: true, preservePreview });
   emitChange();

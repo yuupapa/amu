@@ -341,6 +341,28 @@ export const japaneseUiText: Readonly<Record<string, string>> = {
   Dark: "ダーク",
   "Environment unavailable": "環境を利用できません",
   "Change theme": "テーマを変更",
+  Recommended: "おすすめ",
+  "Recommended themes": "おすすめのテーマ",
+  "Show all themes": "すべて表示",
+  "Previous themes": "前のテーマを表示",
+  "Next themes": "次のテーマを表示",
+  "Try on": "試着",
+  "Trying on": "試着中",
+  "Use Basic": "解除して標準に戻す",
+  Credits: "出典",
+  "Changes in Amu": "Amuでの変更点",
+  "Background image": "背景画像",
+  "Amu limits animations and removes the “(Animated)” suffix from display names.":
+    "アニメーションの動きを制限し、表示名の末尾にある「(Animated)」を省きました。",
+  "Amu adjusts text colors such as input hints for readability. Original files remain unchanged.":
+    "入力欄の案内などの文字色をAmu側で調整しています。原本は変更していません。",
+  "Switch to light": "ライトに切り替え",
+  "Switch to dark": "ダークに切り替え",
+  "Couldn’t preview this theme": "このテーマを試着できませんでした",
+  "Couldn’t load theme credits. Close this dialog and try again.":
+    "出典を読み込めませんでした。この画面を閉じてから、もう一度お試しください。",
+  "Close the theme editor to try or apply a recommended theme.":
+    "おすすめのテーマを試着・適用するには、テーマの編集画面を閉じてください。",
   Current: "現在",
   Time: "時間",
   Branch: "ブランチ",

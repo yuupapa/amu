@@ -324,6 +324,20 @@ describe("searchSettings", () => {
     });
   });
 
+  it("finds recommended themes by section, name and author without hiding the existing library", () => {
+    expect(searchSettings("おすすめ")[0]).toMatchObject({
+      id: "recommended-themes",
+      to: "/settings/appearance",
+    });
+    for (const query of ["Verdigris", "mr-karan"]) {
+      expect(searchSettings(query)[0]).toMatchObject({
+        id: "recommended-verdigris",
+        to: "/settings/appearance",
+      });
+    }
+    expect(searchSettings("themes")[0]?.id).toBe("theme");
+  });
+
   it("routes conditional window capture settings to the stable toggle row", () => {
     const targets = [
       "capture accessibility data",

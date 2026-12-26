@@ -9,8 +9,10 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
   getThemeColorsForMode,
   getThemeModes,
+  recommendedTheme,
   type ThemeAppearance,
   type ThemeDefinition,
+  type ThemeHalves,
 } from "../../themePalette";
 
 const THEME_PREVIEW_ROLES = [
@@ -34,6 +36,31 @@ export type ThemeCardDefinition = {
 };
 export type ThemeMode = ThemeAppearance | "system";
 export type ThemeCardPreviewColors = ThemeCardPreview["colors"];
+export type RecommendedTheme = NonNullable<ReturnType<typeof recommendedTheme>>;
+
+// Show the same swatch on the mode tiles, palette and shelf without loading
+// any of the theme files or attaching a theme stylesheet to a thumbnail.
+export function recommendedPreviewColors({
+  canvas,
+  accent,
+  appearance,
+}: RecommendedTheme): ThemeCardPreviewColors {
+  const tint = (percent: number) => `color-mix(in srgb, ${accent} ${percent}%, ${canvas})`;
+  return {
+    canvas,
+    accent,
+    sidebar: tint(12),
+    surface: `color-mix(in srgb, white ${appearance === "light" ? 60 : 12}%, ${canvas})`,
+    accentSurface: tint(32),
+    messageSurface: tint(25),
+    messageAction: accent,
+  };
+}
+
+export function assignedRecommendation(theme: string, halves: ThemeHalves | null) {
+  const recommendation = recommendedTheme(theme);
+  return recommendation && !halves?.[recommendation.appearance] ? recommendation : undefined;
+}
 
 const STANDARD_THEME_PREVIEW_COLORS: Record<
   ThemeAppearance,

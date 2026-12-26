@@ -22,6 +22,7 @@ import { getMobileUniwindThemeName } from "../../../../lib/mobileThemeRuntime";
 import { cn } from "../../../../lib/cn";
 import { environmentServerConfigsAtom } from "../../../../state/server";
 import { useAppearancePreferences } from "../AppearancePreferencesProvider";
+import { RecommendedThemeSection } from "./RecommendedThemeSection";
 
 const APPEARANCE_MODES: ReadonlyArray<{
   readonly id: MobileThemeMode;
@@ -291,6 +292,7 @@ function SectionLabel({ children }: { readonly children: string }) {
 export function ThemeAppearanceSection() {
   const {
     isReady,
+    recommendedThemes,
     publishedThemeKeys,
     setPublishedTheme,
     setThemeIdForAppearance,
@@ -359,8 +361,10 @@ export function ThemeAppearanceSection() {
               disabled={!isReady}
               key={theme.id}
               label={theme.label}
-              darkSelected={!publishedDark && theme.id === themeIds.dark}
-              lightSelected={!publishedLight && theme.id === themeIds.light}
+              darkSelected={!recommendedThemes.dark && !publishedDark && theme.id === themeIds.dark}
+              lightSelected={
+                !recommendedThemes.light && !publishedLight && theme.id === themeIds.light
+              }
               onSelect={(appearance) => setThemeIdForAppearance(appearance, theme.id)}
               onSelectBoth={() => setThemeIdForBothAppearances(theme.id)}
               themeId={theme.id}
@@ -368,6 +372,8 @@ export function ThemeAppearanceSection() {
           ))}
         </View>
       </View>
+
+      <RecommendedThemeSection />
 
       {published.length > 0 || publishedThemeKeys.light || publishedThemeKeys.dark ? (
         <View className="gap-2">
@@ -377,7 +383,9 @@ export function ThemeAppearanceSection() {
             when offline.
           </Text>
           {published.map((item) => {
-            const selected = publishedThemeKeys[item.appearance] === item.key;
+            const selected =
+              !recommendedThemes[item.appearance] &&
+              publishedThemeKeys[item.appearance] === item.key;
             return (
               <Pressable
                 accessibilityRole="button"

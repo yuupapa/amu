@@ -29,6 +29,30 @@ Android uses **Material You Layout** by default unless you have turned it off in
 It changes shapes, spacing, and controls independently
 of the selected theme.
 
+## Recommended themes
+
+Open **Settings → Appearance → Recommended** for ten light and ten dark themes.
+On web and desktop, search Settings by theme name or author. Choose **Try on** to see a
+theme without saving it. **Cancel** or leave Appearance to restore your previous selection.
+**Apply** selects the theme and its light or dark mode. Choose **Use Basic** to remove it.
+You can also apply a recommendation from **Change theme** in the command palette.
+
+Only the selection is saved. The original stays in the app, separate from your custom themes.
+An older web or desktop client that doesn't recognize the selection shows Basic. Choose
+**Credits** for the author's original name for the theme, source, MIT license and Amu's
+readability adjustments. Some original names say “Animated”. The same motion limits apply
+to every recommendation.
+
+The app loads a theme when you try or use it. **Frutiger Horizon** includes a wallpaper.
+Desktop can use it offline. Local and remote web sessions use the files supplied with their
+web client, so an uncached file needs access to that client’s host. If the wallpaper alone
+is unavailable, the colors and gradients remain. Connecting from app.t3.codes to an Amu
+server does not add these themes to that client.
+
+On mobile, tap a recommendation to preview its colors, then cancel or apply it to the
+corresponding light or dark mode. Remove it to restore your previous palette.
+**Source and MIT license** is available during preview. Mobile skips CSS and wallpapers.
+
 ## Composer context
 
 Git-backed projects show branch and worktree controls below the composer while you create a thread.

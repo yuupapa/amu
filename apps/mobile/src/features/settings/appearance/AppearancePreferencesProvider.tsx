@@ -28,6 +28,12 @@ import type { Preferences } from "../../../persistence/mobile-preferences";
 import { isSystemColorsAvailable, readSystemColorPalettes } from "../../../lib/materialYouPalette";
 import { materialYouPaletteToMobileThemeVariables } from "../../../lib/materialYouTheme";
 import { getMobileThemeRuntimeVariables } from "../../../lib/mobileThemeVariables";
+import {
+  recommendedThemeForAppearance,
+  recommendedThemePatch,
+  resolveMobileCustomColors,
+  type RecommendedMobileTheme,
+} from "../../../lib/recommendedMobileThemes";
 import type { MobileThemeVariables } from "../../../lib/mobileTheme";
 import {
   createMobileThemePairPatch,
@@ -35,7 +41,6 @@ import {
   createPublishedMobileThemePatch,
   DEFAULT_MOBILE_THEME_ID,
   normalizeMobileThemeMode,
-  publishedMobileThemeColors,
   resolveMobileThemeIds,
   type MobileThemeAppearance,
   type MobileThemeId,
@@ -55,6 +60,12 @@ interface AppearancePreferencesContextValue {
   readonly themeIds: MobileThemeIds;
   readonly publishedThemeKeys: Readonly<Record<MobileThemeAppearance, string | null>>;
   readonly setPublishedTheme: (appearance: MobileThemeAppearance, key: string | null) => void;
+  readonly recommendedThemes: Readonly<
+    Record<MobileThemeAppearance, RecommendedMobileTheme | null>
+  >;
+  readonly themePreview: RecommendedMobileTheme | null;
+  readonly setThemePreview: (theme: RecommendedMobileTheme | null) => void;
+  readonly setRecommendedTheme: (theme: RecommendedMobileTheme, enabled: boolean) => void;
   readonly themeMode: MobileThemeMode;
   readonly themeAppearance: MobileThemeAppearance;
   readonly systemColorsAvailable: boolean;
@@ -93,7 +104,25 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
     [storedPreferences],
   );
   const themeMode = normalizeMobileThemeMode(storedPreferences?.themeMode);
-  const themeAppearance = themeMode === "system" ? systemColorScheme : themeMode;
+  const deviceAppearance = themeMode === "system" ? systemColorScheme : themeMode;
+  const [themePreview, setThemePreview] = useState<RecommendedMobileTheme | null>(null);
+  // Preview the palette in the scoped UI without changing native appearance or preferences.
+  const themeAppearance = themePreview?.appearance ?? deviceAppearance;
+  const lightRecommendation = recommendedThemeForAppearance(
+    storedPreferences?.lightRecommendedThemeId,
+    "light",
+  );
+  const darkRecommendation = recommendedThemeForAppearance(
+    storedPreferences?.darkRecommendedThemeId,
+    "dark",
+  );
+  const recommendedThemes = useMemo(
+    () => ({
+      light: lightRecommendation,
+      dark: darkRecommendation,
+    }),
+    [lightRecommendation, darkRecommendation],
+  );
   const resolvedThemeIds = resolveMobileThemeIds(storedPreferences ?? {});
   const themeIds = useMemo<MobileThemeIds>(
     () => ({ light: resolvedThemeIds.light, dark: resolvedThemeIds.dark }),
@@ -107,14 +136,14 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
   );
   const lightTheme = useAtomValue(selectedPublishedThemeAtom(lightKey));
   const darkTheme = useAtomValue(selectedPublishedThemeAtom(darkKey));
-  const publishedColors = useMemo(
+  const customColors = useMemo(
     () => ({
-      light: publishedMobileThemeColors(lightTheme, "light"),
-      dark: publishedMobileThemeColors(darkTheme, "dark"),
+      light: resolveMobileCustomColors("light", lightRecommendation, themePreview, lightTheme),
+      dark: resolveMobileCustomColors("dark", darkRecommendation, themePreview, darkTheme),
     }),
-    [lightTheme, darkTheme],
+    [lightTheme, darkTheme, lightRecommendation, darkRecommendation, themePreview],
   );
-  const themeId = publishedColors[themeAppearance]
+  const themeId = customColors[themeAppearance]
     ? DEFAULT_MOBILE_THEME_ID
     : themeIds[themeAppearance];
   const systemColorsActive = themeId === "material-you" && isSystemColorsAvailable;
@@ -138,7 +167,7 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
   }, []);
   const themeVariablesByAppearance = useMemo(() => {
     const resolve = (appearance: MobileThemeAppearance) => {
-      const colors = publishedColors[appearance];
+      const colors = customColors[appearance];
       const base = getMobileThemeRuntimeVariables(
         themeIds[appearance],
         appearance,
@@ -154,7 +183,7 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
         : base;
     };
     return { light: resolve("light"), dark: resolve("dark") };
-  }, [themeIds, systemColorPalettes, publishedColors]);
+  }, [themeIds, systemColorPalettes, customColors]);
   const themeVariables = themeVariablesByAppearance[themeAppearance];
   const activeThemeName = getMobileUniwindThemeName(themeId, themeAppearance);
   const { baseFontSize, codeFontSize, codeWordBreak, terminalFontSize } = preferences;
@@ -168,10 +197,10 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
   const runtimeState = useMemo<MobileThemeRuntimeState>(
     () => ({
       baseFontSize,
-      themeAppearance,
+      themeAppearance: deviceAppearance,
       themeMode,
     }),
-    [baseFontSize, themeAppearance, themeMode],
+    [baseFontSize, deviceAppearance, themeMode],
   );
   const appliedRuntimeStateRef = useRef<MobileThemeRuntimeState | null>(null);
   const selectedThemeIdsRef = useRef(themeIds);
@@ -209,6 +238,7 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
       // Theme selection owns the visible root ScopedTheme value. Keep its
       // optimistic atom update urgent so the first frame after a press is the
       // complete new palette rather than a deferred transition render.
+      setThemePreview(null);
       savePreferences(patch);
     },
     [savePreferences],
@@ -223,14 +253,18 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
     (appearance: MobileThemeAppearance, value: MobileThemeId) => {
       const patch = createMobileThemeSelectionPatch(
         selectedThemeIdsRef.current,
-        themeAppearance,
+        deviceAppearance,
         appearance,
         value,
       );
       selectedThemeIdsRef.current = resolveMobileThemeIds(patch);
-      updateThemePreferences({ ...patch, ...createPublishedMobileThemePatch(appearance, null) });
+      updateThemePreferences({
+        ...patch,
+        ...createPublishedMobileThemePatch(appearance, null),
+        ...recommendedThemePatch(appearance, null),
+      });
     },
-    [themeAppearance, updateThemePreferences],
+    [deviceAppearance, updateThemePreferences],
   );
 
   const setThemeIdForBothAppearances = useCallback(
@@ -241,6 +275,8 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
         ...patch,
         lightPublishedThemeKey: null,
         darkPublishedThemeKey: null,
+        lightRecommendedThemeId: null,
+        darkRecommendedThemeId: null,
       });
     },
     [updateThemePreferences],
@@ -248,7 +284,17 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
 
   const setPublishedTheme = useCallback(
     (appearance: MobileThemeAppearance, key: string | null) => {
-      updateThemePreferences(createPublishedMobileThemePatch(appearance, key));
+      updateThemePreferences({
+        ...createPublishedMobileThemePatch(appearance, key),
+        ...recommendedThemePatch(appearance, null),
+      });
+    },
+    [updateThemePreferences],
+  );
+
+  const setRecommendedTheme = useCallback(
+    (theme: RecommendedMobileTheme, enabled: boolean) => {
+      updateThemePreferences(recommendedThemePatch(theme.appearance, enabled ? theme.id : null));
     },
     [updateThemePreferences],
   );
@@ -319,6 +365,10 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
       themeIds,
       publishedThemeKeys,
       setPublishedTheme,
+      recommendedThemes,
+      themePreview,
+      setThemePreview,
+      setRecommendedTheme,
       themeMode,
       themeAppearance,
       systemColorsAvailable: isSystemColorsAvailable,
@@ -341,6 +391,9 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
       themeIds,
       publishedThemeKeys,
       setPublishedTheme,
+      recommendedThemes,
+      themePreview,
+      setRecommendedTheme,
       themeMode,
       themeAppearance,
       systemColorsActive,

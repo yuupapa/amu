@@ -5,6 +5,7 @@ import { STATIC_KEYBINDING_COMMANDS, type KeybindingCommand } from "@t3tools/con
 import type { EnvironmentId } from "@t3tools/contracts";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import { DEFAULT_KEYBINDINGS } from "@t3tools/shared/keybindings";
+import { RECOMMENDED_THEMES } from "@t3tools/shared/recommendedThemes";
 import { commandLabel } from "./KeybindingsSettings.logic";
 import {
   validateSettingsScopeSearch,
@@ -283,10 +284,20 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: "Themes",
     to: "/settings/appearance",
     searchTerms: ["appearance colors palette custom import"],
-    // Theme cards live directly under the scheme tiles; the section is the
-    // stable scroll destination for both.
-    targetId: "appearance",
   },
+  {
+    id: "recommended-themes",
+    title: "Recommended themes",
+    to: "/settings/appearance",
+    searchTerms: ["おすすめ テーマ 試着 作者 出典 ライセンス", "theme preview credits license"],
+  },
+  ...RECOMMENDED_THEMES.map(({ name, slug, author }) => ({
+    id: `recommended-${slug}` as const,
+    title: name,
+    to: "/settings/appearance" as const,
+    searchTerms: [slug, author],
+    secondary: true,
+  })),
   {
     id: "stop-motion",
     title: "Stop motion",
