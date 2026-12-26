@@ -64,6 +64,7 @@ export class BotService extends Context.Service<
     readonly suggestions: (id: ProjectId) => Effect.Effect<readonly BotSuggestion[], BotError>;
     readonly acceptSuggestion: (id: string) => Effect.Effect<ThreadId, BotError>;
     readonly dismissSuggestion: (id: string) => Effect.Effect<void, BotError>;
+    readonly restoreSuggestion: (id: string) => Effect.Effect<void, BotError>;
     readonly remove: (id: ProjectId) => Effect.Effect<void, BotError>;
   }
 >()("t3/amu/bots/BotService") {}
@@ -414,6 +415,8 @@ const make = Effect.gen(function* () {
     suggestions: (id) => find(id).pipe(Effect.andThen(proposals.list(id))),
     dismissSuggestion: (id) =>
       proposals.dismiss(id).pipe(Effect.andThen(changed), lock.withPermits(1)),
+    restoreSuggestion: (id) =>
+      proposals.restore(id).pipe(Effect.andThen(changed), lock.withPermits(1)),
     list,
     changes: () => SubscriptionRef.changes(version).pipe(Stream.mapEffect(() => list())),
     create,

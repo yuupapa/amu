@@ -56,6 +56,7 @@ describe("RPC authorization scopes", () => {
       WS_METHODS.botsSetLookAround,
       WS_METHODS.botsAcceptSuggestion,
       WS_METHODS.botsDismissSuggestion,
+      WS_METHODS.botsRestoreSuggestion,
     ]) {
       expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationOperateScope);
       expect(clientRpcRequiredScopes(method, undefined)).toEqual([AuthOrchestrationOperateScope]);

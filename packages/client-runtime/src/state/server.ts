@@ -1164,6 +1164,14 @@ export function createServerEnvironmentAtoms<R, E>(
         key: ({ environmentId, input }) => environmentId + ":" + input.id,
       },
     }),
+    restoreBotSuggestion: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bots:restore-suggestion",
+      tag: WS_METHODS.botsRestoreSuggestion,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => environmentId + ":" + input.id,
+      },
+    }),
     /** Live worker routing notebook: snapshot on subscribe, then after every change. */
     routingLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:routing:live",

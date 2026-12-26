@@ -74,6 +74,7 @@ describe("command permissions", () => {
           WS_METHODS.botsSetLookAround,
           WS_METHODS.botsAcceptSuggestion,
           WS_METHODS.botsDismissSuggestion,
+          WS_METHODS.botsRestoreSuggestion,
         ] as const) {
           const action = createCommandPermissions(runtime, tag);
           expect(registry.get(action.permissionAtom(env))).toBe(true);

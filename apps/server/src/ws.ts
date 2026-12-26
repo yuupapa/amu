@@ -3340,6 +3340,7 @@ const layerWsRpc = (
           [WS_METHODS.botsSuggestions]: ({ botId }) => bots.suggestions(botId),
           [WS_METHODS.botsAcceptSuggestion]: ({ id }) => bots.acceptSuggestion(id),
           [WS_METHODS.botsDismissSuggestion]: ({ id }) => bots.dismissSuggestion(id),
+          [WS_METHODS.botsRestoreSuggestion]: ({ id }) => bots.restoreSuggestion(id),
         });
       }),
     ),

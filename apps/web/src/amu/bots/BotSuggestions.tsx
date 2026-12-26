@@ -31,16 +31,24 @@ export function BotSuggestions({
   const canDismiss = useAtomValue(
     serverEnvironment.dismissBotSuggestion.permissionAtom(environmentId),
   );
+  const canRestore = useAtomValue(
+    serverEnvironment.restoreBotSuggestion.permissionAtom(environmentId),
+  );
   const accept = useAtomCommand(serverEnvironment.acceptBotSuggestion, { reportFailure: false });
   const dismiss = useAtomCommand(serverEnvironment.dismissBotSuggestion, { reportFailure: false });
+  const restore = useAtomCommand(serverEnvironment.restoreBotSuggestion, { reportFailure: false });
+  const [dismissed, setDismissed] = useState<readonly BotSuggestion[]>([]);
 
-  async function decide(id: string, decision: Decision) {
-    const input = { environmentId, input: { id } };
+  async function decide(item: BotSuggestion, decision: Decision) {
+    const input = { environmentId, input: { id: item.id } };
     const location = router.state.location;
     const result = decision === "accept" ? await accept(input) : await dismiss(input);
     if (result._tag === "Failure") {
       suggestions.refresh();
       return false;
+    }
+    if (decision === "dismiss") {
+      setDismissed((items) => [item, ...items]);
     }
     if (result.value && router.state.location === location) {
       void router.navigate({
@@ -50,9 +58,22 @@ export function BotSuggestions({
     }
     return true;
   }
+  async function undo(id: string) {
+    const result = await restore({ environmentId, input: { id } });
+    if (result._tag === "Failure") {
+      suggestions.refresh();
+      return false;
+    }
+    setDismissed((items) => items.filter((item) => item.id !== id));
+    return true;
+  }
+  const open = suggestions.data?.filter((item) => !dismissed.some((d) => d.id === item.id));
+  if (!bot.lookAround.enabled && !suggestions.error && open?.length === 0 && !dismissed.length) {
+    return null;
+  }
   return (
     <section className="space-y-2 text-sm">
-      <h2 className="text-base font-semibold">Bot suggestions</h2>
+      <h2 className="text-base font-semibold">提案</h2>
       {!connected ? (
         <p role="status">再接続後に提案を確認してください。</p>
       ) : suggestions.error ? (
@@ -62,18 +83,14 @@ export function BotSuggestions({
             再読み込み
           </Button>
         </div>
-      ) : !suggestions.data ? (
+      ) : !open ? (
         <p role="status">提案を読み込んでいます。少しお待ちください。</p>
-      ) : suggestions.data.length === 0 ? (
-        <p className="text-muted-foreground">
-          {bot.lookAround.enabled
-            ? "今は提案がありません。次の見回りの後に確認してください。"
-            : "「Bot を編集」で見回りをオンにすると、ここで次の仕事の提案を確認できます。"}
-        </p>
+      ) : open.length === 0 ? (
+        dismissed.length === 0 && <p className="text-muted-foreground">今は提案がありません。</p>
       ) : (
         <>
           <p className="text-muted-foreground">
-            「頼む」を押すと、依頼文をホームチャットに送ります。「見送る」と、この提案は一覧から消えます。
+            「頼む」を押すと、依頼文をホームチャットに送ります。見送りはこの画面を離れるまで取り消せます。
           </p>
           {(!canAccept || !canDismiss) && (
             <p>使えないボタンがある場合は、接続先の操作権限を確認してください。</p>
@@ -85,7 +102,7 @@ export function BotSuggestions({
             <p>依頼するには Bot のフォルダを元の場所に戻してください。</p>
           )}
           <ul className="divide-y rounded-lg border">
-            {suggestions.data.map((item) => (
+            {open.map((item) => (
               <SuggestionRow
                 key={item.id}
                 item={item}
@@ -97,7 +114,48 @@ export function BotSuggestions({
           </ul>
         </>
       )}
+      {dismissed.map((item) => (
+        <DismissedSuggestion
+          key={item.id}
+          item={item}
+          canRestore={connected && canRestore}
+          undo={undo}
+        />
+      ))}
     </section>
+  );
+}
+
+function DismissedSuggestion({
+  item,
+  canRestore,
+  undo,
+}: {
+  item: BotSuggestion;
+  canRestore: boolean;
+  undo: (id: string) => Promise<boolean>;
+}) {
+  const [state, setState] = useState<"ready" | "restoring" | "failed">("ready");
+  return (
+    <div className="flex flex-wrap items-center gap-2 wrap-anywhere">
+      <p role="status">
+        「<span translate="no">{item.title}</span>」を見送りました。
+      </p>
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={!canRestore || state === "restoring"}
+        onClick={async () => {
+          setState("restoring");
+          if (!(await undo(item.id))) setState("failed");
+        }}
+      >
+        {state === "restoring" ? "取り消し中…" : "見送りを取り消す"}
+      </Button>
+      {state === "failed" && (
+        <p role="alert">取り消せませんでした。提案の状態と接続を確認してください。</p>
+      )}
+    </div>
   );
 }
 
@@ -110,7 +168,7 @@ function SuggestionRow({
   item: BotSuggestion;
   canAccept: boolean;
   canDismiss: boolean;
-  decide: (id: string, decision: Decision) => Promise<boolean>;
+  decide: (item: BotSuggestion, decision: Decision) => Promise<boolean>;
 }) {
   const [submit] = useState(createSuggestionGuard);
   const [state, setState] = useState<Decision | "ready" | "failed" | "done">("ready");
@@ -118,7 +176,7 @@ function SuggestionRow({
   function choose(decision: Decision) {
     void submit(async () => {
       setState(decision);
-      const success = await decide(item.id, decision);
+      const success = await decide(item, decision);
       setState(success ? "done" : "failed");
       return success;
     });

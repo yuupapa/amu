@@ -591,6 +591,7 @@ export const WS_METHODS = {
   botsSuggestions: "bots.suggestions",
   botsAcceptSuggestion: "bots.acceptSuggestion",
   botsDismissSuggestion: "bots.dismissSuggestion",
+  botsRestoreSuggestion: "bots.restoreSuggestion",
   routingSubscribe: "routing.subscribe",
   routingRespond: "routing.respond",
   routingCorrect: "routing.correct",
@@ -2012,6 +2013,11 @@ const WsBotsDismissSuggestionRpc = Rpc.make(WS_METHODS.botsDismissSuggestion, {
   success: Schema.Void,
   error: BotRpcError,
 });
+const WsBotsRestoreSuggestionRpc = Rpc.make(WS_METHODS.botsRestoreSuggestion, {
+  payload: BotSuggestionIdInput,
+  success: Schema.Void,
+  error: BotRpcError,
+});
 
 /** Streams the routing notebook: one snapshot on subscribe, then a fresh one after every change. */
 const WsRoutingSubscribeRpc = Rpc.make(WS_METHODS.routingSubscribe, {
@@ -2186,6 +2192,7 @@ export const WsBotsRpcGroup = RpcGroup.make(
   WsBotsSuggestionsRpc,
   WsBotsAcceptSuggestionRpc,
   WsBotsDismissSuggestionRpc,
+  WsBotsRestoreSuggestionRpc,
 ).middleware(RpcScopeAuthorization);
 
 export const WsRpcGroup = RpcGroup.make(

@@ -46,6 +46,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.botsSetLookAround]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsAcceptSuggestion]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsDismissSuggestion]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsRestoreSuggestion]: AuthOrchestrationOperateScope,
   [WS_METHODS.routingRespond]: AuthOrchestrationOperateScope,
   [WS_METHODS.routingCorrect]: AuthOrchestrationOperateScope,
   [WS_METHODS.routingUpdateRule]: AuthOrchestrationOperateScope,

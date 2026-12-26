@@ -13,7 +13,8 @@ import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Receipts from "../../orchestration-v2/CommandReceiptStore.ts";
 
-export const commandFor = (id: string) => CommandId.make("bot-suggestion:" + id);
+export const commandFor = (id: string, attempt = 0) =>
+  CommandId.make("bot-suggestion:" + id + (attempt === 0 ? "" : ":retry:" + attempt));
 const databaseError = (cause: unknown) => new BotError({ reason: "database", cause });
 
 // Mutations share BotService's lock with home repair, detachment and schedule changes.
@@ -54,11 +55,25 @@ export const make = Effect.gen(function* () {
     FROM amu_bot_suggestions WHERE project_id=${botId} AND status='open' ORDER BY created_at DESC,rowid`.pipe(
       Effect.mapError(databaseError),
     );
-  const dismiss = (id: string) =>
-    sql`UPDATE amu_bot_suggestions SET status='dismissed' WHERE id=${id} AND status='open'`.pipe(
+  const setDismissed = (id: string, dismissed: boolean) =>
+    sql`UPDATE amu_bot_suggestions SET status=${dismissed ? "dismissed" : "open"}
+      WHERE id=${id} AND status IN ('open','dismissed') RETURNING id`.pipe(
       Effect.mapError(databaseError),
-      Effect.asVoid,
+      Effect.flatMap((rows) =>
+        rows.length ? Effect.void : Effect.fail(new BotError({ reason: "not-found" })),
+      ),
     );
+  // A rejected command is permanently rejected by the orchestrator. Only move
+  // to the next id when rejection is durable, never on a lost response.
+  const nextAttempt = Effect.fn("BotSuggestions.nextAttempt")(function* (id: string) {
+    for (let attempt = 0; ; attempt++) {
+      const commandId = commandFor(id, attempt);
+      const prior = Option.getOrNull(
+        yield* receipts.getByCommandId(commandId).pipe(Effect.mapError(databaseError)),
+      );
+      if (prior?.status !== "rejected") return { commandId, prior };
+    }
+  });
   const accept = Effect.fn("BotSuggestions.accept")(function* (
     id: string,
     send: (
@@ -77,10 +92,7 @@ export const make = Effect.gen(function* () {
     if (!row || row.status === "dismissed") return yield* new BotError({ reason: "not-found" });
     // The message and its receipt commit together. A lost response or a crash
     // before the UPDATE must never send it again, even to a newly repaired home.
-    const commandId = commandFor(id);
-    const prior = Option.getOrNull(
-      yield* receipts.getByCommandId(commandId).pipe(Effect.mapError(databaseError)),
-    );
+    const { commandId, prior } = yield* nextAttempt(id);
     if (row.status === "accepted" && prior?.status !== "accepted")
       return yield* new BotError({ reason: "conflict" });
     const home =
@@ -92,5 +104,11 @@ export const make = Effect.gen(function* () {
     );
     return home;
   });
-  return { save, list, accept, dismiss };
+  return {
+    save,
+    list,
+    accept,
+    dismiss: (id: string) => setDismissed(id, true),
+    restore: (id: string) => setDismissed(id, false),
+  };
 });

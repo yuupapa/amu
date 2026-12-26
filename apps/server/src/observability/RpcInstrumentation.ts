@@ -97,6 +97,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.botsSuggestions]: "bots",
   [WS_METHODS.botsAcceptSuggestion]: "bots",
   [WS_METHODS.botsDismissSuggestion]: "bots",
+  [WS_METHODS.botsRestoreSuggestion]: "bots",
   [WS_METHODS.routingSubscribe]: "routing",
   [WS_METHODS.routingRespond]: "routing",
   [WS_METHODS.routingCorrect]: "routing",
