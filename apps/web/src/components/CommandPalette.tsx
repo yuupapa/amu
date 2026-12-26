@@ -84,6 +84,8 @@ import {
 import type { LegendListRef } from "@legendapp/list/react";
 import { useAtomValue } from "@effect/atom-react";
 
+import { useBotEnvironments } from "../amu/bots/BotsSection";
+import { buildBotActions } from "../amu/bots/CommandPaletteBots";
 import { isDesktopLocalConnectionTarget } from "../connection/desktopLocal";
 import { useDesktopLocalBootstraps } from "../connection/useDesktopLocalBootstraps";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
@@ -764,6 +766,7 @@ function OpenCommandPaletteDialog(props: {
     reportFailure: false,
   });
   const { environments } = useEnvironments();
+  const botEnvironments = useBotEnvironments();
   const desktopLocalBootstraps = useDesktopLocalBootstraps();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const availableSettingsSearchItems = useAvailableSettingsSearchItems();
@@ -2347,6 +2350,11 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
+  actionItems.push(
+    ...buildBotActions(botEnvironments, async (environmentId, botId) => {
+      await navigate({ to: "/bots/$environmentId/$botId", params: { environmentId, botId } });
+    }),
+  );
   const rootGroups = buildRootGroups({ actionItems, recentThreadItems });
   const settingsSearchItems: CommandPaletteActionItem[] = searchSettings(
     deferredQuery,

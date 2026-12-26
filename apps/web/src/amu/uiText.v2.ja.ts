@@ -36,6 +36,14 @@ export const japaneseUiTextV2: Readonly<Record<string, string>> = {
   "Image generation failed": "画像を生成できませんでした",
   "Image generation stopped": "画像の生成を中止しました",
 
+  // Bots
+  "Open home chat": "ホームチャットを開く",
+  "Edit Bot": "Bot を編集",
+  "Create Bot": "Bot を作成",
+  "Remove Bot": "Bot から外す",
+  "Bot suggestions": "提案",
+  "Bot schedules": "定期実行",
+
   // Chat and sidebar
   "Add a project, or start without one.": "プロジェクトを追加するか、プロジェクトなしで始めます。",
   "Start without a project": "プロジェクトなしで始める",

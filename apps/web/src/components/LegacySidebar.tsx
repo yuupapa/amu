@@ -98,6 +98,7 @@ import {
   useThreadShellsForProjectRefs,
 } from "../state/entities";
 import { keepUnchangedLists, ThreadFolderDialog, useListedProjectIdOf } from "../amu/threadFolders";
+import { BotsSection, useNonBotProjects } from "../amu/bots/BotsSection";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
@@ -3357,6 +3358,7 @@ const SidebarProjectsContent = memo(function SidebarProjectsContent(
         </SidebarGroup>
       ) : null}
       <LocalSecondaryStatus />
+      <BotsSection />
       <SidebarGroup>
         <div className="mb-1 flex items-center justify-between pl-2 pr-1.5">
           <span className="text-xs font-medium text-sidebar-muted-foreground/80">Projects</span>
@@ -3497,7 +3499,7 @@ const SidebarProjectsContent = memo(function SidebarProjectsContent(
 });
 
 export default function LegacySidebar() {
-  const projects = useProjects();
+  const projects = useNonBotProjects(useProjects());
   const sidebarThreads = useThreadShells();
   // Amu: group and sort threads by the project they are listed under.
   const listedProjectIdOf = useListedProjectIdOf();

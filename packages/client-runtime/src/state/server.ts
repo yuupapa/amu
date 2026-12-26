@@ -1099,6 +1099,44 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:scheduled-task:webhook-delivery",
       tag: WS_METHODS.scheduledTasksGetWebhookDelivery,
     }),
+    botsLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:bots:live",
+      tag: WS_METHODS.botsSubscribe,
+      idleTtlMs: 0,
+    }),
+    botProfile: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:bots:profile",
+      tag: WS_METHODS.botsReadProfile,
+      idleTtlMs: 0,
+    }),
+    createBot: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bots:create",
+      tag: WS_METHODS.botsCreate,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => environmentId + ":" + input.clientRequestId,
+      },
+    }),
+    updateBot: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bots:update",
+      tag: WS_METHODS.botsUpdate,
+    }),
+    writeBotProfile: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bots:write-profile",
+      tag: WS_METHODS.botsWriteProfile,
+    }),
+    openBotHome: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bots:open-home",
+      tag: WS_METHODS.botsOpenHome,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => environmentId + ":" + input.botId,
+      },
+    }),
+    removeBot: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bots:remove",
+      tag: WS_METHODS.botsRemove,
+    }),
     /** Live worker routing notebook: snapshot on subscribe, then after every change. */
     routingLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:routing:live",
