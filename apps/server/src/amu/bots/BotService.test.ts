@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   CommandId,
   EnvironmentId,
+  MessageId,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderThreadId,
@@ -44,6 +45,7 @@ import * as Text from "../../textGeneration/TextGeneration.ts";
 import * as Paths from "../../workspace/WorkspacePaths.ts";
 import * as BotContext from "./BotContext.ts";
 import * as Bots from "./BotService.ts";
+import * as Suggestions from "./BotSuggestions.ts";
 
 const database = Sqlite.layerMemory;
 const registry = Registry.layerFromAdapters(
@@ -233,6 +235,61 @@ it.effect("deduplicates concurrent requests and retries while retaining a long d
   }).pipe(Effect.provide(layer)),
 );
 
+it.effect("does not raise the home mode under queued Bot suggestions", () =>
+  Effect.gen(function* () {
+    const bots = yield* Bots.BotService;
+    const manager = yield* Threads.ThreadManagementService;
+    const bot = yield* bots.create({ ...input, runtimeMode: "auto" });
+    const threadId = yield* bots.openHome(bot.id);
+    yield* manager.dispatch({
+      type: "thread.runtime-mode.set",
+      threadId,
+      commandId: CommandId.make("lower"),
+      runtimeMode: input.runtimeMode,
+    });
+    const id = "ordinary";
+    yield* manager.sendToThread({
+      projectId: bot.id,
+      threadId,
+      commandId: CommandId.make(id),
+      messageId: MessageId.make(id),
+      text: "調査",
+      attachments: [],
+      mode: "queue",
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const store = yield* Suggestions.make;
+    yield* store.save(bot.id, [item]);
+    const [proposal] = yield* bots.suggestions(bot.id);
+    assert.isDefined(proposal);
+    assert.equal(yield* bots.acceptSuggestion(proposal.id), threadId);
+    assert.equal((yield* manager.getThreadShell(threadId))?.runtimeMode, input.runtimeMode);
+    const queued = (yield* manager.getThreadProjection(threadId)).runs.at(-1);
+    assert.equal(queued?.status, "queued");
+    const raise = (id: string) =>
+      manager.dispatch({
+        type: "thread.runtime-mode.set",
+        threadId,
+        commandId: CommandId.make(id),
+        runtimeMode: "full-access",
+      });
+    const denied = yield* Effect.flip(raise("while-queued"));
+    assert.ok(denied._tag === "OrchestratorDispatchError");
+    assert.include(String(denied.cause), "提案");
+    assert.equal((yield* manager.getThreadShell(threadId))?.runtimeMode, input.runtimeMode);
+    assert.isDefined(queued);
+    yield* manager.dispatch({
+      type: "queued-run.cancel",
+      commandId: CommandId.make("cancel-queued"),
+      threadId,
+      runId: queued.id,
+    });
+    yield* raise("after-cancel");
+    assert.equal((yield* manager.getThreadShell(threadId))?.runtimeMode, "full-access");
+  }).pipe(Effect.provide(layer)),
+);
+
 const item = { title: "調査", reason: "更新", prompt: "新しい情報を調べてください。" };
 it.effect(
   "keeps look-around opt-in and separate from home, rejects tampering, deduplicates accept and removes only its own schedule",
@@ -304,11 +361,26 @@ it.effect(
       const [proposal] = yield* bots.suggestions(bot.id);
       assert.isDefined(proposal);
       assert.isEmpty((yield* manager.getThreadProjection(home)).messages);
+      const setMode = (runtimeMode: "full-access" | "approval-required", key = "home-mode-") =>
+        manager.dispatch({
+          type: "thread.runtime-mode.set",
+          commandId: CommandId.make(key + runtimeMode),
+          threadId: home,
+          runtimeMode,
+        });
+      yield* setMode("full-access");
+      const refused = yield* Effect.flip(bots.acceptSuggestion(proposal.id));
+      assert.include(refused.message, "ホームチャット");
+      assert.equal((yield* manager.getThreadShell(home))?.runtimeMode, "full-access");
+      assert.isEmpty((yield* manager.getThreadProjection(home)).messages);
+      assert.equal((yield* bots.suggestions(bot.id))[0]?.id, proposal.id);
+      yield* setMode("approval-required");
       const accepted = yield* Effect.all(
         [bots.acceptSuggestion(proposal.id), bots.acceptSuggestion(proposal.id)],
         { concurrency: 2 },
       );
       assert.deepEqual(accepted, [home, home]);
+      yield* Effect.flip(setMode("full-access", "after-accept-"));
       assert.deepEqual(
         (yield* manager.getThreadProjection(home)).messages.map((m) => m.text),
         [item.prompt],

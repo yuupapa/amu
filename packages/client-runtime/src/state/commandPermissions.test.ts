@@ -8,6 +8,8 @@ import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 import {
   AuthOrchestrationOperateScope,
+  AuthFilesystemReadScope,
+  AuthFilesystemWriteScope,
   AuthSettingsWriteScope,
   AuthSourceControlWriteScope,
   ThreadId,
@@ -59,16 +61,14 @@ const setup = Effect.gen(function* () {
 });
 
 describe("command permissions", () => {
-  it.effect("gates Bot creation, edits, home repair and removal on the destination grant", () =>
+  it.effect("gates Bot settings, home repair and removal on the destination grant", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const registry = yield* setup;
         registry.set(sessions(env), AsyncResult.success(grant(true)));
         registry.set(sessions(other), AsyncResult.success(grant(false)));
         for (const tag of [
-          WS_METHODS.botsCreate,
           WS_METHODS.botsUpdate,
-          WS_METHODS.botsWriteProfile,
           WS_METHODS.botsOpenHome,
           WS_METHODS.botsRemove,
           WS_METHODS.botsSetLookAround,
@@ -85,6 +85,38 @@ describe("command permissions", () => {
         }
       }),
     ),
+  );
+
+  it.effect.each([WS_METHODS.botsCreate, WS_METHODS.botsWriteProfile])(
+    "checks all destination file permissions for %s before enabling or sending",
+    (tag) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const registry = yield* setup;
+          const action = createCommandPermissions(runtime, tag);
+          const all = [
+            AuthOrchestrationOperateScope,
+            AuthFilesystemReadScope,
+            AuthFilesystemWriteScope,
+          ];
+          for (const missing of all) {
+            registry.set(
+              sessions(env),
+              AsyncResult.success({
+                ...grant(true),
+                permissions: all.filter((scope) => scope !== missing),
+              }),
+            );
+            expect(registry.get(action.permissionAtom(env))).toBe(false);
+            expect((yield* Effect.flip(action.authorize(registry, env))).requiredPermission).toBe(
+              missing,
+            );
+          }
+          registry.set(sessions(env), AsyncResult.success({ ...grant(true), permissions: all }));
+          expect(registry.get(action.permissionAtom(env))).toBe(true);
+          yield* action.authorize(registry, env);
+        }),
+      ),
   );
 
   it.effect("requires the destination settings grant to run storage cleanup", () =>

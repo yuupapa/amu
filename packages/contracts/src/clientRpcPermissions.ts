@@ -1,6 +1,8 @@
 import * as Schema from "effect/Schema";
 import { GitPreparePullRequestThreadInput } from "./git.ts";
 import {
+  AuthFilesystemReadScope,
+  AuthFilesystemWriteScope,
   AuthOrchestrationOperateScope,
   AuthSettingsWriteScope,
   AuthSourceControlWriteScope,
@@ -68,6 +70,10 @@ export function clientRpcRequiredScopes(
   method: string,
   input: unknown,
 ): readonly AuthEnvironmentScope[] {
+  // Creation inspects and initializes a folder. Writing also returns the entire profile.
+  if (method === WS_METHODS.botsCreate || method === WS_METHODS.botsWriteProfile) {
+    return [CLIENT_GUARDED_RPC_SCOPES[method], AuthFilesystemReadScope, AuthFilesystemWriteScope];
+  }
   if (method === WS_METHODS.gitPreparePullRequestThread && input !== undefined) {
     const payload = decodePrepareThread(input);
     if (payload.mode === "worktree" && payload.threadId !== undefined)

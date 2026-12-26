@@ -5,6 +5,7 @@ import { expect, it } from "@effect/vitest";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
+  AuthPreviewOperateScope,
   AuthSessionId,
   PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE,
   PreviewStreamHostSetup,
@@ -64,16 +65,13 @@ const mutations = [
 ];
 
 it.effect.each([
-  { hasOperateScope: false, interactive: true },
-  { hasOperateScope: true, interactive: true },
-  { hasOperateScope: true, interactive: false },
-])("streams frames and acks while gating page mutations (%s)", ({ hasOperateScope, interactive }) =>
+  { extra: [], interactive: true, canOperate: false },
+  { extra: [AuthOrchestrationOperateScope], interactive: true, canOperate: false },
+  { extra: [AuthPreviewOperateScope], interactive: true, canOperate: true },
+  { extra: [AuthPreviewOperateScope], interactive: false, canOperate: false },
+])("streams frames and acks but guards input (%s)", ({ extra, interactive, canOperate }) =>
   Effect.gen(function* () {
-    const canOperate = hasOperateScope && interactive;
-    const scopes = hasOperateScope
-      ? [AuthOrchestrationReadScope, AuthOrchestrationOperateScope]
-      : [AuthOrchestrationReadScope];
-    const auth = makeAuth(scopes);
+    const auth = makeAuth([AuthOrchestrationReadScope, ...extra]);
     const inputs: unknown[] = [];
     const attachments: Parameters<ServerBrowser.ServerBrowser["Service"]["attachViewer"]>[0][] = [];
     const acked = Promise.withResolvers<void>();
@@ -158,6 +156,7 @@ it.effect.each([
 it.effect.each([
   { scopes: [], error: undefined, status: 403 },
   { scopes: [AuthOrchestrationOperateScope], error: undefined, status: 403 },
+  { scopes: [AuthPreviewOperateScope], error: undefined, status: 403 },
   { scopes: [], error: new EnvironmentAuth.ServerAuthMissingCredentialError({}), status: 401 },
 ])("rejects unauthorized stream connections before attaching a viewer (%s)", (testCase) =>
   Effect.gen(function* () {
@@ -294,11 +293,17 @@ it.effect("passes uploaded files to the page's open picker and needs operate sco
       });
     expect((yield* upload([AuthOrchestrationReadScope], "chooser-1")).status).toBe(403);
     expect(answers).toEqual([]);
-    expect((yield* upload([AuthOrchestrationOperateScope], "chooser-1")).status).toBe(204);
+    const denied = yield* upload([AuthOrchestrationOperateScope], "chooser-1");
+    expect(denied.status).toBe(403);
+    expect(yield* Effect.promise(() => denied.json())).toMatchObject({
+      requiredScope: AuthOrchestrationOperateScope,
+      requiredPermission: AuthPreviewOperateScope,
+    });
+    expect((yield* upload([AuthPreviewOperateScope], "chooser-1")).status).toBe(204);
     expect(answers).toEqual([
       { chooserId: "chooser-1", files: [{ name: "notes.txt", text: "hello" }] },
     ]);
-    expect((yield* upload([AuthOrchestrationOperateScope], "stale")).status).toBe(409);
+    expect((yield* upload([AuthPreviewOperateScope], "stale")).status).toBe(409);
   }).pipe(Effect.scoped),
 );
 

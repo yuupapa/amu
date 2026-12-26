@@ -272,6 +272,10 @@ in web or desktop, use **Add Environment** with the fresh link or code; pairing
 the same environment replaces its saved grant. Reconnecting alone does not change
 permissions.
 
+Watching a streamed browser tab requires `orchestration:read`. To control the
+tab or upload files through its file picker, grant `preview:operate` as well.
+An older pairing with only `orchestration:operate` for control needs a new link.
+
 Grouping checkouts does not combine their permissions. Shared project settings
 require `orchestration:operate` on every member environment; actions on one
 checkout use that checkout's permissions.

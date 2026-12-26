@@ -116,6 +116,7 @@ export class BotError extends Schema.TaggedError<BotError>()("BotError", {
     "service",
     "database",
     "unsupported",
+    "home-mode",
   ]),
   file: Schema.optionalKey(Schema.String),
   cause: Schema.optionalKey(Schema.Defect()),
@@ -147,6 +148,8 @@ export class BotError extends Schema.TaggedError<BotError>()("BotError", {
         return "Bot の操作を完了できませんでした。";
       case "database":
         return "Bot の登録情報にアクセスできません。";
+      case "home-mode":
+        return "ホームチャットの権限が Bot の設定を超えています。ホームチャットの権限を Bot と同じかそれ以下にして、もう一度「頼む」を押してください。";
       case "unsupported":
         return "このモデルでは利用できません。";
     }

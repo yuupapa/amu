@@ -1,6 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
+  AuthFilesystemReadScope,
+  AuthOrchestrationReadScope,
   type Bot,
   type EnvironmentId,
   type ModelSelection,
@@ -58,6 +60,7 @@ import { useRemoteOpenResolution } from "~/remoteOpen";
 import { useEnvironment } from "~/state/environments";
 import { useEnvironmentQuery } from "~/state/query";
 import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "~/state/server";
+import { useEnvironmentScope } from "~/state/session";
 import { shellEnvironment } from "~/state/shell";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { lookAroundChange } from "./botLookAround";
@@ -102,12 +105,15 @@ export function BotEditorDialog({
   const openFolder = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
   const canCreate = useAtomValue(serverEnvironment.createBot.permissionAtom(environmentId));
   const canUpdate = useAtomValue(serverEnvironment.updateBot.permissionAtom(environmentId));
+  const canReadFiles = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
+  const canReadProfile =
+    useEnvironmentScope(environmentId, AuthOrchestrationReadScope) && canReadFiles;
   const canWrite = useAtomValue(serverEnvironment.writeBotProfile.permissionAtom(environmentId));
   const canRemove = useAtomValue(serverEnvironment.removeBot.permissionAtom(environmentId));
   const canSetLookAround = useAtomValue(
     serverEnvironment.setBotLookAround.permissionAtom(environmentId),
   );
-  const editable = bot ? canUpdate && canWrite : canCreate;
+  const editable = bot ? canUpdate : canCreate;
   const create = useAtomCommand(serverEnvironment.createBot, { reportFailure: false });
   const update = useAtomCommand(serverEnvironment.updateBot, { reportFailure: false });
   const write = useAtomCommand(serverEnvironment.writeBotProfile, { reportFailure: false });
@@ -116,7 +122,7 @@ export function BotEditorDialog({
     reportFailure: false,
   });
   const profileQuery = useEnvironmentQuery(
-    bot && connected && bot.folderStatus === "ok"
+    bot && connected && canReadProfile && bot.folderStatus === "ok"
       ? serverEnvironment.botProfile({ environmentId, input: { botId: bot.id } })
       : null,
   );
@@ -158,9 +164,13 @@ export function BotEditorDialog({
     [settings, providers, selection?.instanceId, selection?.model],
   );
   const profile = profileQuery.data;
-  const text = draft ?? (profile && { base: profile, soul: profile.soul, memory: profile.memory });
-  const changedText = text && (text.soul !== text.base.soul || text.memory !== text.base.memory);
-  const conflict = changedText && profile && text.base.revision !== profile.revision;
+  const text = canReadProfile
+    ? (draft ?? (profile && { base: profile, soul: profile.soul, memory: profile.memory }))
+    : null;
+  const changedText =
+    draft && (draft.soul !== draft.base.soul || draft.memory !== draft.base.memory);
+  const blockedDraft = changedText && (!canReadProfile || !canWrite);
+  const conflict = changedText && profile && draft.base.revision !== profile.revision;
   const changedName = name.trim() !== (bot?.name ?? "");
   const changedMode = mode !== (bot?.runtimeMode ?? "approval-required");
   const lookAroundSettings = {
@@ -216,7 +226,7 @@ export function BotEditorDialog({
   }
 
   async function save() {
-    if (pending.current || !connected || !editable || conflict) return;
+    if (pending.current || !connected || !editable || blockedDraft || conflict) return;
     if (!name.trim()) return setError("Bot の名前を入力してください。");
     if (!selection) return setError("設定で AI を接続し、モデルを選んでください。");
     if (adopt && !path.trim()) return setError("既存フォルダの場所を入力してください。");
@@ -351,7 +361,9 @@ export function BotEditorDialog({
                   placeholder="例　調査担当"
                 />
               </div>
-              {bot && !text ? (
+              {bot && !canReadProfile ? (
+                <p role="status">この接続では役割と記憶を表示・編集できません。</p>
+              ) : bot && !text ? (
                 <div className="space-y-2 text-sm text-muted-foreground">
                   {bot.folderStatus === "unreadable"
                     ? "フォルダを読み取れません。アクセス権を確認してください。"
@@ -374,6 +386,7 @@ export function BotEditorDialog({
                   <Label htmlFor="bot-soul">役割</Label>
                   <Textarea
                     id="bot-soul"
+                    readOnly={Boolean(bot) && !canWrite}
                     value={text?.soul ?? newSoul}
                     placeholder="例　毎週のニュースから動画の題材を探してください。"
                     onChange={(event) =>
@@ -384,11 +397,15 @@ export function BotEditorDialog({
                   />
                 </div>
               )}
+              {text && !canWrite && (
+                <p role="status">この接続では役割と記憶を閲覧できますが、編集はできません。</p>
+              )}
               {text && (
                 <div className="space-y-1.5">
                   <Label htmlFor="bot-memory">記憶</Label>
                   <Textarea
                     id="bot-memory"
+                    readOnly={!canWrite}
                     value={text.memory}
                     placeholder="覚えておいてほしいこと"
                     onChange={(event) => setDraft({ ...text, memory: event.target.value })}
@@ -701,7 +718,7 @@ export function BotEditorDialog({
           <Button
             type="submit"
             form="bot-editor"
-            disabled={!editable || !connected || saving || Boolean(conflict)}
+            disabled={!editable || !connected || saving || Boolean(blockedDraft || conflict)}
           >
             {saving ? "保存中…" : bot ? "保存" : "作成"}
           </Button>

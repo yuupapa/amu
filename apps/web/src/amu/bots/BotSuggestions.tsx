@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { useRouter } from "@tanstack/react-router";
 import type { Bot, BotSuggestion, EnvironmentId } from "@t3tools/contracts";
 import { useState } from "react";
@@ -6,6 +7,7 @@ import { Button } from "../../components/ui/button";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { botErrorMessage } from "./botPresentation";
 import { createSuggestionGuard } from "./botLookAround";
 
 type Decision = "accept" | "dismiss";
@@ -45,7 +47,10 @@ export function BotSuggestions({
     const result = decision === "accept" ? await accept(input) : await dismiss(input);
     if (result._tag === "Failure") {
       suggestions.refresh();
-      return false;
+      return botErrorMessage(
+        squashAtomCommandFailure(result),
+        "操作を完了できませんでした。接続を確認し、もう一度お試しください。",
+      );
     }
     if (decision === "dismiss") {
       setDismissed((items) => [item, ...items]);
@@ -56,7 +61,7 @@ export function BotSuggestions({
         params: { environmentId, threadId: result.value },
       });
     }
-    return true;
+    return undefined;
   }
   async function undo(id: string) {
     const result = await restore({ environmentId, input: { id } });
@@ -168,17 +173,17 @@ function SuggestionRow({
   item: BotSuggestion;
   canAccept: boolean;
   canDismiss: boolean;
-  decide: (item: BotSuggestion, decision: Decision) => Promise<boolean>;
+  decide: (item: BotSuggestion, decision: Decision) => Promise<string | undefined>;
 }) {
   const [submit] = useState(createSuggestionGuard);
-  const [state, setState] = useState<Decision | "ready" | "failed" | "done">("ready");
+  const [state, setState] = useState<Decision | "ready" | "done" | { error: string }>("ready");
   const busy = state === "accept" || state === "dismiss";
   function choose(decision: Decision) {
     void submit(async () => {
       setState(decision);
-      const success = await decide(item, decision);
-      setState(success ? "done" : "failed");
-      return success;
+      const error = await decide(item, decision);
+      setState(error === undefined ? "done" : { error });
+      return error === undefined;
     });
   }
   if (state === "done") return null;
@@ -196,9 +201,9 @@ function SuggestionRow({
           {item.prompt}
         </p>
       </div>
-      {state === "failed" && (
+      {typeof state === "object" && (
         <p role="alert" className="text-destructive">
-          操作を完了できませんでした。接続を確認し、もう一度お試しください。
+          {state.error}
         </p>
       )}
       <div className="flex flex-wrap gap-2">

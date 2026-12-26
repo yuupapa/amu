@@ -4,6 +4,7 @@ import * as Context from "effect/Context";
 // A separate, permanently restricted thread per run. Its access must not depend
 // on a schedule that can be removed while the provider is still working.
 const prefix = "amu-look-around:";
+export const botSuggestionMessagePrefix = "bot-suggestion:";
 export const isLookAroundThread = (id: string) => id.startsWith(prefix);
 export const isLookAroundTask = (id: string) => id.startsWith(prefix);
 export const lookAroundTaskId = (id: string) => ScheduledTaskId.make(prefix + id);

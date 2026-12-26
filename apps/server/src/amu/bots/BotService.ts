@@ -30,12 +30,18 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as ServerConfig from "../../config.ts";
+import { DispatchModeLimit } from "../../orchestration-v2/DispatchModeLimit.ts";
 import * as Receipts from "../../orchestration-v2/CommandReceiptStore.ts";
 import * as Providers from "../../provider/ProviderRegistry.ts";
 import * as Schedules from "../../scheduledTasks/ScheduledTaskService.ts";
 import * as Lifecycle from "./BotLifecycle.ts";
 import * as Suggestions from "./BotSuggestions.ts";
-import { lookAroundPrompt, lookAroundTaskId, managingLookAround } from "./lookAround.ts";
+import {
+  botSuggestionMessagePrefix,
+  lookAroundPrompt,
+  lookAroundTaskId,
+  managingLookAround,
+} from "./lookAround.ts";
 import * as Launch from "../../orchestration-v2/ThreadLaunchService.ts";
 import * as Threads from "../../orchestration-v2/ThreadManagementService.ts";
 import * as Projects from "../../project/ProjectService.ts";
@@ -284,8 +290,8 @@ const make = Effect.gen(function* () {
       .pipe(Effect.mapError(serviceError));
     return shell?.projectId === bot.id && !shell.archivedAt && !shell.deletedAt ? shell : null;
   });
-  const ensureHome = Effect.fn("BotService.openHome")(function* (id: ProjectId) {
-    const bot = yield* find(id);
+  const ensureHome = Effect.fn("BotService.openHome")(function* (bot: Bot) {
+    const { id } = bot;
     if (bot.folderStatus !== "ok")
       return yield* new BotError({ reason: bot.folderStatus === "missing" ? "missing" : "files" });
     const shell = yield* activeHome(bot);
@@ -310,7 +316,8 @@ const make = Effect.gen(function* () {
     yield* changed;
     return home;
   });
-  const openHome = (id: ProjectId) => ensureHome(id).pipe(lock.withPermits(1));
+  const openHome = (id: ProjectId) =>
+    find(id).pipe(Effect.flatMap(ensureHome), lock.withPermits(1));
   const requireSupportedModel = Effect.fn("BotService.requireSupportedModel")(function* (
     model: Bot["modelSelection"],
   ) {
@@ -549,20 +556,32 @@ const make = Effect.gen(function* () {
     proposals
       .accept(id, (botId, prompt, commandId) =>
         Effect.gen(function* () {
-          const threadId = yield* ensureHome(botId);
+          const bot = yield* find(botId);
+          const threadId = yield* ensureHome(bot);
           yield* threads
             .sendToThread({
               projectId: botId,
               threadId,
               commandId,
-              messageId: MessageId.make("bot-suggestion:" + id),
+              messageId: MessageId.make(botSuggestionMessagePrefix + id),
               text: prompt,
               attachments: [],
               mode: "queue",
               createdBy: "user",
               creationSource: "web",
             })
-            .pipe(Effect.mapError(serviceError));
+            .pipe(
+              // Check under the thread dispatch lock, including requests racing a mode change.
+              Effect.provideService(DispatchModeLimit, {
+                runtimeMode: bot.runtimeMode,
+                interactionMode: "default",
+              }),
+              Effect.mapError((error) =>
+                error._tag === "OrchestratorThreadAboveModeLimitError"
+                  ? new BotError({ reason: "home-mode" })
+                  : serviceError(error),
+              ),
+            );
           return threadId;
         }),
       )

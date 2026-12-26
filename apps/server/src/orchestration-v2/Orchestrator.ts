@@ -104,6 +104,7 @@ import type { OrchestrationEffectRequestV2, PendingOrchestrationEffectV2 } from 
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
+import { botSuggestionMessagePrefix } from "../amu/bots/lookAround.ts";
 import { DispatchModeLimit, exceededDispatchModeLimit } from "./DispatchModeLimit.ts";
 import {
   applyToProjection,
@@ -3238,6 +3239,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           };
       }
     })();
+    // Suggestions use the home's live mode for both provider turns and MCP calls.
+    // Serialize raises with admission so a queued or running job cannot gain access.
+    if (
+      command.type === "thread.runtime-mode.set" &&
+      exceededDispatchModeLimit(thread, updatedThread)
+    ) {
+      const { runs } = yield* loadProjectionForCommand(command, ["runs"]);
+      if (
+        runs.some(
+          (run) =>
+            (run.status === "queued" || isActiveRun(run)) &&
+            run.userMessageId.startsWith(botSuggestionMessagePrefix),
+        )
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "提案から依頼した仕事が終わってから、ホームチャットの権限を上げてください。",
+        });
+      }
+    }
+
     const eventType = (() => {
       switch (command.type) {
         case "thread.archive":

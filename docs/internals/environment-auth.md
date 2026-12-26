@@ -74,6 +74,17 @@ authorization. Permission errors likewise retain a legacy `requiredScope` and
 add the exact `requiredPermission`, so a denied RPC stays decodable by old clients.
 Unknown response permissions are ignored; grant inputs stay strict.
 
+A method's base scope is not always sufficient. The RPC middleware checks
+every scope returned by the shared command policy. Bot profile writes return
+both files, so write-only grants must not pass. The preview stream uses the
+upgrade session's exact grant for input and checks uploads separately. A
+one-use ticket cannot be authenticated again to discover control permissions.
+
+Bot suggestions enter the home thread under its dispatch lock with the Bot's
+runtime ceiling. Provider turns and MCP calls use the live thread mode, so the
+same lock also guards mode increases while a `bot-suggestion:` message is
+queued or active. Keep that message ID prefix stable across retries and restarts.
+
 Desktop restarts forget the previous local bearer token, so its reusable
 bootstrap grant replaces earlier sessions for the same subject and method.
 Revocation and insertion share a [database

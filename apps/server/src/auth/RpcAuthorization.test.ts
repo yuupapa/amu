@@ -2,6 +2,7 @@ import {
   AuthEnvironmentMaintainScope,
   AuthDiagnosticsReadScope,
   AuthFilesystemReadScope,
+  AuthFilesystemWriteScope,
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
   clientRpcRequiredScopes,
@@ -33,23 +34,20 @@ import {
 import * as RpcAuthorization from "./RpcAuthorization.ts";
 
 describe("RPC authorization scopes", () => {
-  it("declares exactly one scope for every RPC in the server group", () => {
+  it("declares a base scope for every RPC in the server group", () => {
     expect(new Set(Object.keys(RPC_REQUIRED_SCOPES))).toEqual(new Set(WsRpcGroup.requests.keys()));
   });
 
-  it("keeps Bot reads available to observers and guards changes on both client and server", () => {
+  it("keeps Bot lists available to observers and guards changes on both client and server", () => {
     for (const method of [
       WS_METHODS.botsList,
       WS_METHODS.botsSubscribe,
-      WS_METHODS.botsReadProfile,
       WS_METHODS.botsSuggestions,
     ]) {
       expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationReadScope);
     }
     for (const method of [
-      WS_METHODS.botsCreate,
       WS_METHODS.botsUpdate,
-      WS_METHODS.botsWriteProfile,
       // Opening can recreate a deleted or archived home thread.
       WS_METHODS.botsOpenHome,
       WS_METHODS.botsRemove,
@@ -60,6 +58,16 @@ describe("RPC authorization scopes", () => {
     ]) {
       expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationOperateScope);
       expect(clientRpcRequiredScopes(method, undefined)).toEqual([AuthOrchestrationOperateScope]);
+    }
+  });
+
+  it("requires file access for Bot creation and edits that return the full profile", () => {
+    for (const method of [WS_METHODS.botsCreate, WS_METHODS.botsWriteProfile]) {
+      expect(clientRpcRequiredScopes(method, undefined)).toEqual([
+        AuthOrchestrationOperateScope,
+        AuthFilesystemReadScope,
+        AuthFilesystemWriteScope,
+      ]);
     }
   });
 
@@ -261,6 +269,31 @@ it("requires operate permission for tool updates even alongside a read-only chec
 });
 
 describe("RPC scope middleware", () => {
+  it.effect.each([
+    { granted: AuthOrchestrationReadScope, missing: AuthFilesystemReadScope },
+    { granted: AuthFilesystemReadScope, missing: AuthOrchestrationReadScope },
+  ])("does not disclose a Bot profile without $missing", ({ granted, missing }) =>
+    Effect.gen(function* () {
+      const method = WS_METHODS.botsReadProfile;
+      const group = WsRpcGroup.omit(
+        ...[...WsRpcGroup.requests.keys()].filter(
+          (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, typeof method> => tag !== method,
+        ),
+      );
+      const client = yield* RpcTest.makeClient(group).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            group.toLayerHandler(method, () => Effect.die("profile read without both grants")),
+            RpcAuthorization.layer([granted]),
+          ),
+        ),
+      );
+      expect(
+        yield* client[method]({ botId: ProjectId.make("bot") }).pipe(Effect.flip),
+      ).toMatchObject({ requiredPermission: missing });
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("does not recreate a Bot home for a read-only observer", () =>
     Effect.gen(function* () {
       const group = WsRpcGroup.omit(

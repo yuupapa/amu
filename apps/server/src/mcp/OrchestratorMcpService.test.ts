@@ -940,6 +940,29 @@ describe("OrchestratorMcpService provider resolution", () => {
         }),
       ),
     );
+    const scheduledTaskId = ScheduledTaskId.make("private");
+    const scheduled: ScheduledTask = {
+      id: scheduledTaskId,
+      title: "調査",
+      prompt: "資料を確認",
+      enabled: true,
+      schedule: { type: "interval", everyMs: 60_000 },
+      projectId: destination.id,
+      threadId: null,
+      workspaceStrategy: { type: "root" },
+      modelSelection: destination.modelSelection,
+      runtimeMode: "approval-required",
+      interactionMode: "default",
+      createdBy: "user",
+      creationSource: "web",
+      createdAt: destination.createdAt,
+      updatedAt: destination.createdAt,
+      nextRunAt: null,
+      lastRunAt: null,
+      lastRunStatus: "never",
+      lastRunError: null,
+      runCount: 0,
+    };
     const layerFor = (target: Bot, ...others: Bot[]) =>
       OrchestratorMcpService.layer.pipe(
         Layer.provideMerge(
@@ -972,7 +995,10 @@ describe("OrchestratorMcpService provider resolution", () => {
             }),
             Layer.mock(ProjectService.ProjectService)({}),
             Layer.mock(SecretRequests.SecretRequests)({}),
-            Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+            Layer.mock(ScheduledTaskService.ScheduledTaskService)({
+              list: () => Effect.succeed({ tasks: [scheduled] }),
+              delete: ({ id }) => Effect.succeed({ id }),
+            }),
           ),
         ),
       );
@@ -1223,6 +1249,39 @@ describe("OrchestratorMcpService provider resolution", () => {
           );
           assert.equal(scheduled.code, "capability_denied");
         }).pipe(Effect.provide(layerFor(destination))),
+    );
+
+    it.effect("denies schedule deletion to the delegated Bot and its children", () =>
+      Effect.gen(function* () {
+        const { service } = yield* startParent("approval-required");
+        const first = yield* service.botAsk(scope, input);
+        const delegated = asResearch(first.childThreadId);
+        const helper = yield* service.delegateTask(delegated, {
+          task: "確認",
+          clientRequestId: "helper",
+        });
+        for (const requester of [delegated, asResearch(helper.childThreadId)]) {
+          const denied = yield* Effect.flip(
+            service.deleteScheduledTask(requester, { scheduledTaskId }),
+          );
+          assert.equal(denied.code, "capability_denied");
+        }
+      }).pipe(Effect.provide(layerFor(destination))),
+    );
+
+    it.effect.each([false, true])("allows independent schedule deletion (Bot home: %s)", (home) =>
+      Effect.gen(function* () {
+        const { service } = yield* startParent("approval-required", destination.id);
+        assert.isTrue((yield* service.deleteScheduledTask(scope, { scheduledTaskId })).deleted);
+      }).pipe(
+        Effect.provide(
+          layerFor(
+            home
+              ? { ...destination, homeThreadId: parentThreadId }
+              : { ...destination, id: projectId },
+          ),
+        ),
+      ),
     );
 
     it.effect("rejects a handoff back to the sending Bot", () =>
