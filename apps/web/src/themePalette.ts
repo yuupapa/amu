@@ -1,3 +1,7 @@
+import { THEME_CSS_MAX_LENGTH } from "@t3tools/contracts";
+import { themeCssLoadsRemoteFiles } from "@t3tools/shared/themeCss";
+import { applyThemeCss } from "./themeCss";
+import { applyThemeBackground } from "./themeBackground";
 import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
 import "culori/css";
@@ -54,6 +58,7 @@ export type ThemeFile = Readonly<{
   variants?: ThemeVariantOverrides;
   collection?: ThemeCollection;
   managed?: boolean;
+  css?: string;
 }>;
 
 // Reserved ids come from shared so the CLI, the server watcher, and this
@@ -114,6 +119,22 @@ function isThemeId(value: unknown): value is string {
 
 function isThemeLabel(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0 && value.trim().length <= 48;
+}
+
+export function isThemeCss(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.length <= THEME_CSS_MAX_LENGTH &&
+    !themeCssLoadsRemoteFiles(value)
+  );
+}
+
+export function validateThemeCss(css: unknown): void {
+  if (css === undefined || isThemeCss(css)) return;
+  if (typeof css !== "string" || css.length > THEME_CSS_MAX_LENGTH) {
+    throw new Error(`Theme CSS must be text of ${THEME_CSS_MAX_LENGTH} characters or fewer.`);
+  }
+  throw new Error("Theme CSS cannot load external files.");
 }
 
 function parseThemeCollection(value: unknown): ThemeCollection | undefined {
@@ -187,6 +208,8 @@ function parseStoredTheme(value: unknown): ThemeDefinition | null {
     ...(variants ? { variants } : {}),
     ...(collection ? { collection } : {}),
     ...(value.managed === true ? { managed: true } : {}),
+    // Keep the user's colors and untouched raw storage even if the decoration is invalid.
+    ...(isThemeCss(value.css) && value.css.length > 0 ? { css: value.css } : {}),
   };
 }
 
@@ -307,7 +330,9 @@ const LEGACY_THEME_ID_ALIASES: Readonly<Record<string, string>> = {
 };
 
 function normalizeThemeId(themeId: string): string {
-  return LEGACY_THEME_ID_ALIASES[themeId] ?? themeId;
+  return Object.hasOwn(LEGACY_THEME_ID_ALIASES, themeId)
+    ? (LEGACY_THEME_ID_ALIASES[themeId] ?? themeId)
+    : themeId;
 }
 
 /**
@@ -452,6 +477,7 @@ function decodeThemeColors(colors: ThemeColors): ThemeColors {
 }
 
 function canonicalizeThemeDefinition(theme: ThemeDefinition): ThemeDefinition {
+  validateThemeCss(theme.css);
   return {
     ...theme,
     colors: decodeThemeColors(theme.colors),
@@ -1303,7 +1329,10 @@ export function replaceCustomThemeCollection(
 ): ReadonlyArray<ThemeDefinition> {
   if (themes.length === 0) throw new Error("A theme collection cannot be empty.");
 
-  const validated = themes.map((theme) => parseStoredTheme(theme));
+  const validated = themes.map((theme) => {
+    validateThemeCss(theme.css);
+    return parseStoredTheme(theme);
+  });
   if (
     validated.some((theme) => theme === null || theme.collection?.id !== collectionId) ||
     new Set(validated.map((theme) => theme?.id)).size !== validated.length
@@ -1396,6 +1425,13 @@ function parseThemeColorOverrides(value: unknown): ThemeColorOverrides {
   return overrides;
 }
 
+function parseThemeSeedColor(name: string, value: unknown): string {
+  if (typeof value !== "string" || !toCanonicalThemeColor(value)) {
+    throw new Error(`The theme's "${name}" must be a literal CSS color.`);
+  }
+  return value;
+}
+
 export function parseThemeFile(value: unknown): ThemeDefinition {
   if (!isRecord(value)) {
     throw new Error("Theme files must contain a JSON object.");
@@ -1427,7 +1463,15 @@ export function parseThemeFile(value: unknown): ThemeDefinition {
     throw new Error("Theme collections need a valid id and label.");
   }
 
-  const fallback = getDefaultThemeColors(appearance);
+  validateThemeCss(value.css);
+  const fallback =
+    value.canvas !== undefined && value.accent !== undefined
+      ? createVividThemeColors(
+          appearance,
+          parseThemeSeedColor("canvas", value.canvas),
+          parseThemeSeedColor("accent", value.accent),
+        )
+      : getDefaultThemeColors(appearance);
   const variants: Partial<Record<ThemeAppearance, ThemeColors>> = {};
   if (value.variants !== undefined) {
     if (!isRecord(value.variants)) throw new Error("Theme variants must be an object.");
@@ -1454,7 +1498,21 @@ export function parseThemeFile(value: unknown): ThemeDefinition {
     ...(Object.keys(variants).length > 0 ? { variants } : {}),
     ...(collection ? { collection } : {}),
     ...(value.managed === true ? { managed: true } : {}),
+    ...(typeof value.css === "string" && value.css ? { css: value.css } : {}),
   };
+}
+
+/** A copy of `theme` under `name` and the id it derives. The collection stays behind. */
+export function renameTheme(theme: ThemeDefinition, name: string): ThemeDefinition {
+  return parseThemeFile({
+    version: THEME_FILE_VERSION,
+    name,
+    appearance: theme.appearance,
+    colors: theme.colors,
+    ...(theme.variants ? { variants: theme.variants } : {}),
+    ...(theme.managed ? { managed: true } : {}),
+    ...(theme.css ? { css: theme.css } : {}),
+  });
 }
 
 export function serializeThemeFile(theme: ThemeDefinition): string {
@@ -1468,6 +1526,7 @@ export function serializeThemeFile(theme: ThemeDefinition): string {
     ...(canonicalTheme.variants ? { variants: canonicalTheme.variants } : {}),
     ...(canonicalTheme.collection ? { collection: canonicalTheme.collection } : {}),
     ...(canonicalTheme.managed ? { managed: true } : {}),
+    ...(canonicalTheme.css ? { css: canonicalTheme.css } : {}),
   };
   return `${JSON.stringify(file, null, 2)}\n`;
 }
@@ -1548,7 +1607,11 @@ export const THEME_PREVIEW_ID = "__preview";
  * can be judged against the real interface instead of a miniature. Callers
  * restore the stored theme (refreshTheme) when the draft goes away.
  */
-export function applyThemeColorPreview(colors: ThemeColors, appearance: ThemeAppearance): void {
+export function applyThemeColorPreview(
+  colors: ThemeColors,
+  appearance: ThemeAppearance,
+  css?: string,
+): void {
   if (typeof document === "undefined") return;
   const root = document.documentElement;
   if (!root?.style) return;
@@ -1556,6 +1619,12 @@ export function applyThemeColorPreview(colors: ThemeColors, appearance: ThemeApp
   // Drafts become user-controlled themes when saved, so their preview keeps
   // the fixed stage artwork hidden even when it was seeded from a built-in.
   setThemePreviewSidebarArtwork(false);
+  // An unsaved draft never inherits the published background.
+  applyThemeBackground(undefined);
+  const previewCss = isThemeCss(css) ? css : undefined;
+  applyThemeCss(previewCss);
+  if (previewCss) root.dataset.themeCss = "";
+  else delete root.dataset.themeCss;
   root.dataset.themeId = THEME_PREVIEW_ID;
   root.classList.toggle("dark", appearance === "dark");
   for (const [role, value] of Object.entries(colors) as Array<[ThemeColorRole, string]>) {
@@ -1572,6 +1641,13 @@ export function applyThemePalette(theme: ThemePreference, appearance?: ThemeAppe
 
   setThemePreviewSidebarArtwork(null);
   const palette = getThemeDefinition(theme);
+  applyThemeCss(palette?.css);
+  if (palette?.css) root.dataset.themeCss = "";
+  else delete root.dataset.themeCss;
+  // A local theme with the same id takes priority over the published one.
+  applyThemeBackground(
+    palette && environmentThemeDefinitions.includes(palette) ? palette.id : undefined,
+  );
 
   if (palette) {
     root.dataset.themeId = palette.id;

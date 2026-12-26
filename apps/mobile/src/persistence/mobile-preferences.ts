@@ -21,6 +21,8 @@ export interface Preferences {
   readonly themeId?: MobileThemeId;
   readonly lightThemeId?: MobileThemeId;
   readonly darkThemeId?: MobileThemeId;
+  readonly lightPublishedThemeKey?: string | null;
+  readonly darkPublishedThemeKey?: string | null;
   readonly themeMode?: MobileThemeMode;
   readonly baseFontSize?: number;
   readonly terminalFontSize?: number | null;
@@ -97,6 +99,8 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     themeId?: MobileThemeId;
     lightThemeId?: MobileThemeId;
     darkThemeId?: MobileThemeId;
+    lightPublishedThemeKey?: string | null;
+    darkPublishedThemeKey?: string | null;
     themeMode?: MobileThemeMode;
     baseFontSize?: number;
     terminalFontSize?: number | null;
@@ -137,6 +141,12 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     (MOBILE_THEME_IDS as readonly string[]).includes(parsed.darkThemeId)
   ) {
     preferences.darkThemeId = parsed.darkThemeId as MobileThemeId;
+  }
+  for (const key of ["lightPublishedThemeKey", "darkPublishedThemeKey"] as const) {
+    const value = parsed[key];
+    if (value === null || (typeof value === "string" && value.length <= 1024)) {
+      preferences[key] = value;
+    }
   }
   if (
     parsed.themeMode === "system" ||

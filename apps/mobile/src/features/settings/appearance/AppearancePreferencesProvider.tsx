@@ -23,6 +23,7 @@ import {
   type ResolvedAppearance,
 } from "../../../lib/appearancePreferences";
 import { mobilePreferencesAtom, updateMobilePreferencesAtom } from "../../../state/preferences";
+import { selectedPublishedThemeAtom } from "../../../state/server";
 import type { Preferences } from "../../../persistence/mobile-preferences";
 import { isSystemColorsAvailable, readSystemColorPalettes } from "../../../lib/materialYouPalette";
 import { materialYouPaletteToMobileThemeVariables } from "../../../lib/materialYouTheme";
@@ -31,7 +32,10 @@ import type { MobileThemeVariables } from "../../../lib/mobileTheme";
 import {
   createMobileThemePairPatch,
   createMobileThemeSelectionPatch,
+  createPublishedMobileThemePatch,
+  DEFAULT_MOBILE_THEME_ID,
   normalizeMobileThemeMode,
+  publishedMobileThemeColors,
   resolveMobileThemeIds,
   type MobileThemeAppearance,
   type MobileThemeId,
@@ -49,6 +53,8 @@ interface AppearancePreferencesContextValue {
   readonly appearance: ResolvedAppearance;
   readonly themeId: MobileThemeId;
   readonly themeIds: MobileThemeIds;
+  readonly publishedThemeKeys: Readonly<Record<MobileThemeAppearance, string | null>>;
+  readonly setPublishedTheme: (appearance: MobileThemeAppearance, key: string | null) => void;
   readonly themeMode: MobileThemeMode;
   readonly themeAppearance: MobileThemeAppearance;
   readonly systemColorsAvailable: boolean;
@@ -93,7 +99,24 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
     () => ({ light: resolvedThemeIds.light, dark: resolvedThemeIds.dark }),
     [resolvedThemeIds.dark, resolvedThemeIds.light],
   );
-  const themeId = themeIds[themeAppearance];
+  const lightKey = storedPreferences?.lightPublishedThemeKey ?? null;
+  const darkKey = storedPreferences?.darkPublishedThemeKey ?? null;
+  const publishedThemeKeys = useMemo(
+    () => ({ light: lightKey, dark: darkKey }),
+    [lightKey, darkKey],
+  );
+  const lightTheme = useAtomValue(selectedPublishedThemeAtom(lightKey));
+  const darkTheme = useAtomValue(selectedPublishedThemeAtom(darkKey));
+  const publishedColors = useMemo(
+    () => ({
+      light: publishedMobileThemeColors(lightTheme, "light"),
+      dark: publishedMobileThemeColors(darkTheme, "dark"),
+    }),
+    [lightTheme, darkTheme],
+  );
+  const themeId = publishedColors[themeAppearance]
+    ? DEFAULT_MOBILE_THEME_ID
+    : themeIds[themeAppearance];
   const systemColorsActive = themeId === "material-you" && isSystemColorsAvailable;
   const [systemColorPalettes, setSystemColorPalettes] = useState(readSystemColorPalettes);
   useEffect(() => {
@@ -115,8 +138,14 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
   }, []);
   const themeVariablesByAppearance = useMemo(() => {
     const resolve = (appearance: MobileThemeAppearance) => {
-      const base = getMobileThemeRuntimeVariables(themeIds[appearance], appearance, Platform.OS);
-      return themeIds[appearance] === "material-you" && systemColorPalettes
+      const colors = publishedColors[appearance];
+      const base = getMobileThemeRuntimeVariables(
+        themeIds[appearance],
+        appearance,
+        Platform.OS,
+        colors,
+      );
+      return !colors && themeIds[appearance] === "material-you" && systemColorPalettes
         ? materialYouPaletteToMobileThemeVariables(
             systemColorPalettes[appearance],
             appearance,
@@ -125,7 +154,7 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
         : base;
     };
     return { light: resolve("light"), dark: resolve("dark") };
-  }, [themeIds, systemColorPalettes]);
+  }, [themeIds, systemColorPalettes, publishedColors]);
   const themeVariables = themeVariablesByAppearance[themeAppearance];
   const activeThemeName = getMobileUniwindThemeName(themeId, themeAppearance);
   const { baseFontSize, codeFontSize, codeWordBreak, terminalFontSize } = preferences;
@@ -199,7 +228,7 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
         value,
       );
       selectedThemeIdsRef.current = resolveMobileThemeIds(patch);
-      updateThemePreferences(patch);
+      updateThemePreferences({ ...patch, ...createPublishedMobileThemePatch(appearance, null) });
     },
     [themeAppearance, updateThemePreferences],
   );
@@ -208,7 +237,18 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
     (value: MobileThemeId) => {
       const patch = createMobileThemePairPatch(value);
       selectedThemeIdsRef.current = resolveMobileThemeIds(patch);
-      updateThemePreferences(patch);
+      updateThemePreferences({
+        ...patch,
+        lightPublishedThemeKey: null,
+        darkPublishedThemeKey: null,
+      });
+    },
+    [updateThemePreferences],
+  );
+
+  const setPublishedTheme = useCallback(
+    (appearance: MobileThemeAppearance, key: string | null) => {
+      updateThemePreferences(createPublishedMobileThemePatch(appearance, key));
     },
     [updateThemePreferences],
   );
@@ -277,6 +317,8 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
       appearance,
       themeId,
       themeIds,
+      publishedThemeKeys,
+      setPublishedTheme,
       themeMode,
       themeAppearance,
       systemColorsAvailable: isSystemColorsAvailable,
@@ -297,6 +339,8 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
       appearance,
       themeId,
       themeIds,
+      publishedThemeKeys,
+      setPublishedTheme,
       themeMode,
       themeAppearance,
       systemColorsActive,

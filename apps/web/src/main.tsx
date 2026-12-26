@@ -17,6 +17,17 @@ import {
 import { AppRoot } from "./AppRoot";
 import { clearChunkReloadGuard, reloadOnceForChunkLoadError } from "./lib/chunkReloadGuard";
 import { restoreScreenAfterRestart } from "./amu/restartReturn";
+import { installThemeRecovery } from "./themeRecovery";
+import { watchThemeMotion } from "./themeMotion";
+import { refreshThemeMotion } from "./themeCss";
+
+// A saved theme can cover the auth or loading screen before React mounts.
+const removeThemeRecovery = installThemeRecovery();
+const removeMotionWatch = watchThemeMotion(refreshThemeMotion);
+import.meta.hot?.dispose(() => {
+  removeThemeRecovery();
+  removeMotionWatch();
+});
 
 prepareProviderAuthDelivery();
 

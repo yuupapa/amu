@@ -13,6 +13,7 @@ import {
   AssetWorkspacePathValidationError,
   AssetWorkspaceResolutionError,
   AssetWorkspaceRootNormalizationError,
+  EnvironmentThemeId,
   ThreadId,
   ToolActivityNativeAppReference,
   TurnItemId,
@@ -55,6 +56,12 @@ import {
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { parseAttachmentFileExtension, resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
+import {
+  EnvironmentThemeService,
+  findThemeBackground,
+  MAX_THEME_BACKGROUND_BYTES,
+  themeBackgroundRevision,
+} from "../environmentTheme.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
@@ -147,6 +154,13 @@ const AssetClaimsSchema = Schema.Union([
     version: Schema.Literal(1),
     kind: Schema.Literal("native-app-icon"),
     app: ToolActivityNativeAppReference,
+    expiresAt: Schema.Number,
+  }),
+  Schema.Struct({
+    version: Schema.Literal(1),
+    kind: Schema.Literal("environment-theme-background"),
+    themeId: EnvironmentThemeId,
+    revision: Schema.String,
     expiresAt: Schema.Number,
   }),
   Schema.Struct({
@@ -340,6 +354,28 @@ const readImageDimensionsFromHeader = (filePath: string) =>
     Effect.scoped,
     Effect.orElseSucceed((): ImageDimensions | null => null),
   );
+
+/** Image animations run outside the CSS timeline. Accept only a known static header. */
+function isStaticThemeImage(path: string, header: Uint8Array): boolean {
+  if (!readImageDimensions(header)) return false;
+  const bytes = new DataView(header.buffer, header.byteOffset, header.byteLength);
+  if (path.endsWith(".png")) {
+    if (bytes.getBigUint64(0) !== 0x89504e470d0a1a0an) return false;
+    // APNG requires acTL before the first IDAT. Never search inside compressed image data.
+    for (let offset = 8; offset + 8 <= header.length; offset += bytes.getUint32(offset) + 12) {
+      const type = bytes.getUint32(offset + 4);
+      if (type === 0x6163544c) return false; // acTL
+      if (type === 0x49444154) return true; // IDAT
+    }
+    return false;
+  }
+  if (path.endsWith(".webp")) {
+    // readImageDimensions recognizes VP8, VP8L and VP8X. Only VP8X can contain animation.
+    if (bytes.getUint32(0) !== 0x52494646 || bytes.getUint32(8) !== 0x57454250) return false;
+    return bytes.getUint32(12) !== 0x56503858 || (bytes.getUint8(20) & 0x02) === 0;
+  }
+  return bytes.getUint16(0) === 0xffd8;
+}
 
 const finalizeAbsoluteMediaFileAsset = Effect.fn("AssetAccess.finalizeAbsoluteMediaFileAsset")(
   function* (input: {
@@ -756,6 +792,18 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
       imageDimensions = readImageDimensions(image.bytes);
       break;
     }
+    case "environment-theme-background": {
+      const themes = yield* EnvironmentThemeService;
+      const { themeId } = input.resource;
+      // Only a published theme can authorize its image, never a loose file in the directory.
+      const revision = yield* themes.backgroundRevision(themeId);
+      if (!revision) {
+        return yield* new AssetWorkspaceAssetNotFoundError({ resource: input.resource });
+      }
+      claims = { version: 1, kind: "environment-theme-background", themeId, revision, expiresAt };
+      fileName = `${themeId}-background`;
+      break;
+    }
     case "native-app-icon": {
       claims = {
         version: 1,
@@ -900,6 +948,34 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
       Effect.orElseSucceed(() => null),
     );
     return image ? ({ kind: "bytes", ...image } satisfies ResolvedAsset) : null;
+  }
+
+  if (claims.kind === "environment-theme-background") {
+    if (relativePath !== `${claims.themeId}-background`) return null;
+    const config = yield* ServerConfig.ServerConfig;
+    const fileSystem = yield* FileSystem.FileSystem;
+    // The directory may be a symlink. A file inside it may not.
+    const themesDir = yield* fileSystem
+      .realPath(config.environmentThemesDir)
+      .pipe(Effect.orElseSucceed(() => null));
+    const background = themesDir === null ? null : findThemeBackground(themesDir, claims.themeId);
+    if (background?.revision !== claims.revision) return null;
+    const file = yield* openMediaFile(background.path).pipe(Effect.orElseSucceed(() => null));
+    if (
+      !file ||
+      file.info.size > MAX_THEME_BACKGROUND_BYTES ||
+      themeBackgroundRevision(file.info) !== claims.revision
+    )
+      return null;
+    // Validate the open descriptor before streaming. A renamed HTML/SVG file is not a background.
+    const header = yield* readMediaFileHeader(
+      background.path,
+      file,
+      IMAGE_DIMENSIONS_HEADER_BYTES,
+    ).pipe(Effect.orElseSucceed(() => null));
+    return header && isStaticThemeImage(background.path, header)
+      ? ({ kind: "file", path: background.path, file } satisfies ResolvedAsset)
+      : null;
   }
 
   if (claims.kind === "native-app-icon") {

@@ -1,4 +1,11 @@
-import { MousePointer2Icon, PaintbrushIcon, PlusIcon, XIcon } from "lucide-react";
+import {
+  ChevronDownIcon,
+  ChevronRightIcon,
+  MousePointer2Icon,
+  PaintbrushIcon,
+  PlusIcon,
+  XIcon,
+} from "lucide-react";
 import { ChevronDown, ChevronUp } from "lucide";
 import {
   useCallback,
@@ -35,6 +42,7 @@ import { Input } from "../ui/input";
 import { Switch } from "../ui/switch";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { ThemeCssEditor } from "./ThemeCssEditor";
 import { getThemeRoleLabel, ThemeColorField } from "./ThemeColorPicker";
 import {
   clearThemeInspectorHover,
@@ -322,6 +330,8 @@ export function ThemeEditorPanel({
   const [simpleColorsDirtyByAppearance, setSimpleColorsDirtyByAppearance] = useState<
     Record<ThemeAppearance, boolean>
   >({ light: false, dark: false });
+  const [css, setCss] = useState("");
+  const [cssOpen, setCssOpen] = useState(false);
   const [shouldRegenerateGuidedColors, setShouldRegenerateGuidedColors] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isMinimized, setIsMinimized] = useState(false);
@@ -421,6 +431,8 @@ export function ThemeEditorPanel({
       // must stay read-only until a color changes.
       setShouldRegenerateGuidedColors(sourceTheme !== null && sourceTheme.managed !== true);
       setColorsByAppearance(nextColors);
+      setCss(sourceTheme?.css ?? "");
+      setCssOpen(Boolean(sourceTheme?.css));
       setSelectedRole(null);
       setUsageCount(null);
       setIsInspecting(false);
@@ -447,6 +459,7 @@ export function ThemeEditorPanel({
             theme.id !== editingTheme?.id &&
             (theme.id === nameTargetId || theme.label.trim().toLowerCase() === normalizedName),
         ) ?? null);
+  const cssForSave = css.trim() ? css : (mergeTarget?.css ?? "");
   const takenAppearances = mergeTarget ? getThemeModes(mergeTarget) : [];
   const editableAppearances = editingTheme ? getThemeModes(editingTheme) : null;
 
@@ -484,8 +497,8 @@ export function ThemeEditorPanel({
   // comes back when the editor closes, including on cancel.
   useEffect(() => {
     if (!open || !isDraftSeeded) return;
-    applyThemeColorPreview(colorsByAppearance[activeAppearance], activeAppearance);
-  }, [activeAppearance, colorsByAppearance, isDraftSeeded, open]);
+    applyThemeColorPreview(colorsByAppearance[activeAppearance], activeAppearance, cssForSave);
+  }, [activeAppearance, colorsByAppearance, cssForSave, isDraftSeeded, open]);
 
   useEffect(() => {
     if (!open) return;
@@ -707,8 +720,10 @@ export function ThemeEditorPanel({
       shouldDisarmAfterClick = false;
     };
     const cancelInspection = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
+      if (event.key !== "Escape" || event.isComposing || event.keyCode === 229) return;
+      // Esc leaves inspection only; Settings must not see it and close too.
       event.preventDefault();
+      event.stopImmediatePropagation();
       clearHover();
       clearInspectorSelection();
     };
@@ -786,6 +801,12 @@ export function ThemeEditorPanel({
       return;
     }
 
+    if (mergeTarget?.css && css.trim() && mergeTarget.css !== css) {
+      setError(
+        `“${mergeTarget.label}” has different custom CSS. Use the same CSS or pick another name.`,
+      );
+      return;
+    }
     try {
       // Only regenerate palettes the user actually touched in guided mode, so
       // untouched appearances save exactly what the editor displayed.
@@ -818,6 +839,7 @@ export function ThemeEditorPanel({
         savedTheme = updateCustomTheme({
           ...parseThemeFile({
             version: THEME_FILE_VERSION,
+            ...(cssForSave ? { css: cssForSave } : {}),
             id: mergeTarget.id,
             name: mergeTarget.label,
             appearance: mergeTarget.appearance,
@@ -850,6 +872,7 @@ export function ThemeEditorPanel({
         savedTheme = updateCustomTheme({
           ...parseThemeFile({
             version: THEME_FILE_VERSION,
+            ...(cssForSave ? { css: cssForSave } : {}),
             id: editingTheme.id,
             name,
             appearance: baseAppearance,
@@ -876,6 +899,7 @@ export function ThemeEditorPanel({
         savedTheme = updateCustomTheme({
           ...parseThemeFile({
             version: THEME_FILE_VERSION,
+            ...(cssForSave ? { css: cssForSave } : {}),
             id: mergeTarget.id,
             name: mergeTarget.label,
             appearance: mergeTarget.appearance,
@@ -892,6 +916,7 @@ export function ThemeEditorPanel({
         savedTheme = installCustomTheme(
           parseThemeFile({
             version: THEME_FILE_VERSION,
+            ...(cssForSave ? { css: cssForSave } : {}),
             name,
             appearance: activeAppearance,
             colors: colorsForSave[activeAppearance],
@@ -1010,6 +1035,14 @@ export function ThemeEditorPanel({
             aria-label="Filter colors"
             className="min-w-0 flex-1"
             onChange={(event) => setRoleQuery(event.currentTarget.value)}
+            onKeyDown={(event) => {
+              if (event.key !== "Escape" || !roleQuery) return;
+              if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+              if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+              event.preventDefault();
+              event.stopPropagation();
+              setRoleQuery("");
+            }}
             placeholder="Filter colors"
             size="sm"
             value={roleQuery}
@@ -1172,6 +1205,15 @@ export function ThemeEditorPanel({
         isMinimized && "max-h-none",
       )}
       data-theme-editor-panel
+      onKeyDown={(event) => {
+        // Popups opened from the editor are portaled outside it and handle their own Esc.
+        if (event.key !== "Escape" || event.defaultPrevented) return;
+        if (!event.currentTarget.contains(event.target as Node)) return;
+        // Base UI's document listener can dismiss on a bare IME Escape (keyCode 229).
+        event.stopPropagation();
+        if (event.repeat || event.nativeEvent.isComposing || event.keyCode === 229) return;
+        onOpenChange(false);
+      }}
       ref={panelRef}
       role="dialog"
       style={{
@@ -1261,6 +1303,26 @@ export function ThemeEditorPanel({
             <div className="space-y-3">
               {renderColorsHeader()}
               {renderColorFields()}
+            </div>
+            <div className="space-y-2">
+              <Button
+                aria-expanded={cssOpen}
+                size="xs"
+                variant="ghost"
+                onClick={() => setCssOpen(!cssOpen)}
+              >
+                {cssOpen ? <ChevronDownIcon /> : <ChevronRightIcon />}
+                Custom CSS
+              </Button>
+              {cssOpen ? (
+                <>
+                  <p className="text-xs text-muted-foreground">
+                    Saved and exported with this theme on web and desktop. External files are
+                    blocked.
+                  </p>
+                  <ThemeCssEditor value={css} onChange={setCss} />
+                </>
+              ) : null}
             </div>
           </div>
           <div className="flex items-center justify-end gap-2 border-t border-border/70 px-3 py-2">

@@ -1,4 +1,5 @@
-import { memo, useId } from "react";
+import { useAtomValue } from "@effect/atom-react";
+import { memo, useId, useMemo } from "react";
 import { Pressable, View } from "react-native";
 import Svg, { Circle, Defs, RadialGradient, Stop } from "react-native-svg";
 import { ScopedTheme, ScopedVariables } from "uniwind";
@@ -10,6 +11,8 @@ import { AppText as Text } from "../../../../components/AppText";
 import {
   getMobileThemePreviewColors,
   MOBILE_THEME_OPTIONS,
+  publishedMobileThemeColors,
+  publishedMobileThemeKey,
   type MobileThemeAppearance,
   type MobileThemeId,
   type MobileThemeIds,
@@ -17,6 +20,7 @@ import {
 } from "../../../../lib/mobileTheme";
 import { getMobileUniwindThemeName } from "../../../../lib/mobileThemeRuntime";
 import { cn } from "../../../../lib/cn";
+import { environmentServerConfigsAtom } from "../../../../state/server";
 import { useAppearancePreferences } from "../AppearancePreferencesProvider";
 
 const APPEARANCE_MODES: ReadonlyArray<{
@@ -287,6 +291,8 @@ function SectionLabel({ children }: { readonly children: string }) {
 export function ThemeAppearanceSection() {
   const {
     isReady,
+    publishedThemeKeys,
+    setPublishedTheme,
     setThemeIdForAppearance,
     setThemeIdForBothAppearances,
     setThemeMode,
@@ -294,6 +300,35 @@ export function ThemeAppearanceSection() {
     themeMode,
     systemColorsAvailable,
   } = useAppearancePreferences();
+  const configs = useAtomValue(environmentServerConfigsAtom);
+  const published = useMemo(
+    () =>
+      Array.from(configs).flatMap(([environmentId, config]) =>
+        (config.environmentThemes ?? []).flatMap((theme) =>
+          (["light", "dark"] as const).flatMap((appearance) => {
+            const colors = publishedMobileThemeColors(theme, appearance);
+            if (!colors) return [];
+            return [
+              {
+                key: publishedMobileThemeKey(environmentId, theme.id),
+                environment: config.environment.label,
+                name: theme.name,
+                appearance,
+                canvas: colors.canvas,
+                accent: colors.accent,
+              },
+            ];
+          }),
+        ),
+      ),
+    [configs],
+  );
+  const hasPublished = (appearance: MobileThemeAppearance) =>
+    published.some(
+      (item) => item.appearance === appearance && publishedThemeKeys[appearance] === item.key,
+    );
+  const publishedLight = hasPublished("light");
+  const publishedDark = hasPublished("dark");
 
   return (
     <View className="gap-6">
@@ -324,8 +359,8 @@ export function ThemeAppearanceSection() {
               disabled={!isReady}
               key={theme.id}
               label={theme.label}
-              darkSelected={theme.id === themeIds.dark}
-              lightSelected={theme.id === themeIds.light}
+              darkSelected={!publishedDark && theme.id === themeIds.dark}
+              lightSelected={!publishedLight && theme.id === themeIds.light}
               onSelect={(appearance) => setThemeIdForAppearance(appearance, theme.id)}
               onSelectBoth={() => setThemeIdForBothAppearances(theme.id)}
               themeId={theme.id}
@@ -333,6 +368,50 @@ export function ThemeAppearanceSection() {
           ))}
         </View>
       </View>
+
+      {published.length > 0 || publishedThemeKeys.light || publishedThemeKeys.dark ? (
+        <View className="gap-2">
+          <SectionLabel>Published colors</SectionLabel>
+          <Text className="px-2 text-sm text-foreground-muted">
+            Only colors apply on mobile. Choose a theme above to stop using published colors, even
+            when offline.
+          </Text>
+          {published.map((item) => {
+            const selected = publishedThemeKeys[item.appearance] === item.key;
+            return (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ selected, disabled: !isReady }}
+                className={cn(
+                  "flex-row items-center gap-3 rounded-2xl border bg-grouped-card p-3 active:bg-subtle",
+                  selected ? "border-primary" : "border-border",
+                )}
+                disabled={!isReady}
+                key={item.key + item.appearance}
+                onPress={() => setPublishedTheme(item.appearance, selected ? null : item.key)}
+              >
+                <View
+                  className="size-9 items-center justify-center rounded-full border border-border"
+                  style={{ backgroundColor: item.canvas }}
+                >
+                  <View className="size-4 rounded-full" style={{ backgroundColor: item.accent }} />
+                </View>
+                <View className="flex-1">
+                  <Text className="font-t3-medium" numberOfLines={1}>
+                    {item.name}
+                  </Text>
+                  <Text className="text-sm text-foreground-muted" numberOfLines={1}>
+                    {item.appearance === "light" ? "Light" : "Dark"} · {item.environment}
+                  </Text>
+                </View>
+                {selected ? (
+                  <SymbolView name="checkmark" size={18} tintColorClassName="accent-icon" />
+                ) : null}
+              </Pressable>
+            );
+          })}
+        </View>
+      ) : null}
     </View>
   );
 }

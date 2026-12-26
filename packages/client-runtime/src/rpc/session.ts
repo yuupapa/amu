@@ -57,6 +57,7 @@ export interface RpcSession {
 
 export interface RpcSessionOptions {
   readonly environmentThemes?: boolean;
+  readonly environmentThemeColorsOnly?: boolean;
   readonly usageLimitSources?: boolean;
   /** This client answers /usage-limits itself, so the server may advertise it. */
   readonly usageLimitsCommand?: boolean;
@@ -148,16 +149,27 @@ function mapSessionRpcError(
   }
 }
 
+// The initial connection and the state projection must request identical
+// payloads to reuse the same subscription, including on reconnect.
+export function serverConfigSubscriptionInput(
+  options: RpcSessionOptions,
+): ServerConfigSubscriptionInput {
+  return {
+    ...(options.environmentThemes === true ? { environmentThemes: true } : {}),
+    ...(options.environmentThemes && options.environmentThemeColorsOnly
+      ? { environmentThemeColorsOnly: true }
+      : {}),
+    ...(options.usageLimitSources === true ? { usageLimitSources: true } : {}),
+    ...(options.usageLimitsCommand === true ? { usageLimitsCommand: true } : {}),
+  };
+}
+
 /** @public Service construction is part of the canonical Effect module API. */
 export const make = Effect.fn("RpcSessionFactory.make")(function* (
   options: RpcSessionOptions = {},
 ) {
   const webSocketConstructor = yield* Socket.WebSocketConstructor;
-  const serverConfigInput: ServerConfigSubscriptionInput = {
-    ...(options.environmentThemes === true ? { environmentThemes: true } : {}),
-    ...(options.usageLimitSources === true ? { usageLimitSources: true } : {}),
-    ...(options.usageLimitsCommand === true ? { usageLimitsCommand: true } : {}),
-  };
+  const serverConfigInput = serverConfigSubscriptionInput(options);
 
   const connect = Effect.fnUntraced(function* (connection: PreparedConnection) {
     const networkHint =

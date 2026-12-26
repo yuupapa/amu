@@ -145,6 +145,8 @@ import { Switch } from "../ui/switch";
 import { ScopedSwitch } from "./ScopedSwitch";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { setStopMotion, useStopMotion } from "../../themeMotion";
+import { restoreBasicTheme } from "../../themeRecovery";
 import { ThemeLibrary } from "./ThemeSettings";
 import {
   backgroundActivityOverrideSettings,
@@ -1160,6 +1162,7 @@ function BackgroundActivityAdvancedDialog({
 }
 
 export function AppearanceSettingsPanel() {
+  const stopMotion = useStopMotion();
   const {
     appearanceMode,
     refreshTheme,
@@ -1201,6 +1204,22 @@ export function AppearanceSettingsPanel() {
   return (
     <SettingsPageContainer serverSettings>
       <SettingsSection id="appearance" title="Colors & themes" variant="plain" hideTitle>
+        <SettingsRow
+          {...searchableSetting("stop-motion")}
+          description="Disable interface and theme animations. Reduced motion in system settings always takes priority."
+          control={
+            <Switch checked={stopMotion} onCheckedChange={setStopMotion} aria-label="Stop motion" />
+          }
+        />
+        <SettingsRow
+          {...searchableSetting("restore-basic-theme")}
+          description="Press Cmd+Option+Shift+0 on Mac or Ctrl+Alt+Shift+0 on Windows and Linux, even if the interface is hidden."
+          control={
+            <Button variant="outline" size="sm" onClick={restoreBasicTheme}>
+              Restore Basic theme
+            </Button>
+          }
+        />
         <div id={searchableSetting("theme").id}>
           <ThemeLibrary
             appearanceMode={appearanceMode}

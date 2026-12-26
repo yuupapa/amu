@@ -25,6 +25,8 @@ import { vi } from "vite-plus/test";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
+import * as EnvironmentTheme from "../environmentTheme.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
 import * as T3ProjectFileLoader from "../project/T3ProjectFileLoader.ts";
@@ -111,6 +113,10 @@ const layerTest = Layer.mergeAll(
       ),
   }),
   layerConfig,
+  EnvironmentTheme.layer.pipe(
+    Layer.provide(layerConfig),
+    Layer.provide(ServerSettings.layerTest()),
+  ),
   WorkspacePaths.layer,
   ProjectFaviconResolver.layer.pipe(
     Layer.provide(WorkspacePaths.layer),
@@ -121,6 +127,74 @@ const layerTest = Layer.mergeAll(
 ).pipe(Layer.provideMerge(NodeServices.layer));
 
 describe("AssetAccess", () => {
+  it.effect("serves the background image published beside an environment theme", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const themes = yield* EnvironmentTheme.EnvironmentThemeService;
+      const { environmentThemesDir } = yield* ServerConfig.ServerConfig;
+      yield* fs.makeDirectory(environmentThemesDir, { recursive: true });
+      const imagePath = `${environmentThemesDir}/sky.png`;
+      const png = Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aR2oAAAAASUVORK5CYII=",
+        "base64",
+      );
+      yield* fs.writeFile(imagePath, png);
+      const request = {
+        resource: { _tag: "environment-theme-background" as const, themeId: "sky" },
+      };
+      const unpublished = yield* issueAssetUrl(request).pipe(Effect.flip);
+      expect(unpublished._tag).toBe("AssetWorkspaceAssetNotFoundError");
+      yield* fs.writeFileString(
+        `${environmentThemesDir}/sky.json`,
+        JSON.stringify({ name: "Sky", appearance: "light", colors: { accent: "#333" } }),
+      );
+      yield* themes.current;
+      const result = yield* issueAssetUrl(request);
+      const suffix = result.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
+      const separator = suffix.indexOf("/");
+      const token = suffix.slice(0, separator);
+      const asset = yield* resolveAsset(token, suffix.slice(separator + 1));
+      expect(asset).toMatchObject({ kind: "file", path: yield* fs.realPath(imagePath) });
+      if (asset?.kind !== "file") return;
+      const response = yield* assetFileResponse(asset);
+      expect(response.headers["content-type"]).toBe("image/png");
+
+      expect(yield* resolveAsset(token, "different-background")).toBeNull();
+      expect(yield* resolveAsset(`${token}bad`, "sky-background")).toBeNull();
+      const apng = Buffer.concat([
+        png.subarray(0, 33),
+        Buffer.from("000000086163544c", "hex"),
+        png.subarray(33),
+      ]);
+      yield* fs.writeFile(imagePath, apng);
+      expect(yield* resolveAsset(token, "sky-background")).toBeNull();
+      const loadRevision = Effect.gen(function* () {
+        yield* themes.current;
+        const replacement = yield* issueAssetUrl(request);
+        const replacementToken = replacement.relativeUrl.split("/").at(-2)!;
+        return yield* resolveAsset(replacementToken, "sky-background");
+      });
+      expect(yield* loadRevision).toBeNull();
+      yield* fs.writeFileString(imagePath, "<svg/>");
+      expect(yield* loadRevision).toBeNull();
+      yield* fs.remove(imagePath);
+      expect(yield* resolveAsset(token, suffix.slice(separator + 1))).toBeNull();
+      const webp = Buffer.from(
+        "524946461600000057454250565038580a00000002000000000000000000",
+        "hex",
+      );
+      const webpPath = `${environmentThemesDir}/sky.webp`;
+      yield* fs.writeFile(webpPath, webp);
+      expect(yield* loadRevision).toBeNull();
+      webp[20] = 0;
+      yield* fs.writeFile(webpPath, webp);
+      expect(yield* loadRevision).toMatchObject({
+        kind: "file",
+        path: yield* fs.realPath(webpPath),
+      });
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
   it.effect("loads private media immediately after login with the GitHub credential", () => {
     let lookups = 0;
     const authorizations: Array<string | undefined> = [];

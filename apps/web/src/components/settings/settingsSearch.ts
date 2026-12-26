@@ -288,6 +288,18 @@ export const SETTINGS_SEARCH_ITEMS = [
     targetId: "appearance",
   },
   {
+    id: "stop-motion",
+    title: "Stop motion",
+    to: "/settings/appearance",
+    searchTerms: ["animation reduce motion", "動きを止める 視差効果"],
+  },
+  {
+    id: "restore-basic-theme",
+    title: "Restore Basic theme",
+    to: "/settings/appearance",
+    searchTerms: ["reset theme", "標準テーマに戻す"],
+  },
+  {
     // Prefixed because the slider control already owns the `appearance-contrast` id.
     id: "setting-appearance-contrast",
     title: "Contrast",

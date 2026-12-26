@@ -2890,6 +2890,7 @@ const layerWsCoreRpc = (
             if (
               input.resource._tag === "attachment" ||
               input.resource._tag === "native-app-icon" ||
+              input.resource._tag === "environment-theme-background" ||
               input.resource._tag === "tool-output-image" ||
               // GitHub media names the repository it authenticates through itself.
               input.resource._tag === "github-media" ||
@@ -3197,7 +3198,10 @@ const layerWsCoreRpc = (
               // unknown member.
               const environmentThemeUpdates =
                 input.environmentThemes === true
-                  ? environmentTheme.streamChanges.pipe(
+                  ? EnvironmentTheme.streamForClient(
+                      environmentTheme.streamChanges,
+                      input.environmentThemeColorsOnly,
+                    ).pipe(
                       Stream.map((themes) => ({
                         version: 1 as const,
                         type: "environmentThemesUpdated" as const,

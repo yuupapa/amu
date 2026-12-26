@@ -203,6 +203,7 @@ import { ProjectFavicon } from "./ProjectFavicon";
 import { ProjectFilePicker } from "./files/ProjectFilePicker";
 import { openLinkPullRequestDialog } from "./pullRequest/LinkPullRequestDialog";
 import { ProjectContentSearchDialog } from "./search/ProjectContentSearchDialog";
+import { restoreBasicTheme } from "../themeRecovery";
 import { toggleThemeEditorForTheme } from "./settings/themeEditorStore";
 import { searchSettings, SETTINGS_SECTION_LABELS } from "./settings/settingsSearch";
 import {
@@ -2209,6 +2210,16 @@ function OpenCommandPaletteDialog(props: {
     ],
   };
   actionItems.push(changeThemeItem);
+  actionItems.push({
+    kind: "action",
+    value: "action:restore-basic-theme",
+    title: "Restore Basic theme",
+    searchTerms: ["reset theme", "standard", "recovery", "標準テーマに戻す"],
+    icon: <PaletteIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      if (!restoreBasicTheme()) notifyThemeSaveFailure();
+    },
+  });
 
   const changeAppearanceItem: CommandPaletteSubmenuItem = {
     kind: "submenu",

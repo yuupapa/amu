@@ -1,5 +1,7 @@
+import type { ThemeColors } from "@t3tools/shared/themePalettes";
 import defaultThemeVariables from "../../generated-uniwind-default-theme-variables.json";
 import {
+  createMobileThemeVariables,
   DEFAULT_MOBILE_THEME_ID,
   getMobileThemeVariables,
   themeColorWithAlpha,
@@ -21,11 +23,15 @@ export function getMobileThemeRuntimeVariables(
   themeId: MobileThemeId,
   appearance: MobileThemeAppearance,
   platform: string,
+  publishedColors?: ThemeColors | null,
 ): MobileThemeVariables {
-  const usesDefaultPalette = themeId === DEFAULT_MOBILE_THEME_ID || themeId === "material-you";
-  const variables = usesDefaultPalette
-    ? defaults[appearance]
-    : getMobileThemeVariables(themeId, appearance);
+  const deviceDefault = themeId === DEFAULT_MOBILE_THEME_ID || themeId === "material-you";
+  const usesDefaultPalette = !publishedColors && deviceDefault;
+  const variables = publishedColors
+    ? createMobileThemeVariables(publishedColors, appearance)
+    : deviceDefault
+      ? defaults[appearance]
+      : getMobileThemeVariables(themeId, appearance);
   // Android's frame surrounds the sidebar and chat panes. Light iPad sidebars
   // reuse that stronger tonal fill; dark sidebars retain the shared black pane
   // beneath the near-black chat canvas. System colors replace these roles later.

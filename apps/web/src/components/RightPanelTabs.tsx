@@ -1,3 +1,4 @@
+import { shouldReduceMotion } from "../themeMotion";
 import { pendingInputLabel } from "./Sidebar.logic";
 import { pullRequestHostOf, type SourceControlProviderKind } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -1041,7 +1042,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
   const scrollTabs = useCallback((direction: -1 | 1) => {
     const viewport = tabScrollViewport(tabListRef.current);
     if (!viewport) return;
-    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const reduceMotion = shouldReduceMotion();
     viewport.scrollBy({
       left: direction * Math.max(120, viewport.clientWidth * 0.75),
       behavior: reduceMotion ? "auto" : "smooth",

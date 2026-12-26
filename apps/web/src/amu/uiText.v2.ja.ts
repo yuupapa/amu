@@ -778,6 +778,21 @@ export const japaneseUiTextV2: Readonly<Record<string, string>> = {
   "Inherited from {0}": "{0} から引き継いでいます",
   "Search matches": "検索の一致",
   "Current match": "今の一致",
+  "Custom CSS": "カスタム CSS",
+  "Clear CSS": "CSS を消去",
+  "Saved and exported with this theme on web and desktop. External files are blocked.":
+    "Web 版とデスクトップ版で使えます。CSS はテーマと一緒に保存・書き出しされます。外部ファイルは読み込めません。",
+  "Tab indents. Shift+Tab unindents. Press Escape, then Tab to leave.":
+    "Tab で字下げ、Shift+Tab で解除します。Esc を押してから Tab で次の項目に移れます。",
+  "Tab moves to the next control.": "Tab で次の項目に移れます。",
+  "Ln {0}, Col {1}": "{0} 行、{1} 列",
+  "Theme CSS cannot load external files.": "テーマの CSS で外部ファイルは読み込めません。",
+  "Theme CSS must be text of {0} characters or fewer.":
+    "テーマの CSS は {0} 文字以内で入力してください。",
+  "That file is {0}. It exceeds the theme file limit ({1}).":
+    "ファイルは {0} です。テーマの上限（{1}）を超えています。",
+  "“{0}” has different custom CSS. Use the same CSS or pick another name.":
+    "「{0}」とカスタム CSS が異なります。CSS を揃えるか、別の名前にしてください。",
   "Name your theme first.": "先にテーマの名前を付けてください。",
   "Theme saved, but it could not be made active. Try again.":
     "テーマは保存しましたが、有効にできませんでした。もう一度お試しください。",

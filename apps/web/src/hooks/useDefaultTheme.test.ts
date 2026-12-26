@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { defaultThemeGeneration, defaultThemeToApply } from "./useDefaultTheme";
+import { defaultThemeGeneration, defaultThemeToApply, themeSetsOwnMode } from "./useDefaultTheme";
 
 const BASE = {
   environmentId: "env-1",
@@ -53,6 +53,23 @@ describe("default theme adoption", () => {
 
   it("leaves a client alone with no environment or no theme set", () => {
     expect(defaultThemeToApply({ ...BASE, environmentId: null })).toBe(null);
-    expect(defaultThemeToApply({ ...BASE, defaultTheme: "" })).toBe(null);
+    expect(defaultThemeToApply({ ...BASE, defaultTheme: "", defaultThemeSetAt: "" })).toBe(null);
   });
+
+  it("applies an explicit stock reset once even when the theme id is empty", () => {
+    const stock = { ...BASE, defaultTheme: "" };
+    const generation = defaultThemeToApply(stock);
+    expect(generation).not.toBeNull();
+    expect(defaultThemeToApply({ ...stock, appliedGeneration: generation })).toBeNull();
+  });
+});
+
+it("lets a theme set its own mode only when no mode was set with it or after it", () => {
+  const theme = "2026-11-13T10:00:00.000Z";
+  const set = (defaultAppearance: string, defaultAppearanceSetAt: string) =>
+    themeSetsOwnMode({ defaultThemeSetAt: theme, defaultAppearance, defaultAppearanceSetAt });
+  expect(set("", "")).toBe(true);
+  expect(set("dark", "2026-11-13T09:00:00.000Z")).toBe(true);
+  expect(set("dark", theme)).toBe(false);
+  expect(set("light", "2026-11-13T11:00:00.000Z")).toBe(false);
 });

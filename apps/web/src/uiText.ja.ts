@@ -1032,6 +1032,12 @@ export const japaneseUiText: Readonly<Record<string, string>> = {
   "Idle host power interval in seconds": "待機中の電力確認間隔（秒）",
   "Increase idle host power interval": "待機中の電力確認間隔を長くする",
   "Reset all": "すべてリセット",
+  "Stop motion": "動きを止める",
+  "Restore Basic theme": "標準テーマに戻す",
+  "Disable interface and theme animations. Reduced motion in system settings always takes priority.":
+    "画面とテーマのアニメーションを止めます。OSの「視差効果を減らす」がオンの場合も停止します。",
+  "Press Cmd+Option+Shift+0 on Mac or Ctrl+Alt+Shift+0 on Windows and Linux, even if the interface is hidden.":
+    "画面が隠れても、Macでは⌘＋Option＋Shift＋0、Windows・LinuxではCtrl＋Alt＋Shift＋0で戻せます。",
   "Colors & themes": "配色とテーマ",
   Interface: "画面全体",
   "Adjust the contrast of colors and borders across the interface.":

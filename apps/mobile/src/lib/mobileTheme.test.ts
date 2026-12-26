@@ -15,12 +15,16 @@ import {
   createMobileThemePairPatch,
   createMobileThemeSelectionPatch,
   createMobileThemeVariables,
+  createPublishedMobileThemePatch,
   DEFAULT_MOBILE_THEME_ID,
+  findPublishedMobileTheme,
   flattenThemeColor,
   getMobileThemePreviewColors,
   getMobileThemeVariables,
   normalizeMobileThemeId,
   normalizeMobileThemeMode,
+  publishedMobileThemeColors,
+  publishedMobileThemeKey,
   resolveMobileThemeIds,
   themeColorWithAlpha,
   themeColorToNativeColor,
@@ -56,6 +60,89 @@ function compositeOver(overlay: string, background: string): string {
   );
   return `#${channels.map((channel) => channel.toString(16).padStart(2, "0")).join("")}`;
 }
+
+describe("published mobile theme colors", () => {
+  const published = {
+    id: "ocean",
+    name: "Night",
+    appearance: "dark",
+    canvas: "#123",
+    accent: "#abc",
+    colors: {
+      surface: "oklch(0.2 0 0)",
+      messageAction: "#ccddff",
+      sidebar: "#132033",
+      sidebarForeground: "var(--unknown)",
+      border: "url(https://invalid.example)",
+      futureRole: "#ffff00",
+    },
+    variants: { light: { canvas: "#fefeef", accent: "#078" } },
+    css: "body { opacity: 0 }",
+    background: "file-revision",
+  } as const;
+
+  it("selects one environment explicitly and falls back when it stops publishing", () => {
+    const configs = new Map([
+      ["first", { environmentThemes: [{ ...published, canvas: "#456" }] }],
+      ["second", { environmentThemes: [published] }],
+    ]);
+    const key = publishedMobileThemeKey("second", "ocean");
+    expect(findPublishedMobileTheme(configs, "ocean")).toBeNull();
+    expect(findPublishedMobileTheme(configs, key)).toBe(published);
+    configs.delete("second");
+    const colors = publishedMobileThemeColors(findPublishedMobileTheme(configs, key), "dark");
+    expect(getMobileThemeRuntimeVariables("grove", "dark", "ios", colors)).toEqual(
+      getMobileThemeRuntimeVariables("grove", "dark", "ios"),
+    );
+  });
+
+  it("retains legacy selections and persists only an environment-scoped key per override", () => {
+    const stored = { themeId: "grove", darkThemeId: "iris" };
+    const key = publishedMobileThemeKey("second", published.id);
+    const patch = createPublishedMobileThemePatch("light", key);
+    expect(patch).toEqual({ lightPublishedThemeKey: JSON.stringify(["second", "ocean"]) });
+    const selected = { ...stored, ...patch };
+    expect(resolveMobileThemeIds(selected)).toEqual({ light: "grove", dark: "iris" });
+    const cleared = { ...selected, ...createPublishedMobileThemePatch("light", null) };
+    expect(cleared.lightPublishedThemeKey).toBeNull();
+    expect(resolveMobileThemeIds(cleared)).toEqual(resolveMobileThemeIds(stored));
+  });
+
+  it("maps concrete colors only and keeps seeds out of the opposite variant", () => {
+    const dark = publishedMobileThemeColors(published, "dark");
+    const light = publishedMobileThemeColors(published, "light");
+    expect(dark?.surface).toBe(themeColorToNativeColor("oklch(0.2 0 0)"));
+    expect(dark?.border).toBe(themeColorToNativeColor(T3_CODE_DARK_THEME_COLORS.border));
+    expect(dark).not.toHaveProperty("futureRole");
+    expect(dark).not.toHaveProperty("css");
+    expect(dark).not.toHaveProperty("background");
+    expect(getMobileThemeRuntimeVariables("material-you", "dark", "android", dark)).toMatchObject({
+      "--color-screen": "#112233",
+      "--color-primary": "#ccddff",
+      "--color-header": "rgba(19, 32, 51, 1)",
+      "--color-drawer": "#132033",
+    });
+    expect(getMobileThemeRuntimeVariables("grove", "light", "ios", light)).toMatchObject({
+      "--color-screen": "#fefeef",
+      "--color-primary": "#007788",
+    });
+  });
+
+  it("ignores CSS-only data and missing variants without replacing the device theme", () => {
+    const theme = { id: "night", name: "Night", appearance: "dark" } as const;
+    expect(
+      publishedMobileThemeColors({ ...theme, colors: { text: "var(--text)" } }, "dark"),
+    ).toBeNull();
+    const seeds = { ...theme, canvas: "#333", accent: "#fff" };
+    expect(publishedMobileThemeColors(seeds, "light")).toBeNull();
+    const colors = publishedMobileThemeColors(seeds, "dark")!;
+    expect(colors.canvas).toBe("#333333");
+    expect(colors.messageAction).toBe("#ffffff");
+    expect(
+      contrastRatio(colors.messageActionForeground, colors.messageAction),
+    ).toBeGreaterThanOrEqual(4.5);
+  });
+});
 
 describe("mobile themes", () => {
   it("declares every runtime theme variable in the static stylesheet", () => {

@@ -1,5 +1,7 @@
+import type { EnvironmentTheme, ServerConfig } from "@t3tools/contracts";
 import {
   BUILT_IN_THEMES,
+  THEME_COLOR_ROLES,
   T3_CHAT_THEME,
   T3_CODE_LIGHT_THEME_COLORS,
   T3_CODE_DARK_THEME_COLORS,
@@ -359,6 +361,65 @@ export function getMobileThemeColors(
   }
   const theme = BUILT_IN_THEMES.find((candidate) => candidate.id === themeId) ?? T3_CHAT_THEME;
   return getThemeColorsForAppearance(theme, appearance) ?? theme.colors;
+}
+
+// Published IDs are filenames, local to the publishing environment. Do not
+// overload the device's built-in IDs (older clients still read those).
+export function publishedMobileThemeKey(environmentId: string, themeId: string) {
+  return JSON.stringify([environmentId, themeId]);
+}
+
+export function createPublishedMobileThemePatch(
+  appearance: MobileThemeAppearance,
+  key: string | null,
+) {
+  return appearance === "dark" ? { darkPublishedThemeKey: key } : { lightPublishedThemeKey: key };
+}
+
+export function findPublishedMobileTheme(
+  configs: ReadonlyMap<string, Pick<ServerConfig, "environmentThemes">>,
+  key: string,
+): EnvironmentTheme | null {
+  for (const [environmentId, config] of configs) {
+    const selected = config.environmentThemes?.find(
+      (theme) => publishedMobileThemeKey(environmentId, theme.id) === key,
+    );
+    if (selected) return selected;
+  }
+  return null;
+}
+
+/** Only concrete sRGB colors cross into native controls. Never pass CSS through. */
+export function publishedMobileThemeColors(
+  theme: EnvironmentTheme | null,
+  appearance: MobileThemeAppearance,
+): ThemeColors | null {
+  if (!theme) return null;
+  const primary = theme.appearance === appearance;
+  const roles = primary ? theme.colors : theme.variants?.[appearance];
+  const seeded = primary && theme.canvas && theme.accent;
+  if (!seeded && !roles) return null;
+  const colors = { ...nativeColors(getMobileThemeColors(DEFAULT_MOBILE_THEME_ID, appearance)) };
+  let hasColors = false;
+  for (const role of THEME_COLOR_ROLES) {
+    const seed = seeded && (role === "canvas" || role === "accent") ? theme[role] : undefined;
+    const value = roles?.[role] ?? seed;
+    if (!value) continue;
+    const expanded = /^#[\da-f]{3}$/i.test(value) ? value.replace(/[\da-f]/gi, "$&$&") : value;
+    const color = flattenThemeColor(themeColorToNativeColor(expanded), colors[role]);
+    if (!/^#[\da-f]{6}$/i.test(color)) continue;
+    colors[role] = color;
+    hasColors = true;
+  }
+  if (!hasColors) return null;
+  if (!roles?.messageAction && (seeded || roles?.accent)) colors.messageAction = colors.accent;
+  colors.messageActionForeground = readableTextColor(
+    colors.messageActionForeground,
+    colors.messageAction,
+  );
+  colors.text = readableTextColor(colors.text, [colors.canvas, colors.surface]);
+  colors.sidebarForeground = readableTextColor(colors.sidebarForeground, colors.sidebar);
+  return colors;
 }
 
 export function getMobileThemeVariables(

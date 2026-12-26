@@ -3,10 +3,13 @@ import { useAtomValue } from "@effect/atom-react";
 import * as Equal from "effect/Equal";
 import { useEffect, useRef, useSyncExternalStore } from "react";
 
+import { startThemeBackground, syncThemeBackground } from "../themeBackground";
+import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { primaryServerEnvironmentThemesAtom } from "../state/server";
 import {
   createVividThemeColors,
-  getDefaultThemeColors,
+  getStandardThemeColors,
+  isThemeCss,
   getEnvironmentThemes,
   isReservedThemeId,
   lenientThemeColorOverrides,
@@ -31,7 +34,7 @@ function publishedThemeColors(
   const base =
     appearance === theme.appearance && theme.canvas !== undefined && theme.accent !== undefined
       ? createVividThemeColors(appearance, theme.canvas, theme.accent)
-      : getDefaultThemeColors(appearance);
+      : getStandardThemeColors(appearance);
   return { ...base, ...lenientThemeColorOverrides(colors ?? {}) };
 }
 
@@ -57,6 +60,7 @@ export function environmentThemeDefinition(theme: EnvironmentTheme): ThemeDefini
     label: theme.name,
     appearance: theme.appearance,
     colors: publishedThemeColors(theme, theme.appearance, theme.colors),
+    ...(isThemeCss(theme.css) && theme.css ? { css: theme.css } : {}),
     ...(Object.keys(variants).length > 0 ? { variants } : {}),
     // Only the pure seeded form is guided-generator output. An exported file,
     // or seeds carrying explicit role overrides, must open Duplicate in the
@@ -105,11 +109,14 @@ export function useEnvironmentThemeDefinitions(): ReadonlyArray<ThemeDefinition>
  * gains cards in the theme library.
  */
 export function useEnvironmentThemeSync(): void {
+  const environmentId = useAtomValue(primaryEnvironmentIdAtom);
   const published = useAtomValue(primaryServerEnvironmentThemesAtom);
   const { refreshTheme } = useTheme();
   const lastPublished = useRef<ReadonlyArray<EnvironmentTheme> | null>(null);
 
+  useEffect(startThemeBackground, []);
   useEffect(() => {
+    syncThemeBackground(environmentId, published);
     // Every reconnect snapshot delivers a fresh but usually identical array;
     // regenerating palettes and repainting the document for it is exactly the
     // wasted-frame class this codebase audits for.
@@ -121,5 +128,5 @@ export function useEnvironmentThemeSync(): void {
     if (setEnvironmentThemes(publishedThemeDefinitions(published))) {
       refreshTheme({ preservePreview: true });
     }
-  }, [published, refreshTheme]);
+  }, [environmentId, published, refreshTheme]);
 }

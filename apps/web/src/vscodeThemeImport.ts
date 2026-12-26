@@ -4,6 +4,8 @@ import {
   getThemeModes,
   isReservedThemeId,
   parseThemeFile,
+  renameTheme,
+  validateThemeCss,
   themeColorToHex,
   themeIdFromName,
   THEME_FILE_VERSION,
@@ -189,6 +191,7 @@ function resolveName(value: Record<string, unknown>): string {
 
 export function parseVsCodeThemeFile(value: unknown): ThemeDefinition {
   if (!isRecord(value)) throw new Error("Theme files must contain a JSON object.");
+  validateThemeCss(value.css);
   const colors = isRecord(value.colors) ? value.colors : {};
 
   /** First key that carries a usable color, in priority order. */
@@ -453,17 +456,27 @@ export function pairVsCodeThemes(
     // whose stripped name collides with a built-in id ("Grove Light" +
     // "Grove Dark" -> the reserved "grove") stays two single themes rather
     // than failing the whole batch.
-    if (group.light.length === 1 && group.dark.length === 1) {
+    const [light] = group.light;
+    const [dark] = group.dark;
+    // A theme has one stylesheet, so conflicting CSS stays in separate themes.
+    if (
+      light &&
+      dark &&
+      group.light.length === 1 &&
+      group.dark.length === 1 &&
+      (!light.css || !dark.css || light.css === dark.css)
+    ) {
       try {
         paired.push({
           order: group.order,
           theme: parseThemeFile({
             version: THEME_FILE_VERSION,
-            ...(options?.pairedId ? { id: options.pairedId(group.light[0]!, group.dark[0]!) } : {}),
+            ...(options?.pairedId ? { id: options.pairedId(light, dark) } : {}),
             name: key,
             appearance: "light",
-            colors: group.light[0]!.colors,
-            variants: { dark: group.dark[0]!.colors },
+            colors: light.colors,
+            variants: { dark: dark.colors },
+            css: light.css ?? dark.css,
           }),
         });
         continue;
@@ -492,14 +505,7 @@ export function resolveThemeLabelCollisions(
   // Null when the new name is unusable (reserved id, invalid characters).
   const rename = (theme: ThemeDefinition, name: string): ThemeDefinition | null => {
     try {
-      return parseThemeFile({
-        version: THEME_FILE_VERSION,
-        name: name.slice(0, 48),
-        appearance: theme.appearance,
-        colors: theme.colors,
-        ...(theme.variants ? { variants: theme.variants } : {}),
-        ...(theme.managed ? { managed: true } : {}),
-      });
+      return renameTheme(theme, name.slice(0, 48));
     } catch {
       return null;
     }
@@ -527,7 +533,10 @@ export function resolveThemeLabelCollisions(
       return theme;
     }
     for (let suffix = 2; suffix < 100; suffix += 1) {
-      const candidate = rename(theme, `${theme.label} ${suffix}`);
+      const candidate = rename(
+        theme,
+        `${theme.label.slice(0, 48 - ` ${suffix}`.length)} ${suffix}`,
+      );
       if (candidate && !seen.has(candidate.id)) {
         seen.add(candidate.id);
         return candidate;

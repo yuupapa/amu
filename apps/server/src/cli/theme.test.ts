@@ -12,6 +12,8 @@ import * as Layer from "effect/Layer";
 import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
 
+import { lock } from "proper-lockfile";
+import { MAX_THEME_FILE_BYTES } from "../environmentTheme.ts";
 import { cli } from "../binCli.ts";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -123,6 +125,114 @@ describe("t3 theme", () => {
         true,
       );
       assert.equal(readSettings(baseDir).defaultTheme, "nightfall");
+    }),
+  );
+
+  it.effect("refuses to publish over a directory with the theme's file name", () =>
+    Effect.gen(function* () {
+      const baseDir = makeBaseDir();
+      const taken = NodePath.join(baseDir, "userdata", "themes", "nightfall.json");
+      NodeFS.mkdirSync(taken, { recursive: true });
+      NodeFS.writeFileSync(NodePath.join(taken, "notes.txt"), "notes");
+      const themeFile = NodePath.join(baseDir, "nightfall.json");
+      NodeFS.writeFileSync(themeFile, NIGHTFALL_THEME_JSON);
+
+      const failure = yield* runCli(["theme", "set", themeFile, "--base-dir", baseDir]).pipe(
+        Effect.flip,
+      );
+
+      assert.include(String(failure), "is a directory");
+      assert.equal(NodeFS.readFileSync(NodePath.join(taken, "notes.txt"), "utf8"), "notes");
+      assert.deepEqual(NodeFS.readdirSync(NodePath.dirname(taken)), ["nightfall.json"]);
+      assert.equal(NodeFS.existsSync(settingsPathFor(baseDir)), false);
+    }),
+  );
+
+  it.effect.each(["aa-first", "zz-last"])(
+    "refuses to publish %s into a full theme catalog",
+    (themeId) =>
+      Effect.gen(function* () {
+        const baseDir = makeBaseDir();
+        const themesDir = NodePath.join(baseDir, "userdata", "themes");
+        const existingThemes = Array.from(
+          { length: 32 },
+          (_, index) => `theme-${String(index).padStart(2, "0")}.json`,
+        );
+        const previousSettings = {
+          defaultTheme: "theme-31",
+          defaultThemeSetAt: "2026-01-01T00:00:00Z",
+        };
+        writeSettings(baseDir, previousSettings);
+        NodeFS.mkdirSync(themesDir);
+        for (const filename of existingThemes) {
+          NodeFS.writeFileSync(NodePath.join(themesDir, filename), NIGHTFALL_THEME_JSON);
+        }
+        const themeFile = NodePath.join(baseDir, `${themeId}.json`);
+        NodeFS.writeFileSync(themeFile, NIGHTFALL_THEME_JSON);
+
+        const outcome = yield* runCli(["theme", "set", themeFile, "--base-dir", baseDir]).pipe(
+          Effect.match({ onFailure: String, onSuccess: () => "theme set succeeded" }),
+        );
+
+        assert.include(outcome, `Theme "${themeId}" could not be published.`);
+        assert.deepEqual(NodeFS.readdirSync(themesDir).sort(), existingThemes);
+        assert.deepEqual(readSettings(baseDir), previousSettings);
+      }),
+  );
+
+  it.effect("keeps the theme catalog and settings when another publisher holds the lock", () =>
+    Effect.gen(function* () {
+      const baseDir = makeBaseDir();
+      const themesDir = NodePath.join(baseDir, "userdata", "themes");
+      const previousSettings = { defaultTheme: "original" };
+      writeSettings(baseDir, previousSettings);
+      NodeFS.mkdirSync(themesDir);
+      NodeFS.writeFileSync(NodePath.join(themesDir, "original.json"), NIGHTFALL_THEME_JSON);
+      const themeFile = NodePath.join(baseDir, "nightfall.json");
+      NodeFS.writeFileSync(themeFile, NIGHTFALL_THEME_JSON);
+
+      const outcome = yield* Effect.acquireUseRelease(
+        Effect.promise(() =>
+          lock(themesDir, { lockfilePath: NodePath.join(themesDir, ".t3-theme-publish.lock") }),
+        ),
+        () =>
+          runCli(["theme", "set", themeFile, "--base-dir", baseDir]).pipe(
+            Effect.match({ onFailure: String, onSuccess: () => "theme set succeeded" }),
+          ),
+        (release) => Effect.promise(() => release()),
+      );
+
+      assert.include(outcome, "is busy");
+      assert.deepEqual(NodeFS.readdirSync(themesDir), ["original.json"]);
+      assert.deepEqual(readSettings(baseDir), previousSettings);
+    }),
+  );
+
+  it.effect("rejects a theme whose CSS loads remote files and sets nothing", () =>
+    Effect.gen(function* () {
+      const baseDir = makeBaseDir();
+      const themeFile = NodePath.join(baseDir, "remote-css.json");
+      NodeFS.writeFileSync(
+        themeFile,
+        `${JSON.stringify({
+          name: "Remote CSS",
+          appearance: "dark",
+          canvas: "#1a1b26",
+          accent: "#7aa2f7",
+          css: '@import url("https://example.com/theme.css");',
+        })}\n`,
+      );
+
+      const failure = yield* runCli(["theme", "set", themeFile, "--base-dir", baseDir]).pipe(
+        Effect.flip,
+      );
+
+      assert.include(
+        String(failure),
+        'Theme "remote-css" has CSS that loads files. Remove @import and image-set(). Use url() only for a static inline image or #id.',
+      );
+      assert.equal(NodeFS.existsSync(NodePath.join(baseDir, "userdata", "themes")), false);
+      assert.equal(NodeFS.existsSync(settingsPathFor(baseDir)), false);
     }),
   );
 
@@ -459,7 +569,7 @@ describe("t3 theme", () => {
     Effect.gen(function* () {
       const baseDir = makeBaseDir();
       const themeFile = NodePath.join(baseDir, "huge.json");
-      const padding = "x".repeat(40 * 1024);
+      const padding = "x".repeat(MAX_THEME_FILE_BYTES);
       NodeFS.writeFileSync(
         themeFile,
         `{ "name": "Huge", "appearance": "dark", "canvas": "#1a1b26", "accent": "#7aa2f7", "note": "${padding}" }\n`,

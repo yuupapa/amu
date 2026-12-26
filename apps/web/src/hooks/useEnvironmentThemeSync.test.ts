@@ -63,7 +63,11 @@ async function setupThemeSync(mode: "dark" | "system" = "dark") {
       return getSnapshot();
     },
   }));
-  vi.doMock("@effect/atom-react", () => ({ useAtomValue: () => published }));
+  const primary = {};
+  vi.doMock("../state/primaryEnvironment", () => ({ primaryEnvironmentIdAtom: primary }));
+  vi.doMock("@effect/atom-react", () => ({
+    useAtomValue: (atom: unknown) => (atom === primary ? "host" : published),
+  }));
   vi.doMock("../state/server", () => ({ primaryServerEnvironmentThemesAtom: {} }));
 
   const palette = await import("../themePalette");
@@ -90,6 +94,7 @@ async function setupThemeSync(mode: "dark" | "system" = "dark") {
 afterEach(() => {
   vi.doUnmock("react");
   vi.doUnmock("@effect/atom-react");
+  vi.doUnmock("../state/primaryEnvironment");
   vi.doUnmock("../state/server");
   vi.resetModules();
   vi.restoreAllMocks();

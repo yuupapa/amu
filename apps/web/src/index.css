@@ -1,4 +1,19 @@
+@layer motion-safety;
 @import "tailwindcss";
+
+/* Important declarations in the first layer outrank imported theme rules. */
+@layer motion-safety {
+  html[data-stop-motion="true"],
+  html[data-stop-motion="true"] *,
+  html[data-stop-motion="true"] *::before,
+  html[data-stop-motion="true"] *::after,
+  html[data-stop-motion="true"]::before,
+  html[data-stop-motion="true"]::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
 
 @custom-variant dark (&:is(.dark, .dark *));
 @custom-variant light (&:not(.dark, .dark *));

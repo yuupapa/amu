@@ -32,10 +32,15 @@ type ConnectionLayerSource =
   | typeof BackgroundActivity.layerObserver
   | typeof BackgroundActivity.layerReporter;
 
+export const mobileServerConfigSubscription = {
+  environmentThemes: true,
+  environmentThemeColorsOnly: true,
+  usageLimitSources: true,
+  usageLimitsCommand: true,
+} as const;
+
 const layerProvidedClientConnection = layerSnapshotLoader.pipe(
-  Layer.provideMerge(
-    Connection.layerWithOptions({ usageLimitSources: true, usageLimitsCommand: true }),
-  ),
+  Layer.provideMerge(Connection.layerWithOptions(mobileServerConfigSubscription)),
   Layer.provideMerge(
     Layer.mergeAll(
       Runtime.layer,

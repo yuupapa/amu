@@ -1,3 +1,4 @@
+import { THEME_IMPORT_MAX_BYTES } from "@t3tools/shared/themeCss";
 import { DownloadIcon, PlusIcon } from "lucide-react";
 import type { ChangeEvent, DragEvent, UIEvent } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -7,7 +8,9 @@ import {
   installCustomTheme,
   parseThemeFile,
   removeCustomTheme,
-  THEME_FILE_VERSION,
+  isReservedThemeId,
+  renameTheme,
+  themeIdFromName,
   updateCustomTheme,
   type ThemeDefinition,
 } from "../../themePalette";
@@ -23,13 +26,8 @@ import { Button } from "../ui/button";
 import { Dialog, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
 import { ThemeSearchSection } from "./ThemeSearchSection";
 
-/**
- * A full theme export is a few KB, so anything past this is not a theme file.
- * The guard runs on the size before the bytes are ever read: a large file
- * would otherwise be pulled into memory, highlighted, and rendered, which
- * locks the UI for as long as that takes.
- */
-export const MAX_THEME_FILE_BYTES = 256 * 1024;
+// Limit the file before reading its contents and enforce the same byte cap for pasted JSON.
+export const MAX_THEME_FILE_BYTES = THEME_IMPORT_MAX_BYTES;
 
 /** Highlighting rebuilds the whole markup on every keystroke, so oversized
  *  pastes fall back to plain text instead of freezing the editor. */
@@ -44,7 +42,7 @@ function formatByteSize(bytes: number): string {
 /** Returns the error to show for a file too large to be a theme, else null. */
 export function describeOversizedThemeFile(bytes: number): string | null {
   if (bytes <= MAX_THEME_FILE_BYTES) return null;
-  return `That file is ${formatByteSize(bytes)}. Theme files are only a few KB, so this one was not read (limit ${formatByteSize(MAX_THEME_FILE_BYTES)}).`;
+  return `That file is ${formatByteSize(bytes)}. It exceeds the theme file limit (${formatByteSize(MAX_THEME_FILE_BYTES)}).`;
 }
 
 function escapeJsonHtml(value: string): string {
@@ -177,18 +175,22 @@ export function ThemeImportDialog({
     setError(null);
     setIsReading(false);
     setConflicts(null);
+    return () => {
+      importRequestRef.current += 1;
+    };
   }, [open]);
 
   const readThemeFile = useCallback(async (file: ImportableThemeFile) => {
     // Check the size first: reading a large file is what locks the UI, so it
     // never gets read at all.
+    const requestId = ++importRequestRef.current;
     const oversized = describeOversizedThemeFile(file.size);
     if (oversized) {
+      setIsReading(false);
       setError(oversized);
       return;
     }
 
-    const requestId = ++importRequestRef.current;
     setIsReading(true);
     try {
       const fileText = await file.text();
@@ -210,6 +212,7 @@ export function ThemeImportDialog({
   const readThemeBatch = useCallback(
     async (files: ReadonlyArray<ImportableThemeFile>) => {
       const requestId = ++importRequestRef.current;
+      setFileName(null);
       setIsReading(true);
       const failures: string[] = [];
       const parsed: Array<{ theme: ThemeDefinition; sourceName: string }> = [];
@@ -278,8 +281,9 @@ export function ThemeImportDialog({
   const openFilePicker = useCallback(() => {
     const bridge = window.desktopBridge;
     if (bridge?.pickThemeFiles) {
+      const requestId = ++importRequestRef.current;
       void bridge.pickThemeFiles().then((picked) => {
-        if (!picked || picked.length === 0) return;
+        if (requestId !== importRequestRef.current || !picked || picked.length === 0) return;
         readThemeFiles(
           picked.map((file) => ({
             name: file.name,
@@ -317,28 +321,18 @@ export function ThemeImportDialog({
     theme: ThemeDefinition,
     preferredName?: string | null,
   ): ThemeDefinition => {
+    const isTaken = (id: string) => getCustomThemes().some((theme) => theme.id === id);
     if (preferredName && preferredName.toLowerCase() !== theme.label.toLowerCase()) {
-      const candidate = parseThemeFile({
-        version: THEME_FILE_VERSION,
-        name: preferredName.slice(0, 48),
-        appearance: theme.appearance,
-        colors: theme.colors,
-        ...(theme.variants ? { variants: theme.variants } : {}),
-        ...(theme.managed ? { managed: true } : {}),
-      });
-      if (!getCustomThemes().some((existing) => existing.id === candidate.id)) return candidate;
+      const name = preferredName.slice(0, 48);
+      if (!isReservedThemeId(themeIdFromName(name))) {
+        const candidate = renameTheme(theme, name);
+        if (!isTaken(candidate.id)) return candidate;
+      }
     }
     for (let copy = 1; copy < 100; copy += 1) {
-      const candidate = parseThemeFile({
-        version: THEME_FILE_VERSION,
-        name: `${theme.label.slice(0, 48 - ` (${copy})`.length)} (${copy})`,
-        appearance: theme.appearance,
-        colors: theme.colors,
-        ...(theme.variants ? { variants: theme.variants } : {}),
-        ...(theme.managed ? { managed: true } : {}),
-      });
-      if (getCustomThemes().some((existing) => existing.id === candidate.id)) continue;
-      return candidate;
+      const suffix = ` (${copy})`;
+      const candidate = renameTheme(theme, `${theme.label.slice(0, 48 - suffix.length)}${suffix}`);
+      if (!isTaken(candidate.id)) return candidate;
     }
     throw new Error(`Too many copies of "${theme.label}".`);
   };
@@ -380,7 +374,7 @@ export function ThemeImportDialog({
 
   const handleSubmit = useCallback(() => {
     // Pasted text bypasses the file guard, so the same limit applies here.
-    const oversized = describeOversizedThemeFile(json.length);
+    const oversized = describeOversizedThemeFile(new TextEncoder().encode(json).byteLength);
     if (oversized) {
       setError(oversized);
       return;
@@ -484,7 +478,14 @@ export function ThemeImportDialog({
                     Theme JSON
                   </label>
                 </div>
-                <ThemeJsonEditor id="theme-json-editor" onChange={setJson} value={json} />
+                <ThemeJsonEditor
+                  id="theme-json-editor"
+                  onChange={(value) => {
+                    setError(null);
+                    setJson(value);
+                  }}
+                  value={json}
+                />
               </div>
             );
             if (conflicts) {

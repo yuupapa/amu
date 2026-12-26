@@ -114,7 +114,7 @@ describe("theme failure handling", () => {
     expect(JSON.stringify(attributes)).not.toContain(cause.message);
   });
 
-  it("retries a failed storage read only after a relevant storage event", async () => {
+  it("retries storage at subscription and on changes without flooding the log", async () => {
     const cause = new Error("persistent storage failure");
     const themeGetItem = vi.fn((): string | null => {
       throw cause;
@@ -158,12 +158,43 @@ describe("theme failure handling", () => {
     expect(errorLog).toHaveBeenCalledTimes(1);
 
     const unsubscribe = subscribeToTheme?.(() => undefined);
+    expect(themeGetItem).toHaveBeenCalledTimes(2);
     storageHandler?.({ key: "t3code:theme" } as StorageEvent);
     readSnapshot?.();
 
-    expect(themeGetItem).toHaveBeenCalledTimes(2);
-    expect(errorLog).toHaveBeenCalledTimes(2);
+    expect(themeGetItem).toHaveBeenCalledTimes(3);
+    expect(errorLog).toHaveBeenCalledTimes(1);
     unsubscribe?.();
+  });
+
+  it("restores the saved palette after a transient startup failure without rewriting preferences", async () => {
+    const frames: FrameRequestCallback[] = [];
+    const setItem = vi.fn();
+    const toggle = vi.fn();
+    let failed = false;
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.stubGlobal("window", {
+      localStorage: createStorage({
+        getItem: (key: string) => {
+          if (key !== "t3code:theme") return null;
+          if (failed) return "dark";
+          failed = true;
+          throw new Error("transient");
+        },
+        setItem,
+      }),
+      matchMedia: () => ({ matches: false }),
+    });
+    vi.stubGlobal("document", { documentElement: { classList: { toggle } } });
+    vi.stubGlobal("requestAnimationFrame", (frame: FrameRequestCallback) => frames.push(frame));
+
+    const { getThemeSnapshot } = await import("./useTheme");
+    expect(getThemeSnapshot().resolvedTheme).toBe("light");
+    expect(frames).toHaveLength(1);
+    frames[0]?.(0);
+    expect(getThemeSnapshot().resolvedTheme).toBe("dark");
+    expect(toggle).toHaveBeenLastCalledWith("dark", true);
+    expect(setItem).not.toHaveBeenCalled();
   });
 
   it("preserves desktop sync causes and retries after a failed cosmetic sync", async () => {

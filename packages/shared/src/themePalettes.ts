@@ -132,6 +132,8 @@ export type ThemeDefinition = Readonly<{
   sidebarArtwork?: boolean;
   /** Generated from the guided editor's canvas and accent roles. */
   managed?: boolean;
+  /** Custom styles for web and desktop. */
+  css?: string;
 }>;
 
 /**

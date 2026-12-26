@@ -18,8 +18,9 @@ Appearance; the code font and all font sizes still follow your settings, and you
 returns when you switch to another theme. Cyber has only a dark appearance and Simple only a light one; choosing either from the command palette also switches to that appearance.
 The typefaces ship with the app, so they also work offline. Mobile does not have these themes yet.
 
-On mobile, open **Settings → Appearance**. Mobile has its own themes and text,
-code, and terminal preferences. It does not follow environment themes or defaults.
+On mobile, open **Settings → Appearance**. Under **Published colors**, tap an environment
+palette to use its colors for that appearance. Tap it again to return to the mobile theme.
+Mobile keeps its own preferences and ignores desktop CSS, wallpapers and environment defaults.
 
 On Android 12 or newer, choose the **Material You** theme in Appearance to use colors from
 your wallpaper. Selecting another theme replaces those colors. Like other themes, Material You
@@ -38,6 +39,10 @@ applies to the web and desktop clients.
 
 ## Motion
 
+On web and desktop, turn on **Settings → Appearance → Stop motion** to disable theme animations,
+transitions and interface motion. The system's reduced motion preference also stops them, even
+when this switch is off. With motion enabled, theme animations play once for up to two seconds.
+
 The main sidebar, right panel, and terminal drawer open and close immediately by default. Move the
 **Panel animations** slider above 0 ms to add motion, up to 400 ms, unless reduced motion is enabled
 in your operating system. Moving between threads always snaps to the selected thread's panel state
@@ -48,6 +53,22 @@ without replaying its transitions.
 On web and desktop, choose **Create theme** to adjust a palette, or import a T3 Code or VS Code
 theme. The theme editor's color picker lets you select an area of the app to find the color to
 change. Export your theme as JSON to share it.
+
+Use the CSS editor to decorate a theme. Imports accept files up to 1 MiB and the optional
+`css` field holds up to 100,000 characters. External files, including CSS imports, remote
+fonts and URLs hidden in variables, are blocked. Inspect unfamiliar themes before applying
+them. CSS can change or hide controls. Older versions can read the colors but may discard
+the decoration if you save the theme again.
+
+### Restore Basic
+
+If a theme hides the interface, focus the web or desktop window and press
+**Cmd+Option+Shift+0** on macOS or **Ctrl+Alt+Shift+0** on Windows or Linux.
+Use the number row. This shortcut works while typing and requires no visible controls.
+You can also choose **Restore Basic theme** in the command palette or in
+**Settings → Appearance**. Recovery closes the editor, discards its unsaved draft and resets
+both appearance selections. Saved themes remain available. If storage is unavailable, the
+reset lasts for the current window.
 
 ## Environment themes
 
@@ -97,6 +118,20 @@ For an integration that generates a palette, this shorter format also works:
 Set `appearance` to `light` or `dark` and supply hex colors for `canvas` and `accent`. T3 Code
 generates the rest. The optional `colors` overrides use the names in the theme editor's advanced
 view.
+
+For a wallpaper, put a static PNG, JPEG or WebP of up to 16 MiB beside the theme JSON,
+using the same filename stem, such as `nightfall.webp`. Reference it in the theme's CSS.
+
+```css
+[data-workspace-area="conversation"] {
+  background: var(--theme-background-image) center / cover no-repeat;
+}
+```
+
+The image stays on the publishing server. A local duplicate or exported JSON does not include
+the wallpaper. The server accepts up to 32 theme files, 616,384 bytes per JSON file and 2 MiB
+of JSON in total. Agents can inspect the theme guide with `t3_theme_read` and publish a theme
+with `t3_theme_set`.
 
 Write updates to a temporary file and rename it into place so clients never read a partial theme.
 Invalid files are not published.

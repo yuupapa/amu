@@ -461,8 +461,10 @@ describe("theme files", () => {
       variants: {
         dark: { canvas: "#101827", text: "#eef5ff" },
       },
+      css: "[data-chat-header] { border-bottom: 1px solid red; }",
     });
 
+    expect(JSON.parse(serializeThemeFile(theme)).css).toBe(theme.css);
     expect(getThemeModes(theme)).toEqual(["light", "dark"]);
     expect(getThemeColorsForMode(theme, "dark")).toMatchObject({
       canvas: canonical("#101827"),
@@ -1236,6 +1238,63 @@ describe("stored theme preferences", () => {
     }
     expect(isKnownThemePreference(`${GROVE_THEME.id}:dark`)).toBe(false);
     expect(isKnownThemePreference("missing-theme")).toBe(false);
+  });
+
+  it("retains v1 data when a saved decoration is unsafe and rejects it on import or install", () => {
+    const legacy = {
+      id: "legacy",
+      label: "Legacy",
+      appearance: "light",
+      colors: { canvas: "#abcdef" },
+    } as const;
+    const css = "body { background: var(--texture, url(https://example.com/image)) }";
+    const setItem = vi.fn();
+    const saved = JSON.stringify([legacy, { ...legacy, id: "unsafe", css }]);
+    vi.stubGlobal("window", {
+      localStorage: {
+        getItem: (key: string) => (key === CUSTOM_THEMES_STORAGE_KEY ? saved : null),
+        setItem,
+      },
+    });
+    invalidateCustomThemes();
+    try {
+      const [clean, unsafe] = getCustomThemes();
+      expect(unsafe?.colors).toEqual(clean?.colors);
+      expect(unsafe?.css).toBeUndefined();
+      expect(() => parseThemeFile({ ...legacy, name: "Legacy", version: 1, css })).toThrow(
+        /external/,
+      );
+      expect(() => installCustomTheme({ ...clean!, id: "another", css })).toThrow(/external/);
+      expect(() => updateCustomTheme({ ...clean!, css })).toThrow(/external/);
+      expect(setItem).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+      invalidateCustomThemes();
+    }
+  });
+
+  it("exports and restores 100,000 CSS characters without changing the v1 color fields", () => {
+    const file = { name: "Limit", version: 1, appearance: "light", colors: { text: "#333333" } };
+    const css = "/*" + "あ".repeat(99_996) + "*/";
+    const legacy = JSON.parse(serializeThemeFile(parseThemeFile(file)));
+    const decorated = JSON.parse(serializeThemeFile(parseThemeFile({ ...file, css })));
+    expect(decorated).toEqual({ ...legacy, css });
+    expect(parseThemeFile(decorated).css).toBe(css);
+    expect(() => parseThemeFile({ ...file, css: css + " " })).toThrow(/100000/);
+  });
+
+  it("preserves the seeded palette in an imported environment theme with role overrides", () => {
+    const file = {
+      name: "Night",
+      version: 1,
+      appearance: "dark",
+      colors: { text: "#ffffff" },
+      canvas: "#112233",
+      accent: "#ffbb88",
+    };
+    const theme = parseThemeFile(file);
+    const generated = createVividThemeColors("dark", file.canvas, file.accent);
+    expect(theme.colors).toEqual({ ...generated, text: canonical("#ffffff") });
   });
 
   it("decodes stored colors in memory without writing during reads", () => {

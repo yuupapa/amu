@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { environmentThemeDefinition, publishedThemeDefinitions } from "./useEnvironmentTheme";
 import {
-  getDefaultThemeColors,
+  getStandardThemeColors,
   getThemeDefinition,
   installCustomTheme,
   invalidateCustomThemes,
@@ -78,7 +78,7 @@ describe("environment themes", () => {
       variants: { light: { canvas: "#eff1f5" } },
     });
 
-    const lightDefaults = getDefaultThemeColors("light");
+    const lightDefaults = getStandardThemeColors("light");
     expect(theme.variants?.light?.text).toBe(lightDefaults.text);
     expect(theme.variants?.light?.canvas).not.toBe(theme.colors.canvas);
   });
@@ -95,6 +95,25 @@ describe("environment themes", () => {
     ]);
 
     expect(definitions.map((definition) => definition.id)).toEqual(["nightfall"]);
+  });
+
+  it("uses this build's standard colors for missing published roles and keeps only local CSS", () => {
+    const theme = {
+      id: "partial",
+      name: "Partial",
+      appearance: "dark",
+      colors: { text: "#fefefe" },
+    } as const;
+    const local = environmentThemeDefinition({ ...theme, css: "body { color: red }" });
+    expect(local.colors.canvas).toEqual(getStandardThemeColors("dark").canvas);
+    expect(local.colors.toolbar).toEqual(getStandardThemeColors("dark").toolbar);
+    expect(local.css).toBe("body { color: red }");
+    const unsafe = environmentThemeDefinition({
+      ...theme,
+      css: "body { background: var(--a, url(https://example.com)) }",
+    });
+    expect(unsafe.css).toBeUndefined();
+    expect(unsafe.colors).toEqual(local.colors);
   });
 
   it("drops published palettes with no usable colors", () => {
