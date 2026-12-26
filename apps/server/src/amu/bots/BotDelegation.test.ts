@@ -7,6 +7,39 @@ import * as Sqlite from "../../persistence/Sqlite.ts";
 import * as Delegation from "./BotDelegation.ts";
 
 it.effect(
+  "follows completed and cyclic child links across restarts without blocking unrelated tasks",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const link = (parent: string, child: string, bot: string | null = null) =>
+        sql`INSERT INTO orchestration_v2_projection_subagents
+        (subagent_id,thread_id,parent_node_id,provider,driver,provider_instance_id,child_thread_id,origin,status,updated_at,payload_json)
+        VALUES (${parent + ":" + child},${parent},'root','codex','codex','codex',${child},'app_owned','completed','2026-12-26',json_object('botProjectId',${bot}))`;
+      yield* link("home", "research", "bot");
+      yield* link("research", "first");
+      yield* link("first", "second");
+      yield* link("second", "third");
+      yield* link("third", "second");
+      yield* link("ordinary", "unrelated");
+      const ask = (caller: string) =>
+        Effect.gen(function* () {
+          const gate = yield* Delegation.BotDelegation;
+          return yield* gate.start(
+            {
+              caller: ThreadId.make(caller),
+              commandId: CommandId.make(caller),
+              botId: ProjectId.make("other"),
+              prompt: "調査",
+            },
+            () => Effect.void,
+          );
+        }).pipe(Effect.provide(Layer.fresh(Delegation.layer)));
+      assert.equal((yield* Effect.flip(ask("third"))).code, "capability_denied");
+      yield* ask("unrelated");
+    }).pipe(Effect.provide(Sqlite.layerMemory)),
+);
+
+it.effect(
   "counts committed Bot requests across callers and restarts, refuses recursion, frees a failed slot and replays before counting",
   () =>
     Effect.gen(function* () {

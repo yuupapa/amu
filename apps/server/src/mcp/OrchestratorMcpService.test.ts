@@ -1020,9 +1020,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           assert.deepEqual(child.thread.modelSelection, destination.modelSelection);
           assert.equal(child.thread.runtimeMode, "approval-required");
           assert.lengthOf(child.runs, 1);
-          assert.include(child.messages[0]?.text ?? "", "SOUL.md");
-          assert.include(child.messages[0]?.text ?? "", "MEMORY.md");
-          assert.include(child.messages[0]?.text ?? "", input.task);
+          assert.equal(child.messages[0]?.text, input.task);
           assert.lengthOf((yield* manager.getThreadProjection(parentThreadId)).subagents, 1);
           assert.equal((yield* service.taskStatus(scope, first.taskId)).status, "running");
           assert.deepEqual((yield* service.botList(scope)).bots, [{ ...summary, busy: true }]);
@@ -1083,6 +1081,119 @@ describe("OrchestratorMcpService provider resolution", () => {
           const result = yield* service.taskStatus(scope, taskId);
           assert.equal(result.status, status);
           assert.equal(result.latestTerminalStatus, status === "waiting" ? null : status);
+        }).pipe(Effect.provide(layerFor(destination))),
+    );
+
+    const asResearch = (threadId: ThreadId): McpInvocationScope => ({
+      ...scope,
+      requestNamespace: "research-" + threadId,
+      thread: {
+        threadId,
+        providerInstanceId: destination.modelSelection.instanceId,
+        providerSessionId: "session-" + threadId,
+      },
+    });
+
+    it.effect("recognizes the sender of an older MCP launch without a subagent link", () =>
+      Effect.gen(function* () {
+        const { service, manager } = yield* startParent("approval-required");
+        const first = yield* service.botAsk(scope, input);
+        const threadId = ThreadId.make("older-launch");
+        yield* manager.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("create-older-launch"),
+          threadId,
+          projectId: destination.id,
+          title: "引き継ぎ",
+          modelSelection: destination.modelSelection,
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          createdBy: "agent",
+          creationSource: "mcp",
+        });
+        yield* manager.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("send-older-launch"),
+          threadId,
+          senderThreadId: first.childThreadId,
+          messageId: MessageId.make("older-launch"),
+          text: "再依頼",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "agent",
+          creationSource: "mcp",
+        });
+        const error = yield* Effect.flip(
+          service.botAsk(asResearch(threadId), {
+            ...input,
+            clientRequestId: "old-indirect",
+            botId: projectId,
+          }),
+        );
+        assert.equal(error.code, "capability_denied");
+      }).pipe(Effect.provide(layerFor(destination, { ...destination, id: projectId }))),
+    );
+
+    it.effect("rejects a Bot handoff through ordinary delegates at any depth", () =>
+      Effect.gen(function* () {
+        const { service, manager } = yield* startParent("approval-required");
+        const first = yield* service.botAsk(scope, input);
+        const helper = yield* service.delegateTask(asResearch(first.childThreadId), {
+          task: "確認",
+          clientRequestId: "helper",
+        });
+        const next = yield* service.delegateTask(asResearch(helper.childThreadId), {
+          task: "整理",
+          clientRequestId: "further-helper",
+        });
+        const error = yield* Effect.flip(
+          service.botAsk(asResearch(next.childThreadId), {
+            ...input,
+            clientRequestId: "indirect",
+            botId: projectId,
+          }),
+        );
+        assert.equal(error.code, "capability_denied");
+        assert.isEmpty((yield* manager.getThreadProjection(next.childThreadId)).subagents);
+      }).pipe(Effect.provide(layerFor(destination, { ...destination, id: projectId }))),
+    );
+
+    it.effect(
+      "does not let a Bot helper move the job into independent chats or scheduled runs",
+      () =>
+        Effect.gen(function* () {
+          const { service } = yield* startParent("approval-required");
+          const first = yield* service.botAsk(scope, input);
+          const helper = yield* service.delegateTask(asResearch(first.childThreadId), {
+            task: "確認",
+            clientRequestId: "helper",
+          });
+          const caller = asResearch(helper.childThreadId);
+          const created = yield* Effect.flip(
+            service.createThreads(caller, {
+              threads: [{ prompt: "引き継ぎ" }],
+              clientRequestId: "escape",
+            }),
+          );
+          assert.equal(created.code, "capability_denied");
+          const sent = yield* Effect.flip(
+            service.sendToThread(caller, {
+              threadId: parentThreadId,
+              message: "再依頼してください",
+              clientRequestId: "send",
+            }),
+          );
+          assert.equal(sent.code, "capability_denied");
+          const scheduled = yield* Effect.flip(
+            service.scheduleTask(caller, {
+              prompt: "再依頼",
+              schedule: { type: "interval", everyMs: 60_000 },
+              bindToCurrentThread: false,
+            }),
+          );
+          assert.equal(scheduled.code, "capability_denied");
         }).pipe(Effect.provide(layerFor(destination))),
     );
 

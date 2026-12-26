@@ -59,6 +59,7 @@ const launch = (
 ) =>
   Effect.gen(function* () {
     const context = yield* readCaller();
+    yield* McpToolAccess.assertIndependent;
     const { caller } = context;
     const commandId = yield* newCommandId();
     const threadId = ThreadId.make(commandId);

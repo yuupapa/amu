@@ -1,6 +1,7 @@
 import { expect, it } from "@effect/vitest";
 import {
   EnvironmentId,
+  OrchestratorMcpFailure,
   ProjectId,
   ProviderInstanceId,
   ThreadId,
@@ -16,6 +17,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
+import * as BotDelegation from "../../../amu/bots/BotDelegation.ts";
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ServerConfig from "../../../config.ts";
@@ -28,7 +30,7 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as ProjectHandlers from "./handlers.ts";
 import { ProjectToolkit } from "./tools.ts";
 
-it.effect("attributes a launched thread's first message to the calling thread", () =>
+it.effect.each([false, true])("checks launch origins (Bot job: %s)", (delegated) =>
   Effect.gen(function* () {
     const sourceThreadId = ThreadId.make("source-thread");
     const projectId = ProjectId.make("project");
@@ -46,8 +48,20 @@ it.effect("attributes a launched thread's first message to the calling thread", 
       deletedAt: null,
     } as OrchestrationV2ThreadShell;
     let launchedSender: ThreadId | undefined;
+    let launches = 0;
     const layerDependencies = Layer.mergeAll(
       NodeCrypto.layer,
+      Layer.mock(BotDelegation.BotDelegation)({
+        assertIndependent: (threadId) =>
+          delegated && threadId === sourceThreadId
+            ? Effect.fail(
+                new OrchestratorMcpFailure({
+                  code: "capability_denied",
+                  message: "再依頼できません。",
+                }),
+              )
+            : Effect.void,
+      }),
       Layer.succeed(McpInvocationContext.McpInvocationContext, {
         environmentId: EnvironmentId.make("environment"),
         requestNamespace: "session",
@@ -65,6 +79,7 @@ it.effect("attributes a launched thread's first message to the calling thread", 
       }),
       Layer.mock(ThreadLaunch.ThreadLaunchService)({
         launch: (input) => {
+          launches++;
           expect(input.runtimeMode).toBe("approval-required");
           launchedSender = input.initialMessage?.senderThreadId;
           return Effect.succeed({
@@ -95,12 +110,21 @@ it.effect("attributes a launched thread's first message to the calling thread", 
     const result = yield* toolkit
       .handle("t3_thread_launch", { title: "Audit", message: "Review the change" })
       .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(layerDependencies));
-    expect(result.at(-1)?.result).toMatchObject({ projectId, modelSelection });
-    expect(launchedSender).toBe(sourceThreadId);
+    if (!delegated) {
+      expect(result.at(-1)?.result).toMatchObject({ projectId, modelSelection });
+      expect(launchedSender).toBe(sourceThreadId);
+    }
     const empty = yield* toolkit
       .handle("amu_new_chat", { title: "Empty" })
       .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(layerDependencies));
-    expect(empty.at(-1)?.result).toMatchObject({ projectId, modelSelection, runId: null });
+    if (delegated) {
+      expect(launches).toBe(0);
+      for (const call of [result, empty]) {
+        expect(call.at(-1)?.result).toMatchObject({ code: "capability_denied" });
+      }
+    } else {
+      expect(empty.at(-1)?.result).toMatchObject({ projectId, modelSelection, runId: null });
+    }
     expect(launchedSender).toBeUndefined();
   }),
 );

@@ -22,6 +22,7 @@ interface Request {
 export class BotDelegation extends Context.Service<
   BotDelegation,
   {
+    readonly assertIndependent: (caller: ThreadId) => Effect.Effect<void, OrchestratorMcpFailure>;
     readonly start: (
       request: Request,
       dispatch: (id: NodeId) => Effect.Effect<void, OrchestratorMcpFailure>,
@@ -36,6 +37,42 @@ const readFailed = () =>
   });
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  const assertIndependent = Effect.fn("BotDelegation.assertIndependent")(function* (
+    caller: ThreadId,
+  ) {
+    // A fork has lineage but no task. Earlier top-level MCP launches recorded
+    // the caller on their first message only. UNION also stops cycles.
+    const nested = yield* sql`
+      WITH RECURSIVE ancestors(id) AS (
+        VALUES (${caller})
+        UNION
+        SELECT task.thread_id FROM ancestors
+        JOIN orchestration_v2_projection_subagents task ON task.child_thread_id = ancestors.id
+        UNION
+        SELECT json_extract(thread.payload_json, '$.lineage.parentThreadId') FROM ancestors
+        JOIN orchestration_v2_projection_threads thread ON thread.thread_id = ancestors.id
+        UNION
+        SELECT (
+          SELECT json_extract(message.payload_json, '$.senderThreadId')
+          FROM orchestration_v2_projection_messages message
+          WHERE message.thread_id = thread.thread_id AND message.role = 'user'
+          ORDER BY message.created_at, message.message_id LIMIT 1
+        ) FROM ancestors
+        JOIN orchestration_v2_projection_threads thread ON thread.thread_id = ancestors.id
+        WHERE json_extract(thread.payload_json, '$.creationSource') = 'mcp'
+          AND json_extract(thread.payload_json, '$.lineage.parentThreadId') IS NULL
+      )
+      SELECT 1 FROM ancestors
+      JOIN orchestration_v2_projection_subagents task ON task.child_thread_id = ancestors.id
+      WHERE json_extract(task.payload_json, '$.botProjectId') IS NOT NULL LIMIT 1
+    `.pipe(Effect.mapError(readFailed));
+    if (nested.length)
+      return yield* new OrchestratorMcpFailure({
+        code: "capability_denied",
+        message:
+          "Bot が引き受けた仕事から、別の Bot への再依頼や独立したチャットの開始はできません。",
+      });
+  });
   // Parent locks are per thread. Serialize only admission through the existing
   // command commit, never the child run. The projection survives reconnects.
   const gate = yield* Semaphore.make(1);
@@ -43,6 +80,7 @@ const make = Effect.gen(function* () {
     input,
     dispatch,
   ) {
+    yield* assertIndependent(input.caller);
     const taskId = derive.delegatedTaskNode({ commandId: input.commandId });
     const [prior] = yield* sql<{ thread_id: string; bot: string; prompt: string }>`
      SELECT thread_id, json_extract(payload_json,'$.botProjectId') AS bot, json_extract(payload_json,'$.prompt') AS prompt
@@ -61,15 +99,6 @@ const make = Effect.gen(function* () {
       }
       return taskId;
     }
-    const nested = yield* sql`SELECT 1 FROM orchestration_v2_projection_subagents
-     WHERE child_thread_id=${input.caller} AND json_extract(payload_json,'$.botProjectId') IS NOT NULL LIMIT 1`.pipe(
-      Effect.mapError(readFailed),
-    );
-    if (nested.length)
-      return yield* new OrchestratorMcpFailure({
-        code: "capability_denied",
-        message: "別の Bot から引き受けた仕事を再依頼することはできません。",
-      });
     const live = yield* sql`SELECT 1 FROM orchestration_v2_projection_subagents
      WHERE origin='app_owned' AND status IN ('pending','running','waiting')
      AND json_extract(payload_json,'$.botProjectId') IS NOT NULL LIMIT 2`.pipe(
@@ -83,6 +112,6 @@ const make = Effect.gen(function* () {
     yield* dispatch(taskId);
     return taskId;
   }, gate.withPermits(1));
-  return BotDelegation.of({ start });
+  return BotDelegation.of({ start, assertIndependent });
 });
 export const layer = Layer.effect(BotDelegation, make);

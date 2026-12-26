@@ -1016,6 +1016,11 @@ const make = Effect.gen(function* () {
   const secretRequests = yield* SecretRequests.SecretRequests;
   const bots = yield* Effect.serviceOption(Bots.BotService);
   const botDelegation = yield* Effect.serviceOption(BotDelegation.BotDelegation);
+  // An untracked launch or a message to another chat would lose the Bot ancestry.
+  const assertIndependent = (scope: McpInvocationScope) =>
+    scope.thread && Option.isSome(botDelegation)
+      ? botDelegation.value.assertIndependent(scope.thread.threadId)
+      : Effect.void;
   const workerWorkspaces = yield* Effect.serviceOption(WorkerWorkspace.WorkerWorkspaceProvisioner);
   const mailboxStore = yield* Effect.serviceOption(MailboxStore.MailboxStore);
   const routing = yield* Effect.serviceOption(RoutingService.RoutingService);
@@ -1897,6 +1902,7 @@ const make = Effect.gen(function* () {
     scheduleTask: (scope, input) =>
       Effect.gen(function* () {
         const { parent, limits } = yield* loadCaller(scope);
+        yield* assertIndependent(scope);
         const projectId = yield* resolveProjectTarget(parent, input.projectId);
         yield* assertLiveCallerForOtherProject(scope, parent, projectId);
         const project = yield* requireProject(projectId);
@@ -1975,6 +1981,7 @@ const make = Effect.gen(function* () {
     updateScheduledTask: (scope, input) =>
       Effect.gen(function* () {
         const { parent, limits } = yield* loadCaller(scope);
+        yield* assertIndependent(scope);
         const existing = yield* loadScheduledTask(input.scheduledTaskId, limits);
         yield* assertLiveCallerForOtherProject(scope, parent, existing.projectId);
         if (
@@ -2286,8 +2293,7 @@ const make = Effect.gen(function* () {
         const commandId = CommandId.make(
           `command:mcp:bot-ask:${stablePart(scope.thread.threadId)}:${stablePart(input.clientRequestId)}`,
         );
-        const prompt =
-          "開始時に SOUL.md と MEMORY.md を読み、役割と記憶を確認してください。\n\n" + input.task;
+        const prompt = input.task;
         const taskId = yield* botDelegation.value.start(
           { commandId, caller: scope.thread.threadId, botId: input.botId, prompt },
           () =>
@@ -3061,6 +3067,7 @@ const make = Effect.gen(function* () {
     createThreads: (callerScope, input) =>
       Effect.gen(function* () {
         const { scope, parent } = yield* loadThreadCaller(callerScope, "create_threads");
+        yield* assertIndependent(scope);
         const parentRun = ThreadManagementService.latestActiveRun(parent);
         if (
           parentRun === undefined ||
@@ -3349,6 +3356,7 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const { parent, limits, target } = yield* loadScopedThread(scope, input.threadId);
         yield* assertLiveCallerForOtherThread(scope, parent, target);
+        if (input.threadId !== scope.thread?.threadId) yield* assertIndependent(scope);
         yield* resolveRuntimeMode(limits.runtimeMode, target.thread.runtimeMode);
         yield* resolveInteractionMode(limits.interactionMode, target.thread.interactionMode);
 

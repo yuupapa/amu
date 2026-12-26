@@ -5,6 +5,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Struct from "effect/Struct";
 import type * as Layer from "effect/Layer";
@@ -16,6 +17,7 @@ import {
   type DispatchModeRefusal,
 } from "../orchestration-v2/DispatchModeLimit.ts";
 import { isLookAroundThread } from "../amu/bots/lookAround.ts";
+import { BotDelegation } from "../amu/bots/BotDelegation.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import { resolveInteractionMode, resolveRuntimeMode } from "./OrchestratorMcpService.ts";
 import {
@@ -165,6 +167,14 @@ const orchestratingCaller = refuseReadOnlyClient.pipe(
 const requireThreadCaller = McpInvocationContext.McpInvocationContext.pipe(
   Effect.flatMap((scope) => McpInvocationContext.requireThreadScope(scope, "This tool")),
 );
+
+/** A new top-level chat, manual run or forwarded prompt has no parent task. */
+export const assertIndependent = Effect.gen(function* () {
+  const { thread } = yield* McpInvocationContext.McpInvocationContext;
+  if (!thread) return;
+  const delegation = yield* Effect.serviceOption(BotDelegation);
+  if (Option.isSome(delegation)) yield* delegation.value.assertIndependent(thread.threadId);
+});
 
 /** Changes nothing, so every caller may call it. */
 export const reads = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>) =>
