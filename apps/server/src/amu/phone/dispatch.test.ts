@@ -45,7 +45,8 @@ it.effect("accepts one of two concurrent answers and rejects another tap", () =>
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const sql = yield* SqlClient.SqlClient;
     const threadId = ThreadId.make("thread:control-dispatch");
-    const now = DateTime.makeUnsafe(-1000);
+    // The test clock gives both answers the same timestamp as the original reply.
+    const now = DateTime.makeUnsafe(0);
     yield* orchestrator.dispatch({
       type: "thread.create",
       commandId: CommandId.make("create-control"),

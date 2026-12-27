@@ -6088,7 +6088,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           message_id: string;
           role: string;
           streaming: number;
-        }>`SELECT message_id,role,streaming FROM orchestration_v2_projection_messages WHERE thread_id=${threadId} ORDER BY created_at DESC,message_id DESC LIMIT 1`.pipe(
+        }>`SELECT message_id,role,streaming FROM orchestration_v2_projection_messages WHERE thread_id=${threadId} ORDER BY created_at DESC,rowid DESC LIMIT 1`.pipe(
           Effect.map(([row]) =>
             row?.role === "assistant" && !row.streaming ? row.message_id : null,
           ),

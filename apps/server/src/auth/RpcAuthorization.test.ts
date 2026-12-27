@@ -1,4 +1,7 @@
 import {
+  CommandId,
+  RuntimeRequestId,
+  ORCHESTRATION_V2_WS_METHODS,
   AuthEnvironmentMaintainScope,
   AuthDiagnosticsReadScope,
   AuthFilesystemReadScope,
@@ -270,6 +273,34 @@ it("requires operate permission for tool updates even alongside a read-only chec
 });
 
 describe("RPC scope middleware", () => {
+  it.effect("rejects phone answers on a read-only connection before dispatch", () =>
+    Effect.gen(function* () {
+      const method = ORCHESTRATION_V2_WS_METHODS.dispatchCommand;
+      const group = WsRpcGroup.omit(
+        ...[...WsRpcGroup.requests.keys()].filter(
+          (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, typeof method> => tag !== method,
+        ),
+      );
+      const client = yield* RpcTest.makeClient(group).pipe(
+        Effect.provide(
+          Layer.merge(
+            group.toLayerHandler(method, () => Effect.die("unexpected write")),
+            RpcAuthorization.layer([AuthOrchestrationReadScope]),
+          ),
+        ),
+      );
+      expect(
+        yield* client[method]({
+          type: "runtime-request.respond",
+          commandId: CommandId.make("test"),
+          threadId: ThreadId.make("t"),
+          requestId: RuntimeRequestId.make("q"),
+          decision: "accept",
+        }).pipe(Effect.flip),
+      ).toMatchObject({ requiredPermission: AuthOrchestrationOperateScope });
+    }).pipe(Effect.scoped),
+  );
+
   it.effect.each([
     { granted: AuthOrchestrationReadScope, missing: AuthFilesystemReadScope },
     { granted: AuthFilesystemReadScope, missing: AuthOrchestrationReadScope },

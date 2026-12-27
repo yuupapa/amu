@@ -6,7 +6,7 @@ import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { presentRequest, safeText } from "./cards.ts";
 
-const decodeItem = Schema.decodeEffect(Schema.UnknownFromJsonString);
+const decodeItem = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
 export const makePhone = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const inbox = Effect.fn("Phone.inbox")(
@@ -33,7 +33,7 @@ export const makePhone = Effect.gen(function* () {
           }
           const [item] = yield* sql<{
             payload_json: string;
-          }>`SELECT payload_json FROM (SELECT type,payload_json FROM orchestration_v2_projection_turn_items WHERE node_id=${request.node_id} AND thread_id=${threadId} ORDER BY ordinal DESC,turn_item_id DESC LIMIT 256) WHERE type IN ('approval_request','user_input_request') AND json_extract(payload_json,'$.requestId')=${requestId} LIMIT 1`;
+          }>`SELECT payload_json FROM (SELECT type,payload_json FROM orchestration_v2_projection_turn_items INDEXED BY orchestration_v2_projection_turn_items_node_ordinal_idx WHERE node_id=${request.node_id} AND thread_id=${threadId} ORDER BY ordinal DESC,turn_item_id DESC LIMIT 256) WHERE type IN ('approval_request','user_input_request') AND json_extract(payload_json,'$.requestId')=${requestId} LIMIT 1`;
           cards.push({
             threadId,
             at: request.created_at,
@@ -47,7 +47,7 @@ export const makePhone = Effect.gen(function* () {
             role: string;
             streaming: number;
             text: string;
-          }>`SELECT message_id,created_at,role,streaming,json_extract(payload_json,'$.text') AS text FROM orchestration_v2_projection_messages WHERE thread_id=${threadId} AND created_at>=${since} ORDER BY created_at DESC,message_id DESC LIMIT 1`;
+          }>`SELECT message_id,created_at,role,streaming,json_extract(payload_json,'$.text') AS text FROM orchestration_v2_projection_messages WHERE thread_id=${threadId} AND created_at>=${since} ORDER BY created_at DESC,rowid DESC LIMIT 1`;
           if (
             row?.role === "assistant" &&
             !row.streaming &&
