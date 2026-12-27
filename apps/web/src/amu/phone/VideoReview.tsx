@@ -1,5 +1,6 @@
+import { randomUUID } from "../../lib/utils";
 import type { PhoneVideo, ThreadId } from "@t3tools/contracts";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { singleFlight } from "./inbox";
 import { commentText, okText, timeLabel, type Note } from "./video";
 import styles from "./phone.module.css";
@@ -17,7 +18,7 @@ type ReviewProps = Delivery & {
   sourceFailed: boolean;
   refresh: () => Promise<string | null>;
 };
-type Draft = { notes: Note[]; sent: string[] };
+type Draft = { notes: (Note & { id: string })[]; sent: { id: string; text: string }[] };
 function saved(key: string): Draft {
   try {
     const data = JSON.parse(localStorage.getItem(key) ?? "null");
@@ -50,9 +51,8 @@ export function VideoReview({
   const resume = useRef({ time: 0, play: false });
   const renewing = useRef(false);
   const retried = useRef(false);
-  useEffect(() => {
-    if (!source && url) setSource({ url, expires: expiresAt });
-  }, [url, expiresAt, source]);
+  // Keep the current resource stable as the asset cache renews in the background.
+  if (!source && url) setSource({ url, expires: expiresAt });
   async function renew(play: boolean) {
     const video = ref.current;
     if (!video || renewing.current) return;
@@ -89,7 +89,10 @@ export function VideoReview({
       report("");
       try {
         if (await send(clip.threadId, text)) {
-          update({ notes: clear ? [] : draft.notes, sent: [text, ...draft.sent] });
+          update({
+            notes: clear ? [] : draft.notes,
+            sent: [{ id: randomUUID(), text }, ...draft.sent],
+          });
           report(queued ? "送信済み。今の作業のあとに届きます" : "送信済み");
         } else report("送れませんでした。接続とチャットを確認してください。");
       } catch {
@@ -175,7 +178,10 @@ export function VideoReview({
               const v = ref.current;
               if (!v) return;
               v.pause();
-              update({ ...draft, notes: [...notes, { at: v.currentTime, text: "" }] });
+              update({
+                ...draft,
+                notes: [...notes, { id: randomUUID(), at: v.currentTime, text: "" }],
+              });
             }}
           >
             この時刻にコメント
@@ -185,7 +191,7 @@ export function VideoReview({
         <p>動画を準備しています…</p>
       )}
       {notes.map((note, i) => (
-        <label key={note.at + "-" + i}>
+        <label key={note.id}>
           {timeLabel(note.at)}
           <textarea
             disabled={sending || !canSend}
@@ -228,8 +234,8 @@ export function VideoReview({
       {sent.length > 0 && (
         <details>
           <summary>送信済み　{sent.length}件</summary>
-          {sent.map((text, i) => (
-            <p key={text + i}>{text}</p>
+          {sent.map(({ text, id }) => (
+            <p key={id}>{text}</p>
           ))}
         </details>
       )}

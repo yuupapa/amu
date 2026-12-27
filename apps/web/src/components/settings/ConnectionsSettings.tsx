@@ -64,6 +64,7 @@ import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { cn } from "../../lib/utils";
 import { isLocalEnvironmentDisabled } from "../../localEnvironment";
 import { formatElapsedDurationLabel, formatExpiresInLabel } from "../../timestampFormat";
+import { phonePairUrl } from "../../amu/phone/pair";
 import { resolveDesktopPairingUrl, resolveHostedPairingUrl } from "./pairingUrls";
 import { forgetScreenForRestart, rememberScreenForRestart } from "../../amu/restartReturn";
 import { PhoneConnectHelp } from "../../amu/phoneConnectHelp";
@@ -721,6 +722,17 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
     defaultEndpointKey,
   );
   const qrPairingUrl = selectedQrOption?.url ?? shareablePairingUrl;
+  const directEndpoint =
+    endpoints.find((e) => e.id === selectedQrOption?.id)?.httpBaseUrl ??
+    endpointUrl ??
+    window.location.origin;
+  const phoneUrl =
+    credential &&
+    URL.canParse(directEndpoint) &&
+    /^https?:\/\//i.test(directEndpoint) &&
+    !isLoopbackHostname(new URL(directEndpoint).hostname)
+      ? phonePairUrl(directEndpoint, credential)
+      : null;
   // With no endpoint list the fallback is never loopback: selectPairingEndpoint
   // skips loopback and the current-origin fallback is guarded by
   // isLoopbackHostname, so only an explicit loopback selection hides the QR.
@@ -945,6 +957,21 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
       {isQrPanelOpen && qrPairingUrl !== null && canRenderQrForSelection ? (
         <div className="mt-2">
           <PhoneConnectHelp pairingUrl={qrPairingUrl} />
+          {phoneUrl && (
+            <details>
+              <summary className="min-h-11 cursor-pointer py-3">スマホ用ページ</summary>
+              <div className="w-fit rounded-xl bg-white p-3">
+                <QRCodeSvg
+                  value={phoneUrl}
+                  size={192}
+                  level="M"
+                  marginSize={2}
+                  title="スマホ用ページを開く"
+                />
+              </div>
+              <p>同じ接続用コードを使います。どちらか一方を読み取ってください。</p>
+            </details>
+          )}
         </div>
       ) : null}
     </div>

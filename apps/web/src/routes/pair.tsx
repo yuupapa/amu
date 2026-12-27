@@ -1,3 +1,4 @@
+import { pairDestination } from "../amu/phone/pair";
 import { createFileRoute, redirect, useRouter } from "@tanstack/react-router";
 
 import {
@@ -7,7 +8,7 @@ import {
 } from "../components/auth/PairingRouteSurface";
 
 export const Route = createFileRoute("/pair")({
-  beforeLoad: async ({ context }) => {
+  beforeLoad: async ({ context, location }) => {
     const { authGateState } = context;
     if (authGateState.status === "hosted-pairing") {
       return {
@@ -16,7 +17,13 @@ export const Route = createFileRoute("/pair")({
     }
 
     if (authGateState.status === "authenticated" || authGateState.status === "hosted-static") {
-      throw redirect({ to: "/", replace: true });
+      throw redirect({
+        to:
+          authGateState.status === "authenticated"
+            ? pairDestination(new URLSearchParams(location.searchStr).get("returnTo"))
+            : "/",
+        replace: true,
+      });
     }
     return {
       authGateState,
@@ -44,7 +51,9 @@ function PairRouteView() {
       onAuthenticated={() => {
         // Recreate the primary connection so its WebSocket and cached scopes
         // use the newly issued cookie after re-pairing.
-        router.history.replace("/");
+        router.history.replace(
+          pairDestination(new URL(window.location.href).searchParams.get("returnTo")),
+        );
         router.history.flush();
         window.location.reload();
       }}

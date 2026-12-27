@@ -34,7 +34,10 @@ function Heading({ chat, at }: { chat: Chat; at: string }) {
     <>
       <div className={styles["ph-meta"]}>
         <span>{chat.project}</span>
-        <time>{stamp(at)}</time>
+        <time>
+          {chat.start === at ? "開始 " : ""}
+          {stamp(at)}
+        </time>
       </div>
       <h2>{chat.title}</h2>
       {chat.parent && <small>親チャット　{chat.parent}</small>}
@@ -168,7 +171,9 @@ export function PhoneView(props: Props) {
               )}
             </h1>
           </div>
-          {tab !== "動画" && <button onClick={refresh}>{connected ? "更新" : "再接続"}</button>}
+          {(tab !== "動画" || !connected) && (
+            <button onClick={refresh}>{connected ? "更新" : "再接続"}</button>
+          )}
         </header>
         {!connected ? (
           <p role="alert">接続が切れました。Wi-Fi や Tailscale を確認してください。</p>
@@ -179,7 +184,7 @@ export function PhoneView(props: Props) {
         ) : null}
         {tab === "返事待ち" && (
           <>
-            {loading && <p>確認中です…</p>}
+            {loading && connected && <p>確認中です…</p>}
             {required}
             {!loading && !error && connected && !required.length && (
               <article>返事待ちはありません。</article>
@@ -197,7 +202,7 @@ export function PhoneView(props: Props) {
             ? work.map((c) => (
                 <article key={c.id}>
                   <Heading chat={c} at={c.start!} />
-                  <p>開始　{stamp(c.start!)}</p>
+
                   {c.tasks.map((t) => (
                     <p key={t}>{t}</p>
                   ))}

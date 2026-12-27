@@ -12,6 +12,8 @@
     <link rel="manifest" href="/manifest.webmanifest" />
     <script>
       (() => {
+        if (location.pathname === "/m")
+          document.querySelector('link[rel="manifest"]').href = "/phone.webmanifest";
         const LIGHT_BACKGROUND = "#ffffff";
         const DARK_BACKGROUND = "#0a0a0a";
         const CUSTOM_THEMES_STORAGE_KEY = "t3code:themes:v1";

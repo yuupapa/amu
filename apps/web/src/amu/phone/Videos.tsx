@@ -54,8 +54,9 @@ export function Videos({
   const [status, show] = useState("動画を探しています…");
   const currentIds = useEffectEvent(() => ids);
   const ready = ids.length > 0;
+  const request = ready ? revision : null;
   useEffect(() => {
-    if (!access || !ready) return;
+    if (!access || request === null) return;
     let cancelled = false;
     const threads = currentIds().map((threadId) => ({ threadId }));
     void (async () => {
@@ -83,7 +84,7 @@ export function Videos({
     return () => {
       cancelled = true;
     };
-  }, [environmentId, access, query, revision, ready]);
+  }, [environmentId, access, query, request]);
   if (!access) return <p>動画を見るにはファイルの読み取り権限が必要です。</p>;
   const list = groups.find((g) => g[0]?.threadId === selected?.threadId);
   const index = list && selected ? list.indexOf(selected) : -1;
@@ -131,7 +132,8 @@ export function Videos({
               <button key={clip.path} onClick={() => select(clip)}>
                 {clip.name}
                 <small>
-                  {group.length}本中{group.length - i}本目　{stamp(clip.at)}　
+                  {group.length}本中{group.length - i}本目　{stamp(clip.at)}
+                  {" · "}
                   {Math.ceil(clip.bytes / 1000000)} MB
                 </small>
               </button>
