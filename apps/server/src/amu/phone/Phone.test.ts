@@ -40,6 +40,30 @@ it.effect(
         },
         { threadId, at, kind: "secret", text: "秘密情報の入力が必要です" },
       ]);
+      const choices = "\nA. はい\nB. いいえ\nC. その他（自由入力）";
+      for (const [text, optional] of [
+        ["指示待ち token: hidden" + choices, false],
+        ["指示待ち" + "長".repeat(16001) + choices, false],
+        ["返信は任意 password=hidden" + choices, true],
+        ["指示待ち token: hidden", null],
+        ["token: hidden" + choices.replace("はい", "指示待ち"), null],
+      ] as const) {
+        yield* sql`INSERT OR REPLACE INTO orchestration_v2_projection_messages(message_id,thread_id,role,streaming,created_at,updated_at,payload_json) VALUES ('redact','redact','assistant',0,${at},${at},${JSON.stringify({ text })})`;
+        const id = ThreadId.make("redact");
+        expect(yield* service.inbox({ threads: [{ threadId: id }] })).toEqual(
+          optional === null
+            ? []
+            : [
+                {
+                  threadId: id,
+                  at,
+                  kind: "chat",
+                  text: "チャットで内容を確認してください",
+                  optional,
+                },
+              ],
+        );
+      }
       const dir = yield* fs.makeTempDirectoryScoped();
       const path = dir + "/試写.mp4";
       yield* fs.writeFileString(path, "test");

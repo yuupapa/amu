@@ -1976,6 +1976,7 @@ const PhoneVideo = Schema.Struct({
 });
 export type PhoneVideo = typeof PhoneVideo.Type;
 const PhoneCard = Schema.Struct({
+  optional: Schema.optional(Schema.Boolean),
   threadId: ThreadId,
   at: Schema.String,
   kind: Schema.Literals(["question", "approval", "secret", "chat", "reply"]),

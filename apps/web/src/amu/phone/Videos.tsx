@@ -35,6 +35,7 @@ function Player({
 }
 export function Videos({
   environmentId,
+  connected,
   ids,
   chats,
   canSend,
@@ -52,13 +53,15 @@ export function Videos({
   const [selected, select] = useState<PhoneVideo | null>(null);
   const [revision, bump] = useState(0);
   const [status, show] = useState("動画を探しています…");
-  const currentIds = useEffectEvent(() => ids);
+  const currentIds = useEffectEvent(() => (selected ? null : ids));
   const ready = ids.length > 0;
-  const request = ready ? revision : null;
+  const request = ready && connected ? revision : null;
   useEffect(() => {
     if (!access || request === null) return;
+    const pendingIds = currentIds();
+    if (!pendingIds) return;
     let cancelled = false;
-    const threads = currentIds().map((threadId) => ({ threadId }));
+    const threads = pendingIds.map((threadId) => ({ threadId }));
     void (async () => {
       show("動画を探しています…");
       const clips: PhoneVideo[] = [];
@@ -85,9 +88,10 @@ export function Videos({
       cancelled = true;
     };
   }, [environmentId, access, query, request]);
-  if (!access) return <p>動画を見るにはファイルの読み取り権限が必要です。</p>;
+  if (!access && (connected || !selected))
+    return <p>動画を見るにはファイルの読み取り権限が必要です。</p>;
   const list = groups.find((g) => g[0]?.threadId === selected?.threadId);
-  const index = list && selected ? list.indexOf(selected) : -1;
+  const index = list && selected ? list.findIndex((clip) => clip.path === selected.path) : -1;
   if (selected && list && index >= 0) {
     const chat = chats.get(selected.threadId);
     return (
@@ -109,6 +113,7 @@ export function Videos({
         <Player
           key={JSON.stringify([selected.threadId, selected.path])}
           environmentId={environmentId}
+          connected={connected}
           clip={selected}
           send={send}
           canSend={canSend}

@@ -1,11 +1,12 @@
 import { randomUUID } from "../../lib/utils";
 import type { PhoneVideo, ThreadId } from "@t3tools/contracts";
-import { useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { singleFlight } from "./inbox";
 import { commentText, okText, timeLabel, type Note } from "./video";
 import styles from "./phone.module.css";
 
 export type Delivery = {
+  connected: boolean;
   canSend: boolean;
   queued: boolean;
   send: (threadId: ThreadId, text: string) => Promise<boolean>;
@@ -29,6 +30,7 @@ function saved(key: string): Draft {
   return { notes: [], sent: [] };
 }
 export function VideoReview({
+  connected,
   clip,
   storageKey,
   url,
@@ -41,37 +43,99 @@ export function VideoReview({
 }: ReviewProps) {
   const ref = useRef<HTMLVideoElement>(null);
   const [draft, setDraft] = useState(() => saved(storageKey));
-  const [failed, fail] = useState(false);
+  const [failure, fail] = useState<"load" | "format" | null>(null);
   const [storageError, setStorageError] = useState(false);
   const [speed, rate] = useState(1);
   const [sending, busy] = useState(false);
   const [status, report] = useState("");
   const [run] = useState(singleFlight);
-  const [source, setSource] = useState<{ url: string; expires: number } | null>(null);
+  const [source, setSource] = useState<{ url: string; expires: number; attempt: number } | null>(
+    null,
+  );
   const resume = useRef({ time: 0, play: false });
   const renewing = useRef(false);
   const retried = useRef(false);
-  // Keep the current resource stable as the asset cache renews in the background.
-  if (!source && url) setSource({ url, expires: expiresAt });
-  async function renew(play: boolean) {
+  const playing = useRef(false);
+  // A background URL refresh must not reset a playing video.
+  if (!source && url) setSource({ url, expires: expiresAt, attempt: 0 });
+  const problem = failure ?? (!source && sourceFailed ? "load" : null);
+  function remember(play: boolean) {
     const video = ref.current;
-    if (!video || renewing.current) return;
-    renewing.current = true;
-    resume.current = { time: video.currentTime, play };
+    if (!video) return;
+    if (video.currentTime > 0 || !resume.current.time)
+      resume.current = { time: video.currentTime, play };
     video.pause();
+  }
+  async function renew() {
+    if (renewing.current) return;
+    renewing.current = true;
+    retried.current = true;
     try {
       const next = await refresh();
       if (!next) {
-        fail(true);
+        fail("load");
         return;
       }
-      setSource({ url: next, expires: Date.now() + 55 * 60000 });
-      if (next === video.src) video.load();
+      const expires = Date.now() + 55 * 60000;
+      setSource((prev) => ({ url: next, expires, attempt: (prev?.attempt ?? 0) + 1 }));
+      fail(null);
     } catch {
-      fail(true);
+      fail("load");
     } finally {
       renewing.current = false;
     }
+  }
+  const disconnect = useEffectEvent(() => {
+    if (problem || !ref.current) return;
+    remember(playing.current || !ref.current.paused);
+    fail("load");
+  });
+  const reconnect = useEffectEvent(() => {
+    if (connected && navigator.onLine && problem === "load") void renew();
+  });
+  const wasConnected = useRef(connected);
+  useEffect(() => {
+    if (!connected) disconnect();
+    else if (!wasConnected.current) reconnect();
+    wasConnected.current = connected;
+    const offline = () => disconnect();
+    const online = () => reconnect();
+    window.addEventListener("offline", offline);
+    window.addEventListener("online", online);
+    return () => {
+      window.removeEventListener("offline", offline);
+      window.removeEventListener("online", online);
+    };
+  }, [connected]);
+  async function mediaError(video: HTMLVideoElement) {
+    const code = video.error?.code;
+    remember(playing.current || !video.paused);
+    if (!connected || !navigator.onLine) {
+      fail("load");
+      return;
+    }
+    if (!retried.current) {
+      await renew();
+      return;
+    }
+    // Browsers also report code 4 for an expired URL or an HTTP error.
+    if (code === 3 || code === 4) {
+      try {
+        const result = await fetch(video.src, {
+          headers: { Range: "bytes=0-0" },
+          signal: AbortSignal.timeout(8000),
+        });
+        void result.body?.cancel();
+        if (video !== ref.current) return;
+        if (result.ok && navigator.onLine) {
+          fail("format");
+          return;
+        }
+      } catch {
+        /* An unreachable resource is retryable. */
+      }
+    }
+    if (video === ref.current) fail("load");
   }
   function update(next: Draft) {
     setDraft(next);
@@ -103,10 +167,17 @@ export function VideoReview({
     });
   }
   const { notes, sent } = draft;
-  const unavailable = failed || sourceFailed;
+  const unavailable = problem !== null;
   return (
     <>
-      {unavailable ? (
+      {problem === "load" ? (
+        <>
+          <p role="alert">動画を読み込めませんでした。</p>
+          <button disabled={!connected} onClick={() => void renew()}>
+            もう一度読み込む
+          </button>
+        </>
+      ) : problem === "format" ? (
         <>
           <p role="alert">この形式の動画は再生できません。</p>
           <button
@@ -119,6 +190,7 @@ export function VideoReview({
       ) : source ? (
         <>
           <video
+            key={source.attempt}
             ref={ref}
             src={source.url}
             controls
@@ -133,18 +205,16 @@ export function VideoReview({
               resume.current = { time: 0, play: false };
             }}
             onPlay={() => {
-              if (Date.now() >= source.expires - 30000) void renew(true);
-            }}
-            onPlaying={() => {
-              retried.current = false;
-            }}
-            onError={() => {
-              if (retried.current) fail(true);
-              else {
-                retried.current = true;
-                void renew(resume.current.play || !ref.current?.paused);
+              playing.current = true;
+              if (Date.now() >= source.expires - 30000) {
+                remember(true);
+                void renew();
               }
             }}
+            onPause={(e) => {
+              if (!e.currentTarget.error) playing.current = false;
+            }}
+            onError={(e) => void mediaError(e.currentTarget)}
           />
           <div className={styles["ph-row"]}>
             <button
@@ -191,9 +261,18 @@ export function VideoReview({
         <p>動画を準備しています…</p>
       )}
       {notes.map((note, i) => (
-        <label key={note.id}>
-          {timeLabel(note.at)}
+        <div key={note.id} className={styles["ph-note"]}>
+          <div className={styles["ph-row"]}>
+            <label htmlFor={note.id}>{timeLabel(note.at)}</label>
+            <button
+              disabled={sending}
+              onClick={() => update({ ...draft, notes: notes.filter((n) => n.id !== note.id) })}
+            >
+              消す
+            </button>
+          </div>
           <textarea
+            id={note.id}
             disabled={sending || !canSend}
             value={note.text}
             onChange={(e) =>
@@ -203,7 +282,7 @@ export function VideoReview({
               })
             }
           />
-        </label>
+        </div>
       ))}
       {storageError && <p role="alert">端末に保存できません。画面を閉じると消えます。</p>}
       <button

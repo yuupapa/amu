@@ -1,9 +1,10 @@
 import { it, expect } from "@effect/vitest";
-import { replyChoices, unseenFailure, singleFlight } from "./inbox";
+import { threadActivity, replyChoices, unseenFailure, singleFlight } from "./inbox";
 it("keeps optional replies out of the required count", () => {
   const choices = "\nA. はい\nB. いいえ\nC. その他（自由入力）";
   expect(replyChoices("指示待ち" + choices)?.optional).toBe(false);
   expect(replyChoices("次の提案（返信は任意）" + choices)?.optional).toBe(true);
+  expect(replyChoices("返信は任意の提案とは別に、指示待ち" + choices)?.optional).toBe(false);
   expect(replyChoices("確認" + choices)).toBeNull();
 });
 it("only lists recent, unopened root failures", () => {
@@ -24,4 +25,10 @@ it("ignores a second tap while submitting", async () => {
     ),
   );
   expect(calls).toBe(1);
+});
+
+it("checks recent background-only chats while keeping both kinds of work visible", () => {
+  expect(threadActivity(null, 1, 0)).toEqual({ working: true, checkReply: true });
+  expect(threadActivity("run", 0, 0)).toEqual({ working: true, checkReply: false });
+  expect(threadActivity(null, 1, 15 * 86400000).checkReply).toBe(false);
 });

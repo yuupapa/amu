@@ -60,6 +60,31 @@ type Props = {
   answer: (card: PhoneCard, value: string) => Promise<boolean>;
   video: ReactNode;
 };
+function QuestionBody({ text }: { text: string }) {
+  const [expanded, toggle] = useState(false);
+  // Render only plain text. Never load embedded files or follow links from the inbox.
+  const body = text
+    .replace(/!?\[([^\]\n]*)\]\((?:[^()\n]|\([^()\n]*\))*\)/g, "$1")
+    .replace(/^#{1,6}\s+/gm, "")
+    .replace(/\*\*|\x60/g, "")
+    .trim();
+  const tail = Array.from(body.split("\n").slice(-5).join("\n")).slice(-120).join("");
+  const long = tail.length < body.length;
+  return (
+    <>
+      <p>{long && !expanded ? "…" + tail : body}</p>
+      {long && (
+        <button
+          className={styles["ph-link"]}
+          aria-expanded={expanded}
+          onClick={() => toggle(!expanded)}
+        >
+          {expanded ? "折りたたむ" : "続きを読む"}
+        </button>
+      )}
+    </>
+  );
+}
 function Card({ card, chat, actions }: { card: PhoneCard; chat: Chat; actions: Props }) {
   const [draft, set] = useState("");
   const [state, status] = useState<"idle" | "busy" | "sent" | "failed">("idle");
@@ -79,7 +104,11 @@ function Card({ card, chat, actions }: { card: PhoneCard; chat: Chat; actions: P
   return (
     <article>
       <Heading chat={chat} at={card.at} />
-      <p>{parsed?.body ?? card.text}</p>
+      {card.kind === "reply" || card.kind === "question" ? (
+        <QuestionBody text={parsed?.body ?? card.text} />
+      ) : (
+        <p>{card.text}</p>
+      )}
       {state === "sent" ? (
         <strong role="status">送信済み</strong>
       ) : (
@@ -144,7 +173,7 @@ export function PhoneView(props: Props) {
     if (!chat) continue;
     const parsed = card.kind === "reply" ? replyChoices(card.text) : null;
     if (card.kind === "reply" && !parsed) continue;
-    (parsed?.optional ? optional : required).push(
+    ((parsed?.optional ?? card.optional) ? optional : required).push(
       <Card
         key={JSON.stringify([chat.id, card.requestId, card.messageId, card.at])}
         chat={chat}

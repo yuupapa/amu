@@ -43,7 +43,7 @@
 }
 .ph h1 span {
   font-size: 15px;
-  color: var(--primary);
+  color: var(--ph-accent, var(--primary));
 }
 .ph h2 {
   font-weight: 650;
@@ -113,7 +113,7 @@
 .ph .ph-link {
   background: none;
   border: 0;
-  color: var(--primary);
+  color: var(--ph-accent, var(--primary));
   font-size: 14px;
   padding-left: 0;
 }
@@ -138,7 +138,7 @@
   color: var(--muted-foreground);
 }
 .ph nav button[aria-current] {
-  color: var(--primary);
+  color: var(--ph-accent, var(--primary));
   background: var(--muted);
   font-weight: 700;
 }
@@ -153,4 +153,15 @@
 .ph video,
 .ph textarea {
   width: 100%;
+}
+
+:global(.dark) .ph {
+  --ph-accent: #90bcff;
+}
+
+.ph-note {
+  margin-top: 12px;
+}
+.ph-note textarea {
+  margin-top: 4px;
 }

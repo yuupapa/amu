@@ -1,10 +1,4 @@
-import { parseReplyChoices } from "../../components/chat/replyChoices";
-export function replyChoices(text: string) {
-  const parsed = parseReplyChoices(text);
-  if (!parsed) return null;
-  const optional = parsed.body.includes("返信は任意");
-  return optional || parsed.body.includes("指示待ち") ? { ...parsed, optional } : null;
-}
+export { replyChoices } from "@t3tools/shared/replyChoices";
 export function unseenFailure(now: number, at: number, visited: number | null, child: boolean) {
   return !child && now - at <= 7 * 86400000 && (visited === null || visited < at);
 }
@@ -19,4 +13,13 @@ export function singleFlight() {
       busy = false;
     }
   };
+}
+
+export function threadActivity(
+  activeRunId: string | null | undefined,
+  backgroundCount: number,
+  age: number,
+) {
+  const working = !!activeRunId || backgroundCount > 0;
+  return { working, checkReply: !activeRunId && age <= 14 * 86400000 };
 }

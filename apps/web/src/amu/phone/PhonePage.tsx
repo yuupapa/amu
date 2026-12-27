@@ -23,7 +23,7 @@ import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useNowMinute } from "../../hooks/useNowMinute";
-import { unseenFailure } from "./inbox";
+import { threadActivity, unseenFailure } from "./inbox";
 import { Videos } from "./Videos";
 import { PhoneView, type Chat, type Tab } from "./PhoneView";
 
@@ -36,9 +36,13 @@ function Connected({ environmentId }: { environmentId: EnvironmentId }) {
   const connected = useConnectedEnvironmentIds().includes(environmentId);
   const canSend = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope) && connected;
   const snapshot = useAtomValue(environmentSnapshotAtom(environmentId));
-  const bots =
-    useEnvironmentQuery(connected ? serverEnvironment.botsLive({ environmentId, input: {} }) : null)
-      .data ?? [];
+  const liveBots = useEnvironmentQuery(
+    connected ? serverEnvironment.botsLive({ environmentId, input: {} }) : null,
+  );
+  const [lastBots, saveBots] = useState<{ updated: number; data: readonly Bot[] } | null>(null);
+  if (liveBots.data && lastBots?.updated !== liveBots.dataUpdatedAt)
+    saveBots({ updated: liveBots.dataUpdatedAt, data: liveBots.data });
+  const bots = liveBots.data ?? lastBots?.data ?? [];
   const navigate = useNavigate();
   const open = (threadId: ThreadId) =>
     void navigate({ to: "/$environmentId/$threadId", params: { environmentId, threadId } });
@@ -71,12 +75,16 @@ function Connected({ environmentId }: { environmentId: EnvironmentId }) {
     const tasks = (t.pendingBackgroundTasks ?? []).map(
       (task) => task.description ?? "バックグラウンド作業",
     );
-    const start =
-      t.activeRunId || tasks.length
-        ? DateTime.formatIso(
-            t.activityRunStartedAt ?? t.latestRunStartedAt ?? t.latestRunRequestedAt ?? t.updatedAt,
-          )
-        : undefined;
+    const { working, checkReply } = threadActivity(
+      t.activeRunId,
+      tasks.length,
+      now - DateTime.toEpochMillis(t.updatedAt),
+    );
+    const start = working
+      ? DateTime.formatIso(
+          t.activityRunStartedAt ?? t.latestRunStartedAt ?? t.latestRunRequestedAt ?? t.updatedAt,
+        )
+      : undefined;
     chats.set(t.id, {
       id: t.id,
       project: names.get(t.projectId) ?? "案件",
@@ -87,7 +95,7 @@ function Connected({ environmentId }: { environmentId: EnvironmentId }) {
     });
     if (excluded) continue;
     const pending = t.pendingRuntimeRequest;
-    if (pending || (!start && DateTime.toEpochMillis(t.updatedAt) >= now - 14 * 86400000)) {
+    if (pending || checkReply) {
       requests.push({ threadId: t.id, ...(pending ? { requestId: pending.id } : {}) });
       changes.push(
         DateTime.formatIso(t.updatedAt),
@@ -213,6 +221,7 @@ function Connected({ environmentId }: { environmentId: EnvironmentId }) {
       answer={respond}
       video={
         <Videos
+          connected={connected}
           environmentId={environmentId}
           ids={threads
             .filter((t) => DateTime.toEpochMillis(t.updatedAt) >= now - 14 * 86400000)

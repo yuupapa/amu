@@ -1,3 +1,4 @@
+import { replyChoices } from "@t3tools/shared/replyChoices";
 import { makeVideos } from "./videos.ts";
 import { MessageId, PhoneError, type PhoneCard, type PhoneThreads } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -49,19 +50,32 @@ export const makePhone = Effect.gen(function* () {
             text: string;
           }>`SELECT message_id,created_at,role,streaming,json_extract(payload_json,'$.text') AS text FROM orchestration_v2_projection_messages WHERE thread_id=${threadId} AND created_at>=${since} ORDER BY created_at DESC,rowid DESC LIMIT 1`;
           if (
-            row?.role === "assistant" &&
-            !row.streaming &&
-            row.text &&
-            /指示待ち|返信は任意/.test(row.text) &&
-            safeText(row.text)
+            row?.role !== "assistant" ||
+            row.streaming ||
+            !row.text ||
+            !/指示待ち|返信は任意/.test(row.text)
           )
-            cards.push({
-              threadId,
-              messageId: MessageId.make(row.message_id),
-              at: row.created_at,
-              kind: "reply",
-              text: row.text,
-            });
+            continue;
+          const parsed = replyChoices(row.text);
+          if (!parsed) continue;
+          const text = safeText(row.text);
+          cards.push(
+            text === null
+              ? {
+                  threadId,
+                  at: row.created_at,
+                  kind: "chat",
+                  optional: parsed.optional,
+                  text: "チャットで内容を確認してください",
+                }
+              : {
+                  threadId,
+                  messageId: MessageId.make(row.message_id),
+                  at: row.created_at,
+                  kind: "reply",
+                  text,
+                },
+          );
         }
       }
       return cards;
