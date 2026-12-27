@@ -1,9 +1,20 @@
 import type { PhoneCard } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
-const itemSchema = Schema.Struct({
+export const itemSchema = Schema.Struct({
   type: Schema.String,
   prompt: Schema.optional(Schema.String),
+  requestKind: Schema.optional(Schema.String),
+  providerTurnId: Schema.optional(Schema.NullOr(Schema.String)),
+  nativeItemRef: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        driver: Schema.String,
+        nativeId: Schema.NullOr(Schema.String),
+        strength: Schema.String,
+      }),
+    ),
+  ),
   questions: Schema.optional(
     Schema.Array(
       Schema.Struct({
@@ -30,11 +41,49 @@ export function safeText(text: string) {
     ? null
     : text;
 }
-export function presentRequest(input: unknown): Omit<PhoneCard, "threadId" | "at"> {
-  const item = Schema.decodeUnknownSync(itemSchema)(input);
+export interface OperationRow {
+  readonly type: string;
+  readonly value: unknown;
+}
+
+export function presentRequest<T extends typeof itemSchema.Type>(
+  item: T,
+  operations: readonly OperationRow[] = [],
+): Omit<PhoneCard, "threadId" | "at"> {
   if (item.type === "secret_request") return { kind: "secret", text: "秘密情報の入力が必要です" };
-  if (item.type === "approval_request" && item.prompt?.trim() && safeText(item.prompt))
-    return { kind: "approval", text: item.prompt };
+  if (item.type === "approval_request") {
+    const chat = { kind: "chat", text: "チャットで確認してください" } as const;
+    const driver = item.nativeItemRef?.driver;
+    const op = operations.length === 1 ? operations[0] : undefined;
+    if (
+      !item.prompt?.trim() ||
+      !safeText(item.prompt) ||
+      !op ||
+      typeof op.value !== "string" ||
+      !op.value.trim() ||
+      !safeText(op.value) ||
+      (driver !== "codex" && driver !== "claudeAgent")
+    )
+      return chat;
+    if (item.requestKind === "command" && op.type === "command_execution") {
+      return {
+        kind: "approval",
+        text: item.prompt,
+        operation: { kind: "command", value: op.value },
+      };
+    }
+    if (item.requestKind === "file-change" && op.type === "file_change") {
+      // Codex projects only changes[0]. Never authorize an unknown set of files.
+      if (driver === "codex") return { ...chat, operation: { kind: "file", value: op.value } };
+      if (!/ result$/i.test(op.value))
+        return {
+          kind: "approval",
+          text: item.prompt,
+          operation: { kind: "file", value: op.value },
+        };
+    }
+    return chat;
+  }
   const q = item.questions?.[0];
   if (
     item.type === "user_input_request" &&

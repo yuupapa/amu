@@ -74,3 +74,88 @@ it.effect(
       ).toEqual([{ threadId, path, name: "試写.mp4", bytes: 4, at }]);
     }).pipe(Effect.scoped, Effect.provide(Layer.merge(Sqlite.layerMemory, NodeServices.layer))),
 );
+
+it.effect("only presents the exact, safe operation for a pending approval", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const service = yield* makePhone;
+    const threadId = ThreadId.make("review");
+    const requestId = RuntimeRequestId.make("allow");
+    const at = "2026-12-27T00:00:00.000Z";
+    const read = () => service.inbox({ threads: [{ threadId, requestId }] });
+    const insert = (
+      id: string,
+      fields: Record<string, unknown>,
+      turn = "turn",
+      nativeId = "op",
+      driver = "codex",
+    ) => {
+      const payload = {
+        providerTurnId: turn,
+        nativeItemRef: { nativeId, driver, strength: "strong" },
+        ...fields,
+      };
+      return sql`INSERT OR REPLACE INTO orchestration_v2_projection_turn_items(turn_item_id,thread_id,node_id,provider_turn_id,ordinal,type,status,updated_at,payload_json) VALUES (${id},${threadId},${id === "approval" ? "approval" : "tool"},${turn},1,${String(fields.type)},'waiting',${at},${JSON.stringify(payload)})`;
+    };
+    yield* sql`INSERT INTO orchestration_v2_projection_runtime_requests(runtime_request_id,thread_id,node_id,kind,status,created_at,payload_json) VALUES (${requestId},${threadId},'approval','command','pending',${at},'{}')`;
+    const request = {
+      type: "approval_request",
+      requestId,
+      requestKind: "command",
+      prompt: "保存します",
+    };
+    const command = { type: "command_execution", input: "/bin/zsh -lc 'touch demo'" };
+    const chat = [{ threadId, requestId, at, kind: "chat", text: "チャットで確認してください" }];
+    yield* insert("approval", request);
+    expect(yield* read()).toEqual(chat);
+    yield* insert("other", command, "turn", "wrong");
+    yield* insert("past", command, "past");
+    yield* insert("driver", command, "turn", "op", "claudeAgent");
+    expect(yield* read()).toEqual(chat);
+    for (const input of [" ", "token=private", "x".repeat(16001)]) {
+      yield* insert("tool", { ...command, input });
+      expect(yield* read()).toEqual(chat);
+    }
+    for (const input of [command.input, "echo " + "長".repeat(1500)]) {
+      yield* insert("tool", { ...command, input });
+      expect(yield* read()).toMatchObject([
+        { kind: "approval", text: request.prompt, operation: { kind: "command", value: input } },
+      ]);
+    }
+    yield* insert("duplicate", command);
+    expect(yield* read()).toEqual(chat);
+    yield* insert("duplicate", command, "different");
+    yield* insert("approval", { ...request, prompt: "password=private" });
+    expect(yield* read()).toEqual(chat);
+    yield* insert("approval", { ...request, requestKind: "file-change" });
+    yield* insert("tool", { type: "file_change", fileName: "first.ts" });
+    expect(yield* read()).toMatchObject([
+      { kind: "chat", operation: { kind: "file", value: "first.ts" } },
+    ]);
+    yield* insert(
+      "approval",
+      { ...request, requestKind: "file-change" },
+      "turn",
+      "edit",
+      "claudeAgent",
+    );
+    yield* insert(
+      "tool",
+      { type: "file_change", fileName: "src/page.ts" },
+      "turn",
+      "edit",
+      "claudeAgent",
+    );
+    expect(yield* read()).toMatchObject([
+      { kind: "approval", operation: { kind: "file", value: "src/page.ts" } },
+    ]);
+    yield* insert(
+      "tool",
+      { type: "file_change", fileName: "Edit result" },
+      "turn",
+      "edit",
+      "claudeAgent",
+    );
+    expect(yield* read()).toEqual(chat);
+  }).pipe(Effect.provide(Layer.merge(Sqlite.layerMemory, NodeServices.layer))),
+);

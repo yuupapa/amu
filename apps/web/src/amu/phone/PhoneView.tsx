@@ -100,20 +100,33 @@ function Card({ card, chat, actions }: { card: PhoneCard; chat: Chat; actions: P
     });
   const parsed = card.kind === "reply" ? replyChoices(card.text) : null;
   const custom = parsed || card.custom;
-  const chatOnly = card.kind === "secret" || card.kind === "chat";
+  const missingOperation = card.kind === "approval" && !card.operation?.value.trim();
+  const chatOnly = card.kind === "secret" || card.kind === "chat" || missingOperation;
   return (
     <article>
       <Heading chat={chat} at={card.at} />
       {card.kind === "reply" || card.kind === "question" ? (
         <QuestionBody text={parsed?.body ?? card.text} />
       ) : (
-        <p>{card.text}</p>
+        <p>{missingOperation ? "チャットで確認してください" : card.text}</p>
+      )}
+      {card.operation && (
+        <>
+          <strong>
+            {card.operation.kind === "command"
+              ? "実行する命令"
+              : chatOnly
+                ? "変更対象の一部"
+                : "変更するファイル"}
+          </strong>
+          <pre dir="ltr">{card.operation.value}</pre>
+        </>
       )}
       {state === "sent" ? (
         <strong role="status">送信済み</strong>
       ) : (
         <fieldset disabled={!actions.canSend || state === "busy"}>
-          {card.kind === "approval" && (
+          {card.kind === "approval" && !missingOperation && (
             <div className={styles["ph-row"]}>
               <button className={styles["ph-primary"]} onClick={() => send("accept")}>
                 今回だけ許可

@@ -12,11 +12,10 @@ import {
   useRouter,
 } from "@tanstack/react-router";
 import { Check, Copy } from "lucide";
-import { lazy, Suspense, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 
 import { APP_BASE_NAME, APP_DISPLAY_NAME, APP_STAGE_LABEL, APP_VERSION } from "../branding";
 import { resolveServerBackedAppDisplayName } from "../branding.logic";
-
 import { CustomSnoozeDialogHost } from "../components/CustomSnoozeDialog";
 import { ConfirmDialogHost } from "../components/ConfirmDialogHost";
 import { KeybindingsConfigWarning } from "../components/KeybindingsConfigWarning";
@@ -84,16 +83,17 @@ import { getDesktopSnapShotBridge } from "../lib/desktopSnapShot";
 import { installDesktopPasteAsText } from "../lib/desktopPasteAsText";
 import { shouldResumeSnapShotSetupOnStartup } from "../lib/snapShotSetupResume";
 
-const AppSidebarLayout = lazy(() =>
-  import("../components/AppSidebarLayout").then((m) => ({ default: m.AppSidebarLayout })),
-);
-const CommandPalette = lazy(() =>
-  import("../components/CommandPalette").then((m) => ({ default: m.CommandPalette })),
-);
 export const Route = createRootRoute({
   beforeLoad: async ({ location }) => {
+    // Resolve the shell before rendering. A Suspense boundary around the outlet
+    // can reconnect the composer's effects after Tiptap has destroyed its view.
+    const Shell =
+      location.pathname === "/m"
+        ? Outlet
+        : (await import("../components/WorkspaceShell")).WorkspaceShell;
     if (location.pathname === "/pair" && hasHostedPairingRequest(new URL(window.location.href))) {
       return {
+        Shell,
         authGateState: {
           status: "hosted-pairing",
         } as const,
@@ -102,6 +102,7 @@ export const Route = createRootRoute({
 
     if (isLocalEnvironmentDisabled() || isHostedStaticApp(new URL(window.location.href))) {
       return {
+        Shell,
         authGateState: {
           status: "hosted-static",
         } as const,
@@ -118,6 +119,7 @@ export const Route = createRootRoute({
       throw redirect({ to: "/settings/snap-shot", replace: true });
     }
     return {
+      Shell,
       authGateState,
     };
   },
@@ -147,7 +149,7 @@ function RootRouteNotFoundView() {
 function RootRouteView() {
   useEffect(() => installDesktopPasteAsText(window.desktopBridge, window), []);
   const pathname = useLocation({ select: (location) => location.pathname });
-  const { authGateState } = Route.useRouteContext();
+  const { authGateState, Shell } = Route.useRouteContext();
   const primaryEnvironmentAuthenticated = authGateState.status === "authenticated";
   const returningFromWelcomeRef = useRef(pathname === "/welcome");
 
@@ -188,13 +190,7 @@ function RootRouteView() {
           <FontAppearanceSync />
           <ProviderAuthCallbackCoordinator />
           <CustomSnoozeDialogHost />
-          <Suspense fallback={null}>
-            <CommandPalette>
-              <AppSidebarLayout>
-                <Outlet />
-              </AppSidebarLayout>
-            </CommandPalette>
-          </Suspense>
+          <Shell />
         </AnchoredToastProvider>
       </ToastProvider>
     );
@@ -208,19 +204,6 @@ function RootRouteView() {
       </>
     );
   }
-
-  const appShell =
-    pathname === "/m" ? (
-      <Outlet />
-    ) : (
-      <Suspense fallback={null}>
-        <CommandPalette>
-          <AppSidebarLayout>
-            <Outlet />
-          </AppSidebarLayout>
-        </CommandPalette>
-      </Suspense>
-    );
 
   // FirstRunGate holds back everything below it — including EventRouter,
   // whose welcome payload navigates into a thread — until the first-run
@@ -264,7 +247,7 @@ function RootRouteView() {
           {/* Hosted Nightly is "hosted-static", not authenticated, and needs it too. */}
           <NightlyMobileBetaNotice />
           <AmuAppUpdateNotification />
-          {appShell}
+          <Shell />
           {/* Above the router: a theme draft is judged by walking the app, so the
               editor has to survive navigation away from settings. */}
           <ThemeEditorHost />

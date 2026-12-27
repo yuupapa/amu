@@ -28,6 +28,6 @@ it("shows a single choice, sends complex questions to chat, never exposes secret
       prompt: "ファイルを作成",
       nativeRequestRef: "private",
     }),
-  ).toEqual({ kind: "approval", text: "ファイルを作成" });
+  ).toEqual({ kind: "chat", text: "チャットで確認してください" });
   expect(safeText("token=private")).toBeNull();
 });
