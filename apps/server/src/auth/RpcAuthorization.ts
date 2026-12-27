@@ -113,6 +113,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.scheduledTasksList]: AuthOrchestrationReadScope,
   [WS_METHODS.scheduledTasksSubscribe]: AuthOrchestrationReadScope,
   [WS_METHODS.phoneInbox]: AuthOrchestrationReadScope,
+  [WS_METHODS.phoneVideos]: AuthOrchestrationReadScope,
   [WS_METHODS.botsList]: AuthOrchestrationReadScope,
   [WS_METHODS.botsSubscribe]: AuthOrchestrationReadScope,
   [WS_METHODS.botsReadProfile]: AuthOrchestrationReadScope,
@@ -271,7 +272,7 @@ const requiredScopesForRpcCall = (
   method: string,
   payload: unknown,
 ): ReadonlyArray<AuthEnvironmentScope> => {
-  if (method === WS_METHODS.botsReadProfile) {
+  if (method === WS_METHODS.phoneVideos || method === WS_METHODS.botsReadProfile) {
     return [RPC_REQUIRED_SCOPES[method], AuthFilesystemReadScope];
   }
   if (method === WS_METHODS.serverRetryResourceTelemetry) {

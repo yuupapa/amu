@@ -586,6 +586,7 @@ export const WS_METHODS = {
   scheduledTasksList: "scheduledTasks.list",
   scheduledTasksSubscribe: "scheduledTasks.subscribe",
   phoneInbox: "phone.inbox",
+  phoneVideos: "phone.videos",
   botsList: "bots.list",
   botsSubscribe: "bots.subscribe",
   botsCreate: "bots.create",
@@ -1966,6 +1967,14 @@ const PhoneThreads = Schema.Struct({
   ).check(Schema.isMaxLength(64)),
 });
 export type PhoneThreads = typeof PhoneThreads.Type;
+const PhoneVideo = Schema.Struct({
+  threadId: ThreadId,
+  at: Schema.String,
+  path: Schema.String,
+  name: Schema.String,
+  bytes: NonNegativeInt,
+});
+export type PhoneVideo = typeof PhoneVideo.Type;
 const PhoneCard = Schema.Struct({
   threadId: ThreadId,
   at: Schema.String,
@@ -2219,6 +2228,11 @@ export const WsBotsRpcGroup = RpcGroup.make(
   Rpc.make(WS_METHODS.phoneInbox, {
     payload: PhoneThreads,
     success: Schema.Array(PhoneCard),
+    error: Schema.Union([PhoneError, EnvironmentAuthorizationError]),
+  }),
+  Rpc.make(WS_METHODS.phoneVideos, {
+    payload: PhoneThreads,
+    success: Schema.Array(PhoneVideo),
     error: Schema.Union([PhoneError, EnvironmentAuthorizationError]),
   }),
   WsBotsListRpc,

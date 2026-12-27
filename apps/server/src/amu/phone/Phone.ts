@@ -1,3 +1,4 @@
+import { makeVideos } from "./videos.ts";
 import { MessageId, PhoneError, type PhoneCard, type PhoneThreads } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
@@ -67,5 +68,5 @@ export const makePhone = Effect.gen(function* () {
     },
     Effect.mapError(() => new PhoneError()),
   );
-  return { inbox };
+  return { inbox, videos: yield* makeVideos };
 });

@@ -3368,6 +3368,7 @@ const layerWsRpc = (
         const phone = yield* makePhone;
         return ServerWsBotsRpcGroup.of({
           [WS_METHODS.phoneInbox]: phone.inbox,
+          [WS_METHODS.phoneVideos]: phone.videos,
           [WS_METHODS.botsList]: () => bots.list(),
           [WS_METHODS.botsSubscribe]: () => bots.changes(),
           [WS_METHODS.botsCreate]: (input) => bots.create(input),

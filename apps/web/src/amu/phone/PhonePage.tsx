@@ -24,6 +24,7 @@ import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { unseenFailure } from "./inbox";
+import { Videos } from "./Videos";
 import { PhoneView, type Chat, type Tab } from "./PhoneView";
 
 export function PhonePage() {
@@ -60,12 +61,10 @@ function Connected({ environmentId }: { environmentId: EnvironmentId }) {
   const failures: PhoneCard[] = [];
   const changes: string[] = [];
   for (const t of threads) {
-    if (
+    const excluded =
       t.archivedAt ||
       t.settledOverride === "settled" ||
-      (t.snoozedUntil && DateTime.toEpochMillis(t.snoozedUntil) > now)
-    )
-      continue;
+      (t.snoozedUntil && DateTime.toEpochMillis(t.snoozedUntil) > now);
     const child = !isListedThreadLineage(t.lineage);
     const parent =
       child && t.lineage.parentThreadId ? index.get(t.lineage.parentThreadId)?.title : undefined;
@@ -83,9 +82,10 @@ function Connected({ environmentId }: { environmentId: EnvironmentId }) {
       project: names.get(t.projectId) ?? "案件",
       title: t.title,
       parent,
-      start,
+      start: excluded ? undefined : start,
       tasks,
     });
+    if (excluded) continue;
     const pending = t.pendingRuntimeRequest;
     if (pending || (!start && DateTime.toEpochMillis(t.updatedAt) >= now - 14 * 86400000)) {
       requests.push({ threadId: t.id, ...(pending ? { requestId: pending.id } : {}) });
@@ -211,7 +211,17 @@ function Connected({ environmentId }: { environmentId: EnvironmentId }) {
       cards={[...cards, ...failures].sort((a, b) => Date.parse(b.at) - Date.parse(a.at))}
       open={open}
       answer={respond}
-      video={null}
+      video={
+        <Videos
+          environmentId={environmentId}
+          ids={threads
+            .filter((t) => DateTime.toEpochMillis(t.updatedAt) >= now - 14 * 86400000)
+            .map((t) => t.id)}
+          chats={chats}
+          canSend={canSend}
+          send={send}
+        />
+      }
     />
   );
 }

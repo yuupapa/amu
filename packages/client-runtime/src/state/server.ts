@@ -1094,6 +1094,11 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.phoneInbox,
       idleTtlMs: 0,
     }),
+    phoneVideos: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:phone:videos",
+      tag: WS_METHODS.phoneVideos,
+      idleTtlMs: 0,
+    }),
     botProfile: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:bots:profile",
       tag: WS_METHODS.botsReadProfile,

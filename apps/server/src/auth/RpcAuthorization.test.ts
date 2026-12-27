@@ -273,6 +273,31 @@ describe("RPC scope middleware", () => {
   it.effect.each([
     { granted: AuthOrchestrationReadScope, missing: AuthFilesystemReadScope },
     { granted: AuthFilesystemReadScope, missing: AuthOrchestrationReadScope },
+  ])("does not disclose phone videos without $missing", ({ granted, missing }) =>
+    Effect.gen(function* () {
+      const method = WS_METHODS.phoneVideos;
+      const group = WsRpcGroup.omit(
+        ...[...WsRpcGroup.requests.keys()].filter(
+          (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, typeof method> => tag !== method,
+        ),
+      );
+      const client = yield* RpcTest.makeClient(group).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            group.toLayerHandler(method, () => Effect.die("profile read without both grants")),
+            RpcAuthorization.layer([granted]),
+          ),
+        ),
+      );
+      expect(yield* client[method]({ threads: [] }).pipe(Effect.flip)).toMatchObject({
+        requiredPermission: missing,
+      });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect.each([
+    { granted: AuthOrchestrationReadScope, missing: AuthFilesystemReadScope },
+    { granted: AuthFilesystemReadScope, missing: AuthOrchestrationReadScope },
   ])("does not disclose a Bot profile without $missing", ({ granted, missing }) =>
     Effect.gen(function* () {
       const method = WS_METHODS.botsReadProfile;
