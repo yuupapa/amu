@@ -355,6 +355,9 @@ export interface ProjectionStoreV2Shape {
     threadId: ThreadId,
     options: ProjectionTimelinePageOptions,
   ) => Effect.Effect<ProjectionTimelinePage, ProjectionStoreV2Error>;
+  readonly latestReplyId: (
+    threadId: ThreadId,
+  ) => Effect.Effect<string | null, ProjectionStoreV2Error>;
   readonly getMessageCount: (threadId: ThreadId) => Effect.Effect<number, ProjectionStoreV2Error>;
   readonly getNextTurnItemOrdinal: (
     threadId: ThreadId,
@@ -6080,6 +6083,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       canStartQueuedRun,
       getPendingNativeUserInputs,
       hasUnpairedRunInterruptRequest,
+      latestReplyId: (threadId) =>
+        sql<{
+          message_id: string;
+          role: string;
+          streaming: number;
+        }>`SELECT message_id,role,streaming FROM orchestration_v2_projection_messages WHERE thread_id=${threadId} ORDER BY created_at DESC,message_id DESC LIMIT 1`.pipe(
+          Effect.map(([row]) =>
+            row?.role === "assistant" && !row.streaming ? row.message_id : null,
+          ),
+          Effect.mapError(controlReadError(threadId)),
+        ),
       getMessageCount,
       getNextTurnItemOrdinal,
       getTurnItem,
@@ -6337,6 +6351,13 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
             !projection.turnItems.some((item) => item.id === resultId)
           );
         }),
+      latestReplyId: (threadId) =>
+        Ref.get(replayState).pipe(
+          Effect.map((state) => {
+            const last = state.projections.get(threadId)?.messages.at(-1);
+            return last?.role === "assistant" && !last.streaming ? last.id : null;
+          }),
+        ),
       getMessageCount: (threadId) =>
         Ref.get(replayState).pipe(
           Effect.map((state) => state.projections.get(threadId)?.messages.length ?? 0),

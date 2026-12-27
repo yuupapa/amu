@@ -167,6 +167,7 @@ interface StartThreadBootstrap {
 }
 
 export interface StartThreadTurnInput extends ThreadCommandInput {
+  readonly expectedReplyId?: MessageId;
   readonly manualContinuationOfRunId?: RunId;
   readonly message: {
     readonly messageId: MessageId;
@@ -770,6 +771,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
     text: input.message.text,
     ...(context ? { context } : {}),
     attachments,
+    ...(input.expectedReplyId === undefined ? {} : { expectedReplyId: input.expectedReplyId }),
     ...(shouldSendTitleSeed ? { titleSeed: input.titleSeed } : {}),
     ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
     ...(input.sourceProposedPlan === undefined ? {} : { sourcePlanRef: input.sourceProposedPlan }),

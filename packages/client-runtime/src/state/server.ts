@@ -1089,6 +1089,11 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.scheduledTasksGetWebhookDelivery,
     }),
     botsLive,
+    phoneInbox: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:phone:inbox",
+      tag: WS_METHODS.phoneInbox,
+      idleTtlMs: 0,
+    }),
     botProfile: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:bots:profile",
       tag: WS_METHODS.botsReadProfile,

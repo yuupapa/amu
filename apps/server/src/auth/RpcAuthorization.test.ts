@@ -40,6 +40,7 @@ describe("RPC authorization scopes", () => {
 
   it("keeps Bot lists available to observers and guards changes on both client and server", () => {
     for (const method of [
+      WS_METHODS.phoneInbox,
       WS_METHODS.botsList,
       WS_METHODS.botsSubscribe,
       WS_METHODS.botsSuggestions,

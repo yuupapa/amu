@@ -187,6 +187,7 @@ import { installOrchestrationSkill } from "./orchestration-mailbox/orchestration
 import * as TerminalManager from "./terminal/Manager.ts";
 import * as TerminalWorkerHost from "./orchestration-mailbox/TerminalWorkerHost.ts";
 import * as RoutingService from "./orchestration-mailbox/RoutingService.ts";
+import { makePhone } from "./amu/phone/Phone.ts";
 import * as BotService from "./amu/bots/BotService.ts";
 import * as TextGeneration from "./textGeneration/TextGeneration.ts";
 import type { RoutingBuildDraftInput } from "@t3tools/contracts";
@@ -3364,7 +3365,9 @@ const layerWsRpc = (
     ServerWsBotsRpcGroup.toLayer(
       Effect.gen(function* () {
         const bots = yield* BotService.BotService;
+        const phone = yield* makePhone;
         return ServerWsBotsRpcGroup.of({
+          [WS_METHODS.phoneInbox]: phone.inbox,
           [WS_METHODS.botsList]: () => bots.list(),
           [WS_METHODS.botsSubscribe]: () => bots.changes(),
           [WS_METHODS.botsCreate]: (input) => bots.create(input),

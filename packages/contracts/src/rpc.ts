@@ -38,7 +38,13 @@ import * as Schema from "effect/Schema";
 import * as Rpc from "effect/rpc/Rpc";
 import * as RpcGroup from "effect/rpc/RpcGroup";
 import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
-import { NonNegativeInt, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import {
+  NonNegativeInt,
+  ThreadId,
+  MessageId,
+  RuntimeRequestId,
+  TrimmedNonEmptyString,
+} from "./baseSchemas.ts";
 import {
   Bot,
   BotCreateInput,
@@ -579,6 +585,7 @@ export const WS_METHODS = {
   // Scheduled tasks
   scheduledTasksList: "scheduledTasks.list",
   scheduledTasksSubscribe: "scheduledTasks.subscribe",
+  phoneInbox: "phone.inbox",
   botsList: "bots.list",
   botsSubscribe: "bots.subscribe",
   botsCreate: "bots.create",
@@ -1952,6 +1959,33 @@ const WsScheduledTasksSubscribeRpc = Rpc.make(WS_METHODS.scheduledTasksSubscribe
   stream: true,
 });
 
+export class PhoneError extends Schema.TaggedError<PhoneError>()("PhoneError", {}) {}
+const PhoneThreads = Schema.Struct({
+  threads: Schema.Array(
+    Schema.Struct({ threadId: ThreadId, requestId: Schema.optional(RuntimeRequestId) }),
+  ).check(Schema.isMaxLength(64)),
+});
+export type PhoneThreads = typeof PhoneThreads.Type;
+const PhoneCard = Schema.Struct({
+  threadId: ThreadId,
+  at: Schema.String,
+  kind: Schema.Literals(["question", "approval", "secret", "chat", "reply"]),
+  text: Schema.String,
+  requestId: Schema.optional(RuntimeRequestId),
+  messageId: Schema.optional(MessageId),
+  questionId: Schema.optional(Schema.String),
+  custom: Schema.optional(Schema.Boolean),
+  options: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        label: Schema.String,
+        description: Schema.String,
+        value: Schema.optional(Schema.String),
+      }),
+    ),
+  ),
+});
+export type PhoneCard = typeof PhoneCard.Type;
 const BotRpcError = Schema.Union([BotError, EnvironmentAuthorizationError]);
 const WsBotsListRpc = Rpc.make(WS_METHODS.botsList, {
   payload: Schema.Struct({}),
@@ -2182,6 +2216,11 @@ export const WsCreatorRpcGroup = RpcGroup.make(
 ).middleware(RpcScopeAuthorization);
 
 export const WsBotsRpcGroup = RpcGroup.make(
+  Rpc.make(WS_METHODS.phoneInbox, {
+    payload: PhoneThreads,
+    success: Schema.Array(PhoneCard),
+    error: Schema.Union([PhoneError, EnvironmentAuthorizationError]),
+  }),
   WsBotsListRpc,
   WsBotsSubscribeRpc,
   WsBotsCreateRpc,
