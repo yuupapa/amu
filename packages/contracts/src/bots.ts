@@ -1,3 +1,4 @@
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import {
@@ -11,8 +12,31 @@ import { ModelSelection } from "./modelSelection.ts";
 import { RuntimeMode } from "./providerPolicy.ts";
 import { ScheduledTaskUpsertSchedule } from "./scheduledTask.ts";
 
+export const BotAppearance = Schema.Struct({
+  color: Schema.Literals(["violet", "mint", "coral", "sky", "honey", "rose", "lime", "sand"]),
+  face: Schema.Literals(["round", "smile", "calm", "bold"]),
+  prop: Schema.Literals([
+    "fan",
+    "lens",
+    "clap",
+    "pencil",
+    "book",
+    "star",
+    "flag",
+    "flower",
+    "brush",
+    "letter",
+    "none",
+  ]),
+});
+export type BotAppearance = typeof BotAppearance.Type;
+const appearance = Schema.optionalKey(
+  Schema.NullOr(BotAppearance).pipe(Schema.catchDecoding(() => Effect.succeedSome(null))),
+);
+
 export const Bot = Schema.Struct({
   id: ProjectId,
+  appearance,
   name: TrimmedNonEmptyString,
   workspaceRoot: TrimmedNonEmptyString,
   homeThreadId: Schema.NullOr(ThreadId),
@@ -51,6 +75,7 @@ export type BotCreateInput = typeof BotCreateInput.Type;
 export const BotUpdateInput = Schema.Struct({
   botId: ProjectId,
   name: Schema.optionalKey(TrimmedNonEmptyString),
+  appearance,
   modelSelection: Schema.optionalKey(ModelSelection),
   runtimeMode: Schema.optionalKey(RuntimeMode),
 });

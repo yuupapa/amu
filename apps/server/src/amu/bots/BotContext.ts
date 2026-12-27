@@ -10,11 +10,26 @@ import { suggestionContext } from "./BotSuggestions.ts";
 import { isLookAroundThread } from "./lookAround.ts";
 
 export const ensureBotRegistry = (sql: SqlClient.SqlClient) =>
-  // Keep the fork's tables out of upstream's numbered migration sequence.
-  sql`CREATE TABLE IF NOT EXISTS amu_bots (
+  Effect.gen(function* () {
+    // Keep the fork's tables out of upstream's numbered migration sequence.
+    yield* sql`CREATE TABLE IF NOT EXISTS amu_bots (
     project_id TEXT PRIMARY KEY, create_request_id TEXT NOT NULL UNIQUE, home_thread_id TEXT, runtime_mode TEXT NOT NULL,
-    look_around_task_id TEXT, created_at TEXT NOT NULL
-  )`.pipe(Effect.mapError((cause) => new BotError({ reason: "database", cause })));
+    look_around_task_id TEXT, created_at TEXT NOT NULL, appearance TEXT
+  )`;
+    const hasAppearance = sql<{ name: string }>`PRAGMA table_info(amu_bots)`.pipe(
+      Effect.map((rows) => rows.some((row) => row.name === "appearance")),
+    );
+    if (!(yield* hasAppearance)) {
+      // Another connection may add the column between the check and ALTER.
+      yield* sql`ALTER TABLE amu_bots ADD COLUMN appearance TEXT`.pipe(
+        Effect.catch((cause) =>
+          Effect.gen(function* () {
+            if (!(yield* hasAppearance)) return yield* cause;
+          }),
+        ),
+      );
+    }
+  }).pipe(Effect.mapError((cause) => new BotError({ reason: "database", cause })));
 
 const encodeKey = Schema.encodeSync(
   Schema.fromJsonString(Schema.Array(Schema.NullOr(Schema.String))),

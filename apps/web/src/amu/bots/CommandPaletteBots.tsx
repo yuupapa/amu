@@ -1,5 +1,6 @@
 import type { Bot, EnvironmentId, ProjectId } from "@t3tools/contracts";
-import { BotIcon, PlusIcon } from "lucide-react";
+import { Mochi } from "./Mochi";
+import { PlusIcon } from "lucide-react";
 import {
   ITEM_ICON_CLASS,
   type CommandPaletteActionItem,
@@ -9,7 +10,7 @@ interface BotDestination {
   readonly environmentId: EnvironmentId;
   readonly label: string;
   readonly canCreate: boolean;
-  readonly bots: ReadonlyArray<Pick<Bot, "id" | "name" | "workspaceRoot">>;
+  readonly bots: ReadonlyArray<Pick<Bot, "id" | "name" | "workspaceRoot" | "appearance">>;
 }
 
 export function buildBotActions(
@@ -45,7 +46,7 @@ export function buildBotActions(
           label,
           bot.workspaceRoot,
         ],
-        icon: <BotIcon className={ITEM_ICON_CLASS} />,
+        icon: <Mochi bot={bot} mini />,
         run: () => open(environmentId, bot.id),
       });
     }

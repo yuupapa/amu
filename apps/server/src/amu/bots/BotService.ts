@@ -1,5 +1,6 @@
 import {
   type Bot,
+  BotAppearance,
   type BotCreateInput,
   type BotLookAroundInput,
   type BotSuggestion,
@@ -49,7 +50,11 @@ import { ensureBotRegistry } from "./BotContext.ts";
 import * as Defaults from "./BotProjectDefaults.ts";
 import * as Files from "./BotFiles.ts";
 
+const storedAppearance = Schema.fromJsonString(BotAppearance);
+const readAppearance = Schema.decodeUnknownOption(storedAppearance);
+const writeAppearance = Schema.encodeSync(storedAppearance);
 interface Row {
+  readonly appearance: string | null;
   readonly project_id: ProjectId;
   readonly home_thread_id: ThreadId | null;
   readonly runtime_mode: RuntimeMode;
@@ -158,6 +163,7 @@ const make = Effect.gen(function* () {
     if (!modelSelection) return null;
     return {
       id: row.project_id,
+      appearance: Option.getOrNull(readAppearance(row.appearance)),
       name: project.title,
       workspaceRoot: project.workspaceRoot,
       homeThreadId: row.home_thread_id,
@@ -499,6 +505,11 @@ const make = Effect.gen(function* () {
           })
           .pipe(Effect.mapError(serviceError));
         yield* defaults.track(input);
+      }
+      if (input.appearance !== undefined) {
+        yield* sql`UPDATE amu_bots SET appearance=${input.appearance === null ? null : writeAppearance(input.appearance)} WHERE project_id=${bot.id}`.pipe(
+          Effect.mapError(databaseError),
+        );
       }
       const updated = yield* find(bot.id);
       if (updated.lookAround.enabled && (input.modelSelection || input.name))

@@ -146,6 +146,49 @@ const input = {
   modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.1-codex" },
 };
 
+it.effect("adds appearance once and keeps old registry inserts and reads working", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`CREATE TABLE amu_bots(project_id TEXT PRIMARY KEY,create_request_id TEXT NOT NULL UNIQUE,home_thread_id TEXT,runtime_mode TEXT NOT NULL,look_around_task_id TEXT,created_at TEXT NOT NULL)`;
+    yield* sql`INSERT INTO amu_bots VALUES ('old','a',NULL,'auto',NULL,'then')`;
+    yield* Effect.all([BotContext.ensureBotRegistry(sql), BotContext.ensureBotRegistry(sql)], {
+      concurrency: 2,
+    });
+    yield* BotContext.ensureBotRegistry(sql);
+    yield* sql`INSERT INTO amu_bots (project_id,create_request_id,home_thread_id,runtime_mode,created_at) VALUES ('new','b',NULL,'auto','now')`;
+    const rows = yield* sql<{
+      project_id: string;
+      appearance: string | null;
+    }>`SELECT * FROM amu_bots ORDER BY rowid`;
+    assert.deepEqual(
+      rows.map((row) => [row.project_id, row.appearance]),
+      [
+        ["old", null],
+        ["new", null],
+      ],
+    );
+  }).pipe(Effect.provide(database)),
+);
+
+it.effect(
+  "stores appearance on a fresh registry, preserves it across edits and falls back safely",
+  () =>
+    Effect.gen(function* () {
+      const bots = yield* Bots.BotService;
+      const sql = yield* SqlClient.SqlClient;
+      const { id: botId, appearance: initial } = yield* bots.create(input);
+      assert.isNull(initial);
+      const appearance = { color: "mint", face: "bold", prop: "none" } as const;
+      assert.deepEqual((yield* bots.update({ botId, appearance })).appearance, appearance);
+      assert.deepEqual((yield* bots.update({ botId, name: "参謀" })).appearance, appearance);
+      assert.isNull((yield* bots.update({ botId, appearance: null })).appearance);
+      for (const value of ["{", JSON.stringify({ ...appearance, face: "future" })]) {
+        yield* sql`UPDATE amu_bots SET appearance=${value} WHERE project_id=${botId}`;
+        assert.isNull((yield* bots.list())[0]?.appearance);
+      }
+    }).pipe(Effect.provide(layer)),
+);
+
 it.effect(
   "creates distinct projects and homes, updates defaults, and detaches without deleting files or threads",
   () =>

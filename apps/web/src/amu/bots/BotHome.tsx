@@ -1,16 +1,16 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useCanGoBack, useNavigate, useRouter } from "@tanstack/react-router";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { Mochi } from "./Mochi";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { Bot, EnvironmentId } from "@t3tools/contracts";
-import { BotIcon, MessageCirclePlusIcon, SettingsIcon } from "lucide-react";
+import { MessageCirclePlusIcon, SettingsIcon } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { ProjectFavicon } from "../../components/ProjectFavicon";
+import type { MochiState } from "./mochiAppearance";
 import { WorkspacePageHeader } from "../../components/WorkspacePageHeader";
 import { Button } from "../../components/ui/button";
 import { SidebarInset } from "../../components/ui/sidebar";
 import { isElectron } from "../../env";
-import { useProject } from "../../state/entities";
+
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { BotBoard, BotChats } from "./BotBoard";
@@ -63,24 +63,35 @@ export function BotHome({ environmentId, botId }: { environmentId: EnvironmentId
         <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 pt-6 pb-16 sm:px-8">
           {bot ? (
             <>
-              <BotOverview
+              <BotBoard
                 bot={bot}
                 environmentId={environmentId}
-                refresh={destination?.refresh}
-                sameName={Boolean(
-                  destination?.bots.some((other) => other.id !== bot.id && other.name === bot.name),
+                connected={Boolean(destination)}
+                renderOverview={(state) => (
+                  <>
+                    <BotOverview
+                      state={state}
+                      bot={bot}
+                      environmentId={environmentId}
+                      refresh={destination?.refresh}
+                      sameName={Boolean(
+                        destination?.bots.some(
+                          (other) => other.id !== bot.id && other.name === bot.name,
+                        ),
+                      )}
+                      onEdit={() => {
+                        setSavedSettings(false);
+                        setEditing(bot);
+                      }}
+                    />
+                    {savedSettings && (
+                      <p role="status" className="text-sm">
+                        Bot の設定を保存しました。
+                      </p>
+                    )}
+                  </>
                 )}
-                onEdit={() => {
-                  setSavedSettings(false);
-                  setEditing(bot);
-                }}
               />
-              {savedSettings && (
-                <p role="status" className="text-sm">
-                  Bot の設定を保存しました。
-                </p>
-              )}
-              <BotBoard bot={bot} environmentId={environmentId} connected={Boolean(destination)} />
               <BotSuggestions
                 bot={bot}
                 environmentId={environmentId}
@@ -124,6 +135,7 @@ export function BotHome({ environmentId, botId }: { environmentId: EnvironmentId
 }
 
 function BotOverview({
+  state,
   bot,
   environmentId,
   onEdit,
@@ -132,12 +144,13 @@ function BotOverview({
 }: {
   bot: Bot;
   environmentId: EnvironmentId;
+  state: MochiState;
   onEdit: () => void;
   refresh: (() => void) | undefined;
   sameName: boolean;
 }) {
   const navigate = useNavigate();
-  const project = useProject(scopeProjectRef(environmentId, bot.id));
+
   const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
   const provider = providers?.find((item) => item.instanceId === bot.modelSelection.instanceId);
   const canEdit = useAtomValue(serverEnvironment.updateBot.permissionAtom(environmentId));
@@ -189,11 +202,7 @@ function BotOverview({
     <>
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-4">
         <div className="flex min-w-0 items-center gap-3">
-          {project ? (
-            <ProjectFavicon project={project} fallbackIcon={BotIcon} className="size-8 shrink-0" />
-          ) : (
-            <BotIcon className="size-8 shrink-0" />
-          )}
+          <Mochi bot={bot} state={state} />
           <div className="min-w-0">
             <h1 translate="no" className="text-xl font-semibold [overflow-wrap:anywhere]">
               {bot.name}

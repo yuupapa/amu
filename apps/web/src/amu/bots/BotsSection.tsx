@@ -10,13 +10,13 @@ import {
   threadRuntimeIsActive,
   type EnvironmentProject,
 } from "@t3tools/client-runtime/state/shell";
-import { AuthOrchestrationReadScope, type Bot, type EnvironmentId } from "@t3tools/contracts";
+import { AuthOrchestrationReadScope, type EnvironmentId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { BotIcon, PlusIcon } from "lucide-react";
+import { PlusIcon } from "lucide-react";
 import { useContext, useMemo, useState } from "react";
 
-import { ProjectFavicon } from "../../components/ProjectFavicon";
+import { Mochi } from "./Mochi";
 import { Button } from "../../components/ui/button";
 import { CollapsibleSectionHeader } from "../../components/ui/collapsible-section-header";
 import {
@@ -27,7 +27,7 @@ import {
   useSidebar,
 } from "../../components/ui/sidebar";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../components/ui/tooltip";
-import { useProject, useThreadShellsForProjectRefs } from "../../state/entities";
+import { useThreadShellsForProjectRefs } from "../../state/entities";
 import { useConnectedEnvironmentIds, useEnvironmentIdentities } from "../../state/environments";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -81,11 +81,6 @@ type BotEnvironment = ReturnType<typeof useBotEnvironments>[number];
 export function useNonBotProjects(projects: readonly EnvironmentProject[]) {
   const environments = useBotEnvironments();
   return useMemo(() => excludeBotProjects(projects, environments), [projects, environments]);
-}
-
-function BotIconForProject({ environmentId, bot }: { environmentId: EnvironmentId; bot: Bot }) {
-  const project = useProject(scopeProjectRef(environmentId, bot.id));
-  return project ? <ProjectFavicon project={project} className="size-4 shrink-0" /> : <BotIcon />;
 }
 
 function BotGroup({ environment, showLabel }: { environment: BotEnvironment; showLabel: boolean }) {
@@ -194,7 +189,7 @@ function BotGroup({ environment, showLabel }: { environment: BotEnvironment; sho
                       isActive={selectedBot === bot.id}
                       onClick={() => open(bot.id)}
                     >
-                      <BotIconForProject environmentId={environmentId} bot={bot} />
+                      <Mochi bot={bot} mini />
                       <span translate="no" className="min-w-0 flex-1">
                         <span data-bot-name="" className="block truncate">
                           {bot.name}
@@ -210,9 +205,13 @@ function BotGroup({ environment, showLabel }: { environment: BotEnvironment; sho
                       ) : bot.folderStatus === "missing" ? (
                         <span className="shrink-0 text-xs text-destructive">フォルダなし</span>
                       ) : status === "needsYou" ? (
-                        <span className="shrink-0 text-xs text-warning-foreground">要確認</span>
+                        <span className="shrink-0 text-xs text-warning-foreground">
+                          <span aria-hidden="true">◆ </span>要確認
+                        </span>
                       ) : status === "working" ? (
-                        <span className="shrink-0 text-xs text-info-foreground">作業中</span>
+                        <span className="shrink-0 text-xs text-info-foreground">
+                          <span aria-hidden="true">● </span>作業中
+                        </span>
                       ) : status === "failed" ? (
                         <span className="shrink-0 text-xs text-destructive">失敗</span>
                       ) : null}

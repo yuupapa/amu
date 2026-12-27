@@ -1,0 +1,59 @@
+@media (prefers-reduced-motion: no-preference) {
+  [data-mochi] [data-mochi-part="eye"] {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: mochi-blink 4s 2;
+  }
+  [data-mochi] [data-mochi-part="body"] {
+    transform-origin: 60px 104px;
+    animation: mochi-breathe 3s ease-in-out 3;
+  }
+  [data-mochi="working"] [data-mochi-part="body"] {
+    animation: mochi-work 0.7s ease-in-out 6;
+  }
+  [data-mochi="working"] [data-mochi-part="prop"] {
+    transform-origin: 97px 78px;
+    animation: mochi-swing 0.7s ease-in-out 6;
+  }
+  [data-mochi="needsYou"] [data-mochi-part="wave"] {
+    transform-origin: 28px 78px;
+    animation: mochi-wave 0.8s ease-in-out 4;
+  }
+  [data-mochi="done"] [data-mochi-part="all"] {
+    animation: mochi-jump 1s ease-in-out 2;
+  }
+}
+@keyframes mochi-blink {
+  94%,
+  100% {
+    transform: scaleY(1);
+  }
+  97% {
+    transform: scaleY(0.1);
+  }
+}
+@keyframes mochi-breathe {
+  50% {
+    transform: scale(1.02, 0.975);
+  }
+}
+@keyframes mochi-work {
+  50% {
+    transform: rotate(-3deg);
+  }
+}
+@keyframes mochi-swing {
+  50% {
+    transform: rotate(16deg);
+  }
+}
+@keyframes mochi-wave {
+  50% {
+    transform: rotate(-22deg);
+  }
+}
+@keyframes mochi-jump {
+  45% {
+    transform: translateY(-9px);
+  }
+}

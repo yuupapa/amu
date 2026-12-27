@@ -4,6 +4,7 @@ import {
   AuthFilesystemReadScope,
   AuthOrchestrationReadScope,
   type Bot,
+  type BotAppearance,
   type EnvironmentId,
   type ModelSelection,
   type RuntimeMode,
@@ -63,6 +64,8 @@ import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "~/state/server";
 import { useEnvironmentScope } from "~/state/session";
 import { shellEnvironment } from "~/state/shell";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { MochiPicker } from "./MochiPicker";
+import { sameAppearance } from "./mochiAppearance";
 import { lookAroundChange } from "./botLookAround";
 import { botErrorMessage, chooseBotModel, isBotError } from "./botPresentation";
 import { rebaseProfileDraft, type ProfileDraft } from "./botProfileDraft";
@@ -128,6 +131,7 @@ export function BotEditorDialog({
   );
 
   const [clientRequestId] = useState(randomUUID);
+  const [appearance, setAppearance] = useState<BotAppearance | null>(bot?.appearance ?? null);
   const [name, setName] = useState(bot?.name ?? "");
   const [newSoul, setNewSoul] = useState("");
   const [draft, setDraft] = useState<ProfileDraft | null>(null);
@@ -171,6 +175,7 @@ export function BotEditorDialog({
     draft && (draft.soul !== draft.base.soul || draft.memory !== draft.base.memory);
   const blockedDraft = changedText && (!canReadProfile || !canWrite);
   const conflict = changedText && profile && draft.base.revision !== profile.revision;
+  const changedAppearance = !sameAppearance(appearance, bot?.appearance ?? null);
   const changedName = name.trim() !== (bot?.name ?? "");
   const changedMode = mode !== (bot?.runtimeMode ?? "approval-required");
   const lookAroundSettings = {
@@ -188,7 +193,14 @@ export function BotEditorDialog({
     enabled: true,
   });
   const dirty = Boolean(
-    changedName || changedMode || model || changedText || newSoul || path || change !== "unchanged",
+    changedAppearance ||
+    changedName ||
+    changedMode ||
+    model ||
+    changedText ||
+    newSoul ||
+    path ||
+    change !== "unchanged",
   );
   const skillsPath = bot && bot.workspaceRoot + "/.agents/skills";
 
@@ -285,11 +297,12 @@ export function BotEditorDialog({
         saved = result.value;
         setBot(saved);
       }
-      if (changedName || model || changedMode) {
+      if (changedAppearance || changedName || model || changedMode) {
         const result = await update({
           environmentId,
           input: {
             botId: bot.id,
+            ...(changedAppearance ? { appearance } : {}),
             ...(changedName ? { name: name.trim() } : {}),
             ...(model ? { modelSelection: model } : {}),
             ...(changedMode ? { runtimeMode: mode } : {}),
@@ -361,6 +374,12 @@ export function BotEditorDialog({
                   placeholder="例　調査担当"
                 />
               </div>
+              {bot && bot.appearance !== undefined && (
+                <MochiPicker
+                  bot={{ id: bot.id, name: name.trim(), appearance }}
+                  onChange={setAppearance}
+                />
+              )}
               {bot && !canReadProfile ? (
                 <p role="status">この接続では役割と記憶を表示・編集できません。</p>
               ) : bot && !text ? (

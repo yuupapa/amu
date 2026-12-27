@@ -7,7 +7,8 @@ import {
 } from "@t3tools/client-runtime/state/shell";
 import type { Bot, EnvironmentId } from "@t3tools/contracts";
 import { ChevronRightIcon, MessagesSquareIcon } from "lucide-react";
-import { useMemo, useState } from "react";
+import { mochiState, type MochiState } from "./mochiAppearance";
+import { type ReactNode, useMemo, useState } from "react";
 import { Button } from "../../components/ui/button";
 import {
   Dialog,
@@ -162,6 +163,7 @@ function BotChatList({ bot, environmentId }: { bot: Bot; environmentId: Environm
 }
 
 export function BotBoard({
+  renderOverview,
   environmentId,
   bot,
   connected,
@@ -169,6 +171,7 @@ export function BotBoard({
   environmentId: EnvironmentId;
   bot: Bot;
   connected: boolean;
+  renderOverview: (state: MochiState) => ReactNode;
 }) {
   const threads = useThreadShells();
   const projects = useProjects();
@@ -202,6 +205,7 @@ export function BotBoard({
   );
   return (
     <>
+      {renderOverview(ready && connected ? mochiState(board) : "idle")}
       {!connected && <p role="alert">接続が切れました。再接続後に最新の状態を確認してください。</p>}
       {routing.error && (
         <p role="alert">
