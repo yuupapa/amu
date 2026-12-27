@@ -25,14 +25,17 @@ it("keeps the seed across renames and gives named props priority", () => {
   ).toBe(8);
 });
 it("prioritizes attention, work and recent results in that order", () => {
-  const board = { needsYou: [1], working: [1], done: [1] };
-  expect(mochiState(board)).toBe("needsYou");
+  const updatedAt = "2026-12-27T00:00:00.000Z";
+  const now = Date.parse(updatedAt) + 9 * 60_000;
+  const board = { needsYou: [1], working: [1], done: [{ latestRun: null, updatedAt }] };
+  expect(mochiState(board, now)).toBe("needsYou");
   board.needsYou.pop();
-  expect(mochiState(board)).toBe("working");
+  expect(mochiState(board, now)).toBe("working");
   board.working.pop();
-  expect(mochiState(board)).toBe("done");
+  expect(mochiState(board, now)).toBe("done");
+  expect(mochiState(board, now + 60_000)).toBe("idle");
   board.done.pop();
-  expect(mochiState(board)).toBe("idle");
+  expect(mochiState(board, now)).toBe("idle");
 });
 it("previews a custom choice, keeps other choices and resets to automatic", () => {
   function Editor() {

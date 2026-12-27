@@ -48,6 +48,7 @@ const paint = {
   seal: "#ce4d52",
   blush: "#ff8f8f",
   spark: "#f7b52c",
+  sky: "#a9d8f7",
 };
 const props: Record<BotAppearance["prop"], ReactNode> = {
   fan: (
@@ -251,6 +252,14 @@ export function Mochi({
             </>
           ))}
       </g>
+      {state === "working" && !mini && (
+        <>
+          <rect x="1" y="9" width="34" height="19" rx="9.5" fill={paint.sky} />
+          {[10, 18, 26].map((x) => (
+            <circle key={x} cx={x} cy="18.5" r="2.6" fill={ink} />
+          ))}
+        </>
+      )}
       {wait && (
         <>
           <circle cx="104" cy="22" r="13" fill={paint.spark} />

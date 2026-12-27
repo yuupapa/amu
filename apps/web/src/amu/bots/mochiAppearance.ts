@@ -1,15 +1,22 @@
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { BotAppearance, type Bot } from "@t3tools/contracts";
 
 export type MochiBot = Pick<Bot, "id" | "name" | "appearance">;
 export type MochiState = "idle" | "working" | "needsYou" | "done";
+const CELEBRATE_MS = 10 * 60_000;
+/** The board keeps results for a week; the character celebrates only a fresh one. */
 export function mochiState(
-  board: Record<"working" | "needsYou" | "done", readonly unknown[]>,
+  board: Record<"working" | "needsYou", readonly unknown[]> & {
+    readonly done: ReadonlyArray<Pick<EnvironmentThreadShell, "latestRun" | "updatedAt">>;
+  },
+  now: number,
 ): MochiState {
+  const latest = board.done[0];
   return board.needsYou.length
     ? "needsYou"
     : board.working.length
       ? "working"
-      : board.done.length
+      : latest && now - Date.parse(latest.latestRun?.completedAt ?? latest.updatedAt) < CELEBRATE_MS
         ? "done"
         : "idle";
 }

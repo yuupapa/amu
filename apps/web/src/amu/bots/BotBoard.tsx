@@ -205,7 +205,7 @@ export function BotBoard({
   );
   return (
     <>
-      {renderOverview(ready && connected ? mochiState(board) : "idle")}
+      {renderOverview(ready && connected ? mochiState(board, Date.parse(minute + ":00Z")) : "idle")}
       {!connected && <p role="alert">接続が切れました。再接続後に最新の状態を確認してください。</p>}
       {routing.error && (
         <p role="alert">
