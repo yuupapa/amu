@@ -99,6 +99,7 @@ import {
 } from "../state/entities";
 import { keepUnchangedLists, ThreadFolderDialog, useListedProjectIdOf } from "../amu/threadFolders";
 import { BotsSection, useNonBotProjects } from "../amu/bots/BotsSection";
+import { IdleProjectsSection, splitIdleProjects } from "../amu/idleProjects";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
@@ -229,6 +230,7 @@ import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrom
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useIsMobile } from "~/hooks/useMediaQuery";
 import { CommandDialogTrigger } from "./ui/command";
+import { useNowMinute } from "../hooks/useNowMinute";
 import { useClientSettings, useUpdateClientSettings } from "~/hooks/useSettings";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import {
@@ -3196,6 +3198,7 @@ interface SidebarProjectsContentProps {
   deleteThread: ReturnType<typeof useThreadActions>["deleteThread"];
   markThreadUnread: ReturnType<typeof useThreadActions>["markThreadUnread"];
   sortedProjects: readonly SidebarProjectSnapshot[];
+  idleProjects: readonly SidebarProjectSnapshot[];
   listedThreadsByProjectKey: ReadonlyMap<string, ReadonlyArray<SidebarThreadSummary>>;
   expandedThreadListsByProject: ReadonlySet<string>;
   activeRouteProjectKey: string | null;
@@ -3241,6 +3244,7 @@ const SidebarProjectsContent = memo(function SidebarProjectsContent(
     deleteThread,
     markThreadUnread,
     sortedProjects,
+    idleProjects,
     listedThreadsByProjectKey,
     expandedThreadListsByProject,
     activeRouteProjectKey,
@@ -3312,6 +3316,31 @@ const SidebarProjectsContent = memo(function SidebarProjectsContent(
       updateSettings({ sidebarThreadPreviewCount: count });
     },
     [updateSettings],
+  );
+
+  const renderProjectRow = (project: SidebarProjectSnapshot) => (
+    <SidebarProjectListRow
+      key={project.projectKey}
+      project={project}
+      listedThreads={listedThreadsByProjectKey.get(project.projectKey) ?? NO_LISTED_THREADS}
+      isThreadListExpanded={expandedThreadListsByProject.has(project.projectKey)}
+      activeRouteThreadKey={activeRouteProjectKey === project.projectKey ? routeThreadKey : null}
+      openPullRequestsInRightPanel={openPullRequestsInRightPanel}
+      newThreadShortcutLabel={newThreadShortcutLabel}
+      handleNewThread={handleNewThread}
+      archiveThread={archiveThread}
+      deleteThread={deleteThread}
+      markThreadUnread={markThreadUnread}
+      threadJumpLabelByKey={threadJumpLabelByKey}
+      attachThreadListAutoAnimateRef={attachThreadListAutoAnimateRef}
+      expandThreadListForProject={expandThreadListForProject}
+      collapseThreadListForProject={collapseThreadListForProject}
+      dragInProgressRef={dragInProgressRef}
+      suppressProjectClickAfterDragRef={suppressProjectClickAfterDragRef}
+      suppressProjectClickForContextMenuRef={suppressProjectClickForContextMenuRef}
+      isManualProjectSorting={isManualProjectSorting}
+      dragHandleProps={null}
+    />
   );
 
   return (
@@ -3459,36 +3488,13 @@ const SidebarProjectsContent = memo(function SidebarProjectsContent(
           </DndContext>
         ) : (
           <SidebarMenu ref={attachProjectListAutoAnimateRef}>
-            {sortedProjects.map((project) => (
-              <SidebarProjectListRow
-                key={project.projectKey}
-                project={project}
-                listedThreads={
-                  listedThreadsByProjectKey.get(project.projectKey) ?? NO_LISTED_THREADS
-                }
-                isThreadListExpanded={expandedThreadListsByProject.has(project.projectKey)}
-                activeRouteThreadKey={
-                  activeRouteProjectKey === project.projectKey ? routeThreadKey : null
-                }
-                openPullRequestsInRightPanel={openPullRequestsInRightPanel}
-                newThreadShortcutLabel={newThreadShortcutLabel}
-                handleNewThread={handleNewThread}
-                archiveThread={archiveThread}
-                deleteThread={deleteThread}
-                markThreadUnread={markThreadUnread}
-                threadJumpLabelByKey={threadJumpLabelByKey}
-                attachThreadListAutoAnimateRef={attachThreadListAutoAnimateRef}
-                expandThreadListForProject={expandThreadListForProject}
-                collapseThreadListForProject={collapseThreadListForProject}
-                dragInProgressRef={dragInProgressRef}
-                suppressProjectClickAfterDragRef={suppressProjectClickAfterDragRef}
-                suppressProjectClickForContextMenuRef={suppressProjectClickForContextMenuRef}
-                isManualProjectSorting={isManualProjectSorting}
-                dragHandleProps={null}
-              />
-            ))}
+            {sortedProjects.map(renderProjectRow)}
           </SidebarMenu>
         )}
+
+        <IdleProjectsSection count={idleProjects.length}>
+          <SidebarMenu>{idleProjects.map(renderProjectRow)}</SidebarMenu>
+        </IdleProjectsSection>
 
         {projectsLength === 0 && (
           <div className="px-2 pt-4 text-center text-secondary-label text-xs">No projects yet</div>
@@ -3850,6 +3856,18 @@ export default function LegacySidebar() {
     sidebarProjects,
     visibleThreads,
   ]);
+  // Amu: projects with no chat left fold away below the list (amu/idleProjects.tsx).
+  const today = useNowMinute().slice(0, 10);
+  const { active: activeProjects, idle: idleProjects } = useMemo(
+    () =>
+      splitIdleProjects({
+        projects: sortedProjects,
+        listedThreadsByProjectKey: threadsByProjectKey,
+        loadedEnvironmentIds: new Set(sidebarThreads.map((thread) => thread.environmentId)),
+        now: Date.parse(today),
+      }),
+    [today, sidebarThreads, sortedProjects, threadsByProjectKey],
+  );
   const isManualProjectSorting = sidebarProjectSortOrder === "manual";
   const visibleSidebarThreadKeys = useMemo(
     () =>
@@ -4198,7 +4216,8 @@ export default function LegacySidebar() {
         archiveThread={archiveThread}
         deleteThread={deleteThread}
         markThreadUnread={markThreadUnread}
-        sortedProjects={sortedProjects}
+        sortedProjects={activeProjects}
+        idleProjects={idleProjects}
         listedThreadsByProjectKey={threadsByProjectKey}
         expandedThreadListsByProject={expandedThreadListsByProject}
         activeRouteProjectKey={activeRouteProjectKey}
