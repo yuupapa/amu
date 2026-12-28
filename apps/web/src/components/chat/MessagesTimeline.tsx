@@ -1586,7 +1586,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     }
     return (
       <div className="flex h-full items-center justify-center">
-        <p className="text-sm text-muted-foreground/30">
+        <p className="px-4 text-center text-sm text-muted-foreground/30">
           Send a message to start the conversation.
         </p>
       </div>

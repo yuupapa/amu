@@ -60,7 +60,7 @@ export function CreatorChip({ threadRef }: { threadRef: ScopedThreadRef }) {
           }
         >
           <Clapperboard />
-          Creator
+          <span data-chip-label>Creator</span>
           {attention ? (
             <Badge variant="warning" size="sm">
               要確認

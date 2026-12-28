@@ -141,6 +141,7 @@ export function ChatCanvas({
         <div
           ref={widthProbeRef}
           aria-hidden
+          data-chat-lane-probe
           className="pointer-events-none invisible absolute h-0 w-(--chat-content-max-width) min-w-[40rem] box-content ps-3 sm:ps-12"
         />
         {children}

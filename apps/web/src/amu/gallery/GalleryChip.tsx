@@ -57,7 +57,7 @@ export function GalleryChip({ threadRef }: { threadRef: ScopedThreadRef }) {
           }
         >
           <Images />
-          ギャラリー
+          <span data-chip-label>ギャラリー</span>
         </TooltipTrigger>
         <TooltipPopup>{label}</TooltipPopup>
       </Tooltip>

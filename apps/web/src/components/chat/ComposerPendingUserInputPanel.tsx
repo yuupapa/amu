@@ -374,7 +374,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                     className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-accent disabled:opacity-50"
                     onClick={chooseCustom}
                   >
-                    <span className="font-semibold">
+                    <span className="shrink-0 font-semibold">
                       {choiceLetter(activeQuestion.options.length)}.
                     </span>
                     その他（自由入力）

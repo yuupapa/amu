@@ -313,7 +313,13 @@ function Count({ className, ...props }: ComponentProps<"span">) {
 }
 
 function Body({ className, ...props }: ComponentProps<"div">) {
-  return <div className={cn("min-w-0 ps-8 sm:ps-7", className)} {...props} />;
+  return (
+    <div
+      data-slot="composer-banner-body"
+      className={cn("min-w-0 ps-8 sm:ps-7", className)}
+      {...props}
+    />
+  );
 }
 
 function Dot({ className, ...props }: ComponentProps<"span">) {

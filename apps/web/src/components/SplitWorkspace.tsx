@@ -9,7 +9,7 @@ import { create } from "zustand";
 
 import { cn } from "~/lib/utils";
 import { isElectron } from "../env";
-import { ChatPaneContext, type ChatPaneContextValue } from "./ChatPaneContext";
+import { ChatPaneContext, isNarrowSplitPane, type ChatPaneContextValue } from "./ChatPaneContext";
 import type { ChatComposerHandle } from "./chat/ChatComposer";
 import {
   ComposerHandleContext,
@@ -171,14 +171,6 @@ export function SplitWorkspace() {
   );
 }
 
-/** Narrowest width a split pane is laid out at; narrower panes scale down. */
-const SPLIT_PANE_MIN_LAYOUT_WIDTH_PX = 480;
-
-function splitPaneScale(widthPx: number | null): number {
-  if (widthPx === null || widthPx <= 0 || widthPx >= SPLIT_PANE_MIN_LAYOUT_WIDTH_PX) return 1;
-  return widthPx / SPLIT_PANE_MIN_LAYOUT_WIDTH_PX;
-}
-
 function rectStyle(rect: SplitRect): React.CSSProperties {
   return {
     left: `${rect.left * 100}%`,
@@ -213,30 +205,28 @@ function SplitPane(props: {
     if (focused && appComposerRef) appComposerRef.current = paneComposerRef.current;
   }, [appComposerRef, focused, paneComposerRef]);
   const threadRef = target?.kind === "server" ? target.threadRef : null;
-  // Below the minimum width the pane keeps its layout and scales down as a
-  // whole (CSS zoom) instead of reflowing into a narrow, broken column.
-  const scale = splitPaneScale(props.widthPx);
-  const layoutWidthPx = props.widthPx === null ? null : Math.round(props.widthPx / scale);
-  const layoutHeightPx = props.heightPx === null ? null : Math.round(props.heightPx / scale);
+  // A narrow pane keeps the app's text size and wraps, so its chat grows
+  // taller instead of smaller. Never scale a pane down to make it fit.
   const context = useMemo<ChatPaneContextValue>(
     () => ({
       paneId,
       isFocused: focused,
       isSplit: true,
-      widthPx: layoutWidthPx,
-      heightPx: layoutHeightPx,
+      widthPx: props.widthPx,
+      heightPx: props.heightPx,
       // Not zeroed while unfocused: a pane focused by a click must not see
       // this change as a new request and pull focus away from the click.
       focusRequestId: props.focusRequestId,
       threadRef,
     }),
-    [focused, paneId, props.focusRequestId, layoutHeightPx, layoutWidthPx, threadRef],
+    [focused, paneId, props.focusRequestId, props.heightPx, props.widthPx, threadRef],
   );
 
   return (
     <div
       data-split-pane-id={paneId}
-      className="absolute flex min-h-0 min-w-0 flex-col overflow-hidden p-0.5"
+      data-split-pane-narrow={isNarrowSplitPane(context) || undefined}
+      className="absolute isolate flex min-h-0 min-w-0 flex-col overflow-hidden p-0.5"
       style={rectStyle(props.rect)}
       onPointerDownCapture={() => {
         if (!focused) useSplitLayoutStore.getState().focusPane(paneId);
@@ -254,7 +244,6 @@ function SplitPane(props: {
           "flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border",
           focused ? "border-primary/60" : "border-border/60",
         )}
-        style={scale < 1 ? { zoom: scale } : undefined}
       >
         <SplitPaneHeader
           paneId={paneId}

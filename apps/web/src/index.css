@@ -2484,6 +2484,45 @@ code {
   }
 }
 
+/* A narrow split pane keeps the text size and gives its width to the text
+   instead of the window-sized gutters. The breakpoints above follow the
+   window, so they cannot see how narrow a pane is. */
+[data-split-pane-narrow] {
+  .chat-composer-lane {
+    padding-inline-start: calc(0.75rem + var(--chat-lane-inset-start, 0px));
+    padding-inline-end: calc(0.75rem + var(--chat-lane-inset-end, 0px));
+  }
+  [data-chat-canvas] .messages-timeline-scroll {
+    padding-inline-start: calc(
+      0.75rem + var(--chat-lane-inset-start, 0px) - var(--chat-timeline-gutter, 0px)
+    );
+    padding-inline-end: calc(
+      0.75rem + var(--chat-lane-inset-end, 0px) - var(--chat-timeline-gutter, 0px)
+    );
+  }
+  [data-chat-lane-probe] {
+    padding-inline-start: 0.75rem;
+  }
+  [data-chat-header] {
+    padding-inline: 0.75rem;
+  }
+  [data-slot="composer-shell"] {
+    --chat-composer-drawer-inset: 0.75rem;
+  }
+  [data-slot="composer-banner-body"] {
+    padding-inline-start: 0.5rem;
+  }
+  /* A question's icon column is empty; line its label up with the question. */
+  [data-pending-question-panel] [data-composer-banner-row] {
+    --composer-banner-icon-column: 0.25rem;
+    min-height: 1.5rem;
+  }
+  /* The icon and its tooltip still name the button. */
+  [data-chat-header] [data-chip-label] {
+    display: none;
+  }
+}
+
 /* Amu theme corners. Unlayered like the stock --radius on :root, which would
    otherwise outrank a layered override. Simple has no artwork because its
    definition leaves sidebarArtwork unset. */

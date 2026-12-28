@@ -50,5 +50,12 @@ export function useChatPane(): ChatPaneContextValue {
 /** Below this height a split pane drops the new-thread headline so it cannot overlap the header. */
 export const SPLIT_PANE_DRAFT_HEADLINE_MIN_HEIGHT_PX = 520;
 
+/** Below this width a split pane trims its gutters and header so its text keeps its size. */
+export const SPLIT_PANE_NARROW_WIDTH_PX = 480;
+
+export function isNarrowSplitPane(pane: Pick<ChatPaneContextValue, "isSplit" | "widthPx">) {
+  return pane.isSplit && pane.widthPx !== null && pane.widthPx < SPLIT_PANE_NARROW_WIDTH_PX;
+}
+
 /** Below this width a split pane opens its right panel as a sheet. */
 export const SPLIT_PANE_INLINE_RIGHT_PANEL_MIN_WIDTH_PX = 760;
