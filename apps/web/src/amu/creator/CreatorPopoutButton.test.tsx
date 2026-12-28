@@ -61,53 +61,47 @@ afterEach(async () => {
 });
 
 describe("CreatorPoppedOutNotice", () => {
-  it("says where Creator is and brings its window forward or back", async () => {
+  it("shows where Creator is and only offers to bring its window forward", async () => {
     await act(() => {
       renderer = create(<CreatorPoppedOutNotice runtimeTabId="creator-tab" />);
     });
     const root = renderer!.root;
-    expect(root.findAllByType("p").map((node) => node.children)).toEqual([
-      ["Creatorは別ウィンドウで開いています"],
-      ["ウィンドウを閉じてもパネルに戻ります"],
-    ]);
-    const button = (label: string) =>
-      root.find((node) => node.props.onClick !== undefined && node.props.children === label);
+    expect(root.findByType("p").children).toEqual(["Creatorは別ウィンドウで開いています"]);
+    const button = root.findByType("button");
+    expect(button.children).toEqual(["Creatorウィンドウを表示"]);
 
-    await act(() => button("Creatorウィンドウを表示").props.onClick());
+    await act(() => button.props.onClick());
     expect(mocks.popOutCreator).toHaveBeenCalledExactlyOnceWith("creator-tab");
-    await act(() => button("パネルに戻す").props.onClick());
-    expect(mocks.returnCreator).toHaveBeenCalledExactlyOnceWith("creator-tab");
+    expect(mocks.returnCreator).not.toHaveBeenCalled();
   });
 });
 
 describe("CreatorPopoutButton", () => {
   const render = (poppedOut: boolean, disabledReason: string | null = null) =>
     act(() => {
-      renderer = create(
+      const element = (
         <CreatorPopoutButton
           runtimeTabId="creator-tab"
           poppedOut={poppedOut}
           disabledReason={disabledReason}
-        />,
+        />
       );
+      if (renderer) renderer.update(element);
+      else renderer = create(element);
     });
-  const button = () => renderer!.root.find((node) => node.props.type === "button");
+  const button = () => renderer!.root.findByType("button");
 
-  it("names its action in words, which change while popped out", async () => {
+  it("opens a separate window and then offers to focus it without returning to the panel", async () => {
     await render(false);
-    expect(
-      renderer!.root.findAll((node) => node.children.includes("別ウィンドウ")).length,
-    ).toBeGreaterThan(0);
+    expect(button().children).toContain("別ウィンドウ");
     await act(() => button().props.onClick());
     expect(mocks.popOutCreator).toHaveBeenCalledExactlyOnceWith("creator-tab");
-    await act(() => renderer?.unmount());
 
     await render(true);
-    expect(
-      renderer!.root.findAll((node) => node.children.includes("パネルに戻す")).length,
-    ).toBeGreaterThan(0);
+    expect(button().children).toContain("ウィンドウを表示");
     await act(() => button().props.onClick());
-    expect(mocks.returnCreator).toHaveBeenCalledExactlyOnceWith("creator-tab");
+    expect(mocks.popOutCreator.mock.calls).toEqual([["creator-tab"], ["creator-tab"]]);
+    expect(mocks.returnCreator).not.toHaveBeenCalled();
   });
 
   it("does nothing while disabled, and stays hoverable to say why", async () => {

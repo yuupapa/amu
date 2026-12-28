@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import * as Option from "effect/Option";
-import { act, type ReactNode } from "react";
+import { act, type ReactNode, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 import {
@@ -15,21 +15,34 @@ import { BotAutomation } from "./BotAutomation";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const state = vi.hoisted(() => ({
-  operate: true,
-  connected: true,
-  enabled: true,
-  synced: true,
   toggle: vi.fn(),
   run: vi.fn(),
   open: vi.fn(),
 }));
+
+// The real hooks notify subscribers even when BotAutomation's props stay the same.
+const initialFlags = { operate: true, connected: true, enabled: true, synced: true };
+let flags = initialFlags;
+const listeners = new Set<() => void>();
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+function useFlag(key: keyof typeof flags) {
+  return useSyncExternalStore(subscribe, () => flags[key]);
+}
+function updateFlags(changes: Partial<typeof flags>) {
+  flags = { ...flags, ...changes };
+  for (const listener of listeners) listener();
+}
+
 vi.mock("~/state/environments", () => ({
-  useEnvironment: () => ({ connection: { phase: state.connected ? "connected" : "offline" } }),
+  useEnvironment: () => ({ connection: { phase: useFlag("connected") ? "connected" : "offline" } }),
 }));
-vi.mock("@effect/atom-react", () => ({ useAtomValue: (value: boolean) => value }));
+vi.mock("@effect/atom-react", () => ({ useAtomValue: useFlag }));
 vi.mock("~/state/session", () => ({ useEnvironmentScope: () => true }));
 vi.mock("~/state/server", () => {
-  const command = { permissionAtom: () => state.operate };
+  const command = { permissionAtom: () => "operate" };
   return {
     serverEnvironment: {
       scheduledTasksLive: () => ({}),
@@ -49,7 +62,7 @@ vi.mock("~/state/query", () => ({
   useEnvironmentQuery: () => ({
     data: {
       tasks: [
-        { ...weekly, enabled: state.enabled },
+        { ...weekly, enabled: useFlag("enabled") },
         { ...weekly, id: patrolId, title: "旧名称の見回り", enabled: false },
         { ...weekly, projectId: "unrelated", title: "別のBotの仕事" },
       ],
@@ -61,7 +74,7 @@ vi.mock("~/state/query", () => ({
 vi.mock("~/state/threads", () => ({
   useEnvironmentThread: () => ({
     error: Option.none(),
-    status: state.synced ? "live" : "cached",
+    status: useFlag("synced") ? "live" : "cached",
     data: Option.some({
       thread: { id: weekly.threadId, projectId: bot.id },
       runs: [
@@ -110,9 +123,9 @@ const weekly = {
 };
 beforeEach(() => {
   vi.clearAllMocks();
-  state.operate = state.connected = state.enabled = state.synced = true;
+  flags = initialFlags;
   state.toggle.mockImplementation(({ input }) => {
-    state.enabled = input.enabled;
+    updateFlags({ enabled: input.enabled });
     return { _tag: "Success" };
   });
 });
@@ -120,27 +133,22 @@ beforeEach(() => {
 it("checks the matched run on demand and keeps the patrol enabled across pause and resume", async () => {
   const host = document.createElement("div");
   const root = createRoot(host);
-  const render = () =>
-    act(() => root.render(<BotAutomation environmentId={environmentId} bot={bot} />));
   const action = (name: string) =>
     Array.from(host.querySelectorAll("button")).find((b) => b.textContent === name)!;
   try {
-    render();
+    act(() => root.render(<BotAutomation environmentId={environmentId} bot={bot} />));
     expect(host.textContent).toContain("起動済み");
     expect(host.textContent).not.toMatch(/別のBot|旧名称|実行に失敗|完了/);
-    state.synced = false;
+    act(() => updateFlags({ synced: false }));
     act(() => action("結果を確認").click());
     expect(host.textContent).toContain("結果を確認中");
-    state.synced = true;
-    render();
+    act(() => updateFlags({ synced: true }));
     expect(host.textContent).toContain("実行に失敗");
     expect(state.toggle).not.toHaveBeenCalled();
     await act(async () => action("一時停止").click());
-    render();
     expect(host.textContent).toContain("一時停止中");
     expect(host.textContent).toContain("見回り　オン");
     await act(async () => action("再開").click());
-    render();
     expect(state.toggle.mock.calls.map(([args]) => args.input)).toEqual([
       { id: "weekly", enabled: false },
       { id: "weekly", enabled: true },
@@ -156,17 +164,15 @@ it("checks the matched run on demand and keeps the patrol enabled across pause a
 it("does not offer mutations while read-only or disconnected", () => {
   const host = document.createElement("div");
   const root = createRoot(host);
-  state.operate = false;
-  const render = () =>
-    act(() => root.render(<BotAutomation environmentId={environmentId} bot={bot} />));
+  updateFlags({ operate: false });
   try {
-    render();
+    act(() => root.render(<BotAutomation environmentId={environmentId} bot={bot} />));
     expect(host.textContent).toContain("操作権限");
     expect(host.querySelectorAll("button:enabled")).toHaveLength(1);
     expect(host.querySelector("button:enabled")?.textContent).toBe("結果を確認");
-    state.connected = false;
-    state.operate = true;
-    render();
+    act(() => updateFlags({ operate: true }));
+    expect(host.querySelector('button[aria-label="週1回の整理を一時停止"]:enabled')).not.toBeNull();
+    act(() => updateFlags({ connected: false }));
     expect(host.textContent).toContain("再接続");
     expect(host.querySelectorAll("button:enabled")).toHaveLength(0);
   } finally {
