@@ -1,0 +1,38 @@
+{
+  "schema_version": "2.0",
+  "run_id": "desk-r2",
+  "project_name": "Amu Bot",
+  "test_mode": "hybrid",
+  "environment": "development",
+  "config_path": "docs/ut/ut.config.yaml",
+  "scenario_source": "docs/ut/scenarios/2026-12-28-moderator-r2.md",
+  "started_at": "2026-12-28T11:31:04+09:00",
+  "updated_at": "2026-12-28T11:41:55+09:00",
+  "status": "completed",
+  "participant_ids": [
+    "AI-01"
+  ],
+  "scenario_counts": {
+    "total": 5,
+    "completed": 5,
+    "with_friction": 0,
+    "failed_or_ng": 0,
+    "blocked": 0,
+    "skipped": 0,
+    "pending": 0
+  },
+  "completed_scenario_ids": [
+    "1",
+    "2",
+    "3",
+    "4",
+    "5"
+  ],
+  "pending_scenario_ids": [],
+  "created_test_data": [],
+  "cleanup_status": "dry-run only, retained for review",
+  "notes": [
+    "第1巡の開発データを再使用。開始時刻は最初のPC画面の記録時刻です。",
+    "追加試験で検索語と任意の判定を修正後に確認しました。"
+  ]
+}

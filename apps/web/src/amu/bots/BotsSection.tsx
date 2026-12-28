@@ -13,7 +13,8 @@ import {
 import { AuthOrchestrationReadScope, type EnvironmentId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { PlusIcon } from "lucide-react";
+import { chooseDeskFilter, useDesk } from "../phone/deskStore";
+import { ListChecks, PlusIcon } from "lucide-react";
 import { useContext, useMemo, useState } from "react";
 
 import { Mochi } from "./Mochi";
@@ -85,6 +86,8 @@ export function useNonBotProjects(projects: readonly EnvironmentProject[]) {
 
 function BotGroup({ environment, showLabel }: { environment: BotEnvironment; showLabel: boolean }) {
   const { environmentId, bots, label, loading, failed, canCreate, refresh } = environment;
+  const { counts, home, dock, filter } = useDesk();
+  const showFilters = home === environmentId || dock === environmentId;
   const folderHints = useMemo(() => botFolderHints(bots), [bots]);
   const [expanded, setExpanded] = useState(true);
   const { isMobile, setOpenMobile } = useSidebar();
@@ -178,6 +181,31 @@ function BotGroup({ environment, showLabel }: { environment: BotEnvironment; sho
       )}
       {expanded && rows.length > 0 ? (
         <SidebarMenu>
+          {(["全案件", "返事待ち", "停止中"] as const).map(
+            (state) =>
+              (state === "全案件" || showFilters) && (
+                <SidebarMenuItem key={state}>
+                  <SidebarMenuButton
+                    type="button"
+                    isActive={showFilters && filter === state}
+                    onClick={() => {
+                      if (isMobile) setOpenMobile(false);
+                      if (home && home !== environmentId) {
+                        const target = bots.find((b) => b.name === "参謀") ?? bots[0];
+                        if (target) open(target.id);
+                      }
+                      chooseDeskFilter(environmentId, state);
+                    }}
+                  >
+                    <ListChecks size={16} />
+                    <span className="flex-1">{state === "全案件" ? "全案件の仕事" : state}</span>
+                    {counts?.id === environmentId && state !== "全案件" && (
+                      <span>{state === "返事待ち" ? counts.waiting : counts.stopped}</span>
+                    )}
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              ),
+          )}
           {rows.map(({ bot, status }) => (
             <SidebarMenuItem key={bot.id}>
               <Tooltip>

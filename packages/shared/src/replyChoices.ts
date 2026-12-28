@@ -27,6 +27,9 @@ export function parseReplyChoices(text: string) {
 export function replyChoices(text: string) {
   const parsed = parseReplyChoices(text);
   if (!parsed) return null;
-  if (parsed.body.includes("指示待ち")) return { ...parsed, optional: false };
-  return parsed.body.includes("返信は任意") ? { ...parsed, optional: true } : null;
+  // Earlier prose can mention either marker. Only the last one describes the closing list.
+  const required = parsed.body.lastIndexOf("指示待ち");
+  const optional = parsed.body.lastIndexOf("返信は任意");
+  if (required < 0 && optional < 0) return null;
+  return { ...parsed, optional: optional > required };
 }

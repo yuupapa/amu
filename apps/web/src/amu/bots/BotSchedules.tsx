@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { Bot, EnvironmentId, ScheduledTask, ScheduledTaskSchedule } from "@t3tools/contracts";
 import { Link, useBlocker } from "@tanstack/react-router";
+import * as Option from "effect/Option";
 import { PlusIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -10,7 +11,9 @@ import { taskToDraft } from "~/components/settings/scheduledTasksSettings.logic"
 import { Button } from "~/components/ui/button";
 import { requestConfirmDialog } from "~/confirmDialog";
 import { serverEnvironment } from "~/state/server";
+import { useEnvironmentThread } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { launchSummary, scheduledRunResult } from "./BotAutomationState";
 import { createSuggestionGuard, lookAroundStatus } from "./botLookAround";
 import { botScheduleDefaults } from "./botScheduleDefaults";
 
@@ -27,18 +30,34 @@ export function BotLookAround({
   bot,
   task,
   refresh,
+  ready = true,
+  onEdit,
 }: {
   environmentId: EnvironmentId;
   bot: Bot;
   task: ScheduledTask | undefined;
   refresh: () => void;
+  ready?: boolean;
+  onEdit?: (() => void) | null;
 }) {
   return (
     <section className="space-y-2 text-sm">
-      <h2 className="text-base font-semibold">見回り</h2>
-      {!bot.lookAround.enabled ? (
-        <p className="text-muted-foreground">オフです。「Bot を編集」で見回りを始められます。</p>
-      ) : !task ? (
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-sm font-semibold">
+          見回り　{bot.lookAround.enabled ? "オン" : "オフ"}
+        </h2>
+        {onEdit && (
+          <Button variant="outline" size="sm" onClick={onEdit}>
+            Bot を編集
+          </Button>
+        )}
+      </div>
+      <p className="text-xs text-muted-foreground">
+        {onEdit === null
+          ? "見回りの変更には操作権限が必要です。"
+          : "「Bot を編集」で見回りを切り替えられます。定期実行の設定は変わりません。"}
+      </p>
+      {!bot.lookAround.enabled || !ready ? null : !task ? (
         <div role="alert" className="flex flex-wrap items-center gap-2">
           <p>見回りの予定を確認できませんでした。接続を確認し、再読み込みしてください。</p>
           <Button size="sm" variant="outline" onClick={refresh}>
@@ -71,7 +90,9 @@ function LookAroundRun({
   const [submit] = useState(createSuggestionGuard);
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
-  const status = lookAroundStatus(task);
+  // This child is mounted only for an enabled Bot patrol. The private
+  // schedule row can have enabled=false even when the patrol is running.
+  const status = lookAroundStatus({ ...task, enabled: true });
   const enabled = canRun && folderReady && status.canRun && !pending;
   function runNow() {
     if (!enabled) return;
@@ -92,7 +113,12 @@ function LookAroundRun({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="space-y-1">
           <p role="status">
-            {pending ? "開始を確認しています。少しお待ちください。" : status.status}
+            {describeSchedule(task.schedule)} ・提案のみ
+            {pending
+              ? " ・開始を確認中"
+              : task.lastRunStatus === "never"
+                ? ""
+                : " ・" + status.status}
             {status.nextRunAt && (
               <>
                 {" "}
@@ -103,6 +129,12 @@ function LookAroundRun({
               </>
             )}
           </p>
+          {task.lastRunAt && (
+            <p className="text-xs text-muted-foreground">
+              前回の起動　
+              <ScheduleTime value={task.lastRunAt} />
+            </p>
+          )}
           <p className="text-xs text-muted-foreground">
             {task.lastRunStatus === "running"
               ? "見回り中です。報告が届いたら「提案」を確認してください。"
@@ -141,6 +173,73 @@ function describeSchedule(schedule: ScheduledTaskSchedule) {
       ? "毎日"
       : days.map((day) => "日月火水木金土"[day]).join("・");
   return `${when} ${schedule.timeOfDay}`;
+}
+
+function ScheduleTime({ value }: { value: string | null }) {
+  return value && Number.isFinite(Date.parse(value)) ? (
+    <time dateTime={value}>{nextRunTime.format(Date.parse(value))}</time>
+  ) : (
+    "不明"
+  );
+}
+
+// Subscribe to the bound conversation only when its result is requested.
+// Never infer success from the most recent turn or from a stale snapshot.
+function RunResult({ task, environmentId }: { task: ScheduledTask; environmentId: EnvironmentId }) {
+  const state = useEnvironmentThread(environmentId, task.threadId);
+  if (state.status === "deleted" || Option.isSome(state.error)) return "不明";
+  if (state.status !== "live") return "結果を確認中…";
+  const data = Option.getOrNull(state.data);
+  if (!data || data.thread.id !== task.threadId || data.thread.projectId !== task.projectId)
+    return "不明";
+  return scheduledRunResult(task, data.runs);
+}
+
+function ScheduleHistory({
+  task,
+  environmentId,
+}: {
+  task: ScheduledTask;
+  environmentId: EnvironmentId;
+}) {
+  const [inspect, setInspect] = useState(false);
+  const summary = launchSummary(task);
+  return (
+    <dl className="mt-2 grid grid-cols-[auto_1fr] items-baseline gap-x-3 gap-y-1 text-xs">
+      <dt className="text-muted-foreground">次回</dt>
+      <dd>
+        {summary.next === task.nextRunAt ? <ScheduleTime value={task.nextRunAt} /> : summary.next}
+      </dd>
+      <dt className="text-muted-foreground">前回の起動</dt>
+      <dd>
+        {task.lastRunAt && (
+          <>
+            <ScheduleTime value={task.lastRunAt} /> ・
+          </>
+        )}
+        <span className={task.lastRunStatus === "failed" ? "text-destructive" : undefined}>
+          {summary.launch}
+        </span>
+      </dd>
+      <dt className="text-muted-foreground">仕事の結果</dt>
+      <dd aria-live="polite">
+        {summary.inspect && inspect ? (
+          <RunResult task={task} environmentId={environmentId} />
+        ) : summary.inspect ? (
+          <Button
+            variant="outline"
+            size="sm"
+            aria-label={task.title + "の結果を確認"}
+            onClick={() => setInspect(true)}
+          >
+            結果を確認
+          </Button>
+        ) : (
+          summary.result
+        )}
+      </dd>
+    </dl>
+  );
 }
 
 async function discard() {
@@ -183,7 +282,7 @@ export function BotSchedules({
   });
 
   async function add() {
-    if (busy) return;
+    if (!ready || busy || !canOpen || !canEdit || bot.folderStatus !== "ok") return;
     setBusy(true);
     setError("");
     // Resolve again in case another client has archived the home since this page opened.
@@ -197,7 +296,7 @@ export function BotSchedules({
   }
 
   async function pauseOrResume(task: ScheduledTask) {
-    if (busy) return;
+    if (!ready || busy || !canToggle || (!task.enabled && bot.folderStatus !== "ok")) return;
     setBusy(true);
     setError("");
     const result = await toggle({ environmentId, input: { id: task.id, enabled: !task.enabled } });
@@ -210,7 +309,7 @@ export function BotSchedules({
   return (
     <section className="space-y-3">
       <div className="flex items-center justify-between gap-2">
-        <h2 className="text-sm font-semibold">Bot schedules</h2>
+        <h2 className="text-sm font-semibold">定期実行</h2>
         <Button
           size="sm"
           variant="outline"
@@ -236,7 +335,7 @@ export function BotSchedules({
           key={task.id}
           className="flex flex-wrap items-center justify-between gap-2 border-b pb-3"
         >
-          <div className="min-w-0 space-y-1 text-sm">
+          <div className="min-w-0 flex-auto space-y-1 text-sm">
             {task.threadId ? (
               <Link
                 translate="no"
@@ -251,19 +350,23 @@ export function BotSchedules({
                 {task.title}
               </p>
             )}
-            <p className="text-xs text-muted-foreground">
-              {describeSchedule(task.schedule)}
-              {!task.enabled && " · 一時停止中"}
-              {task.lastRunStatus === "failed" && (
-                <span className="text-destructive"> · 前回失敗</span>
-              )}
-            </p>
+            <p className="text-xs text-muted-foreground">{describeSchedule(task.schedule)}</p>
+            {ready && (
+              <ScheduleHistory
+                key={task.id + ":" + task.lastRunAt}
+                task={task}
+                environmentId={environmentId}
+              />
+            )}
           </div>
           <div className="flex items-center gap-2">
             <Button
               variant="outline"
               size="sm"
-              disabled={busy || !canToggle || (!task.enabled && bot.folderStatus !== "ok")}
+              disabled={
+                !ready || busy || !canToggle || (!task.enabled && bot.folderStatus !== "ok")
+              }
+              aria-label={task.title + (task.enabled ? "を一時停止" : "を再開")}
               onClick={() => pauseOrResume(task)}
             >
               {task.enabled ? "一時停止" : "再開"}
@@ -271,7 +374,8 @@ export function BotSchedules({
             <Button
               size="sm"
               variant="ghost"
-              disabled={busy || !canEdit}
+              disabled={!ready || busy || !canEdit}
+              aria-label={task.title + "を編集"}
               onClick={() => setEditor({ task })}
             >
               編集

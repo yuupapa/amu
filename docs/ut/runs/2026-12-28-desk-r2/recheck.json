@@ -1,0 +1,76 @@
+{
+  "steps": [
+    [
+      12,
+      "字幕を少し大きく",
+      "仕事一覧\n返事待ち 1件 · 質問 1件　あとで 0件\n",
+      true,
+      "desk-qa-chief",
+      false
+    ],
+    "返事待ち\n停止中\n開始・再開待ち\n作業中\n結果を確認中\nあとで\n完了\n星空の短編 · 直接の依頼\n星座の図解\n停止中\n12/28 09:54\n停止・実行結果は直近14日分です。",
+    {
+      "width": 768,
+      "tab": "動画",
+      "position": 12,
+      "duration": 25,
+      "paused": true,
+      "visible": true,
+      "version": true,
+      "draft": "字幕を少し大きく",
+      "offerAdopt": false,
+      "head": "仕事一覧返事待ち 1件 · 質問 1件　あとで 0件",
+      "overflow": false
+    }
+  ],
+  "loops": [
+    {
+      "chat": true,
+      "panel": true,
+      "onlyStopped": true,
+      "closed": true,
+      "head": "返事待ち 1件 · 質問 1件",
+      "error": false
+    },
+    {
+      "chat": true,
+      "panel": true,
+      "onlyStopped": true,
+      "closed": true,
+      "head": "返事待ち 1件 · 質問 1件",
+      "error": false
+    },
+    {
+      "chat": true,
+      "panel": true,
+      "onlyStopped": true,
+      "closed": true,
+      "head": "返事待ち 1件 · 質問 1件",
+      "error": false
+    },
+    {
+      "chat": true,
+      "panel": true,
+      "onlyStopped": true,
+      "closed": true,
+      "head": "返事待ち 1件 · 質問 1件",
+      "error": false
+    },
+    {
+      "chat": true,
+      "panel": true,
+      "onlyStopped": true,
+      "closed": true,
+      "head": "返事待ち 1件 · 質問 1件",
+      "error": false
+    },
+    {
+      "chat": true,
+      "panel": true,
+      "onlyStopped": true,
+      "closed": true,
+      "head": "返事待ち 1件 · 質問 1件",
+      "error": false
+    }
+  ]
+}

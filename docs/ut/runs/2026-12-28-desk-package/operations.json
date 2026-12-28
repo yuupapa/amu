@@ -1,0 +1,821 @@
+{
+  "desktopAndMobile": {
+    "desktop": [
+      "返事待ち 1件 · 質問 1件",
+      "任意の返信　4件",
+      "仕事一覧\n返事待ち 1件 · 質問 1件　あとで 0件\n",
+      "星空の短編 · 直接の依頼\n星座の図解\n停止中\n12/28 11:41",
+      "送信"
+    ],
+    "twoQuestions": [
+      true,
+      true,
+      4
+    ],
+    "note": {
+      "width": 1280,
+      "tab": "動画",
+      "position": 12,
+      "duration": 25,
+      "paused": true,
+      "visible": true,
+      "version": true,
+      "draft": "字幕を少し大きく",
+      "offerAdopt": false,
+      "head": "仕事一覧\n返事待ち 1件 · 質問 1件　あとで 0件\n",
+      "overflow": false
+    },
+    "deferred": {
+      "width": 1280,
+      "tab": "動画",
+      "position": 12,
+      "duration": 25,
+      "paused": true,
+      "visible": true,
+      "version": true,
+      "draft": "字幕を少し大きく",
+      "offerAdopt": false,
+      "head": "仕事一覧\n返事待ち 0件 · 質問 0件　あとで 1件\n",
+      "overflow": false
+    },
+    "dbLater": {
+      "bots": 2,
+      "chats": 7,
+      "pending": 3,
+      "messages": 4,
+      "later": 1,
+      "runs": 1
+    },
+    "restored": {
+      "width": 1280,
+      "tab": "動画",
+      "position": 12,
+      "duration": 25,
+      "paused": true,
+      "visible": true,
+      "version": true,
+      "draft": "字幕を少し大きく",
+      "offerAdopt": false,
+      "head": "仕事一覧\n返事待ち 1件 · 質問 1件　あとで 0件\n",
+      "overflow": false
+    },
+    "dbRestored": {
+      "bots": 2,
+      "chats": 7,
+      "pending": 3,
+      "messages": 4,
+      "later": 0,
+      "runs": 1
+    },
+    "compact": [
+      "仕事",
+      "停止中",
+      1,
+      true,
+      false
+    ],
+    "tabletBack": {
+      "width": 768,
+      "tab": "動画",
+      "position": 12,
+      "duration": 25,
+      "paused": true,
+      "visible": true,
+      "version": true,
+      "draft": "字幕を少し大きく",
+      "offerAdopt": false,
+      "head": "仕事一覧返事待ち 1件 · 質問 1件　あとで 0件",
+      "overflow": false
+    },
+    "reopened": {
+      "width": 768,
+      "tab": "動画",
+      "position": 12,
+      "duration": 25,
+      "paused": true,
+      "visible": true,
+      "version": true,
+      "draft": "字幕を少し大きく",
+      "offerAdopt": false,
+      "head": "仕事一覧返事待ち 1件 · 質問 1件　あとで 0件",
+      "overflow": false
+    },
+    "afterSearch": [
+      "",
+      "停止中",
+      "再開待ち\n作業中\n結果を確認中\nあとで\n完了\n星空の短編 · 直接の依頼\n星座の図解\n停止中\n12/28 11:41\n停止・実行結果は直近14日分です。"
+    ],
+    "settingsProject": [
+      "/settings/projects",
+      "設定\n/\nプロジェクト\n\n設定を適用中：\nすべてのプロジェクト\n対象：\nすべての環境\n\n名前・アイコン・作業コピー・アクションを管理するプロジェクトを選んでください。\n\nものづくりの物語\n参謀\n整理Bot\n旧企画の控え\n星空の短編",
+      false
+    ],
+    "mstart": {
+      "width": 390,
+      "tab": "動画",
+      "position": 12,
+      "duration": 25,
+      "paused": true,
+      "visible": true,
+      "version": true,
+      "draft": "字幕を少し大きく",
+      "offerAdopt": false,
+      "overflow": false
+    },
+    "mhidden": {
+      "width": 390,
+      "tab": "仕事",
+      "position": 12,
+      "duration": 25,
+      "paused": true,
+      "visible": false,
+      "version": false,
+      "draft": "字幕を少し大きく",
+      "offerAdopt": false,
+      "overflow": false
+    },
+    "mback": {
+      "width": 390,
+      "tab": "動画",
+      "position": 12,
+      "duration": 25,
+      "paused": true,
+      "visible": true,
+      "version": true,
+      "draft": "字幕を少し大きく",
+      "offerAdopt": false,
+      "overflow": false
+    },
+    "mreopen": {
+      "width": 390,
+      "tab": "動画",
+      "position": 12,
+      "duration": 25,
+      "paused": true,
+      "visible": true,
+      "version": true,
+      "draft": "字幕を少し大きく",
+      "offerAdopt": false,
+      "overflow": false
+    },
+    "playback": [
+      [
+        12,
+        4,
+        false,
+        0,
+        148
+      ],
+      [
+        12.553419,
+        4,
+        false,
+        0,
+        155
+      ],
+      [
+        12,
+        4,
+        false,
+        0,
+        303
+      ]
+    ],
+    "legacy": [
+      "Bots\n全案件の仕事\n参謀\n\nGPT-6.3-Astra\n\nホームチャットを開く\nすべてのチャット\nBot を編集\n確認が必要\n0件\n\n確認が必要な仕事はありません。ホームチャットで仕事を頼めます。",
+      true
+    ],
+    "sort": [
+      "desk-qa-sort",
+      "Bots\n整理Bot\n\nGPT-6.3-Astra\n\nホームチャットを開く\nすべてのチャット\nBot を編集\n確認が必要\n0件\n\n確認が必要な仕事はありません。ホームチャットで仕事を頼め",
+      true
+    ],
+    "dbPreRestart": {
+      "bots": 2,
+      "chats": 7,
+      "pending": 3,
+      "messages": 4,
+      "later": 0,
+      "runs": 1
+    },
+    "restartMobile": {
+      "width": 390,
+      "tab": "動画",
+      "position": 12,
+      "duration": 25,
+      "paused": true,
+      "visible": true,
+      "version": true,
+      "draft": "字幕を少し大きく",
+      "offerAdopt": false,
+      "overflow": false
+    },
+    "restartDesktop": [
+      "返事待ち 1件 · 質問 1件",
+      "任意の返信　4件",
+      true
+    ],
+    "idleExpanded": [
+      true,
+      true
+    ],
+    "idleCollapsed": [
+      false,
+      true
+    ],
+    "dbFinal": {
+      "bots": 2,
+      "chats": 7,
+      "pending": 3,
+      "messages": 4,
+      "later": 0,
+      "runs": 1
+    },
+    "playAfterRestart": {
+      "before": 12,
+      "after": 12.669433,
+      "ready": 1,
+      "err": 0,
+      "kept": true
+    }
+  },
+  "chatOpen": [
+    {
+      "logs": [
+        {
+          "key": "opening",
+          "round": 1,
+          "route": true,
+          "title": true,
+          "composer": true,
+          "crash": false
+        },
+        {
+          "key": "video",
+          "round": 1,
+          "route": true,
+          "title": true,
+          "composer": true,
+          "crash": false
+        },
+        {
+          "key": "poster",
+          "round": 1,
+          "route": true,
+          "title": true,
+          "composer": true,
+          "crash": false
+        },
+        {
+          "key": "captions",
+          "round": 1,
+          "route": true,
+          "title": true,
+          "composer": true,
+          "crash": false
+        },
+        {
+          "key": "opening",
+          "round": 2,
+          "route": true,
+          "title": true,
+          "composer": true,
+          "crash": false
+        },
+        {
+          "key": "video",
+          "round": 2,
+          "route": true,
+          "title": true,
+          "composer": true,
+          "crash": false
+        },
+        {
+          "key": "poster",
+          "round": 2,
+          "route": true,
+          "title": true,
+          "composer": true,
+          "crash": false
+        },
+        {
+          "key": "captions",
+          "round": 2,
+          "route": true,
+          "title": true,
+          "composer": true,
+          "crash": false
+        },
+        {
+          "key": "opening",
+          "round": 3,
+          "route": true,
+          "title": true,
+          "composer": true,
+          "crash": false
+        },
+        {
+          "key": "video",
+          "round": 3,
+          "route": true,
+          "title": true,
+          "composer": true,
+          "crash": false
+        },
+        {
+          "key": "poster",
+          "round": 3,
+          "route": true,
+          "title": true,
+          "composer": true,
+          "crash": false
+        },
+        {
+          "key": "captions",
+          "round": 3,
+          "route": true,
+          "title": true,
+          "composer": true,
+          "crash": false
+        },
+        {
+          "key": "opening",
+          "round": 4,
+          "route": true,
+          "title": true,
+          "composer": true,
+          "crash": false
+        },
+        {
+          "key": "video",
+          "round": 4,
+          "route": true,
+          "title": true,
+          "composer": true,
+          "crash": false
+        },
+        {
+          "key": "poster",
+          "round": 4,
+          "route": true,
+          "title": true,
+          "composer": true,
+          "crash": false
+        },
+        {
+          "key": "captions",
+          "round": 4,
+          "route": true,
+          "title": true,
+          "composer": true,
+          "crash": false
+        },
+        {
+          "key": "opening",
+          "round": 5,
+          "route": true,
+          "title": true,
+          "composer": true,
+          "crash": false
+        },
+        {
+          "key": "video",
+          "round": 5,
+          "route": true,
+          "title": true,
+          "composer": true,
+          "crash": false
+        },
+        {
+          "key": "poster",
+          "round": 5,
+          "route": true,
+          "title": true,
+          "composer": true,
+          "crash": false
+        },
+        {
+          "key": "captions",
+          "round": 5,
+          "route": true,
+          "title": true,
+          "composer": true,
+          "crash": false
+        },
+        {
+          "key": "opening",
+          "round": 6,
+          "route": true,
+          "title": true,
+          "composer": true,
+          "crash": false
+        },
+        {
+          "key": "video",
+          "round": 6,
+          "route": true,
+          "title": true,
+          "composer": true,
+          "crash": false
+        },
+        {
+          "key": "poster",
+          "round": 6,
+          "route": true,
+          "title": true,
+          "composer": true,
+          "crash": false
+        },
+        {
+          "key": "captions",
+          "round": 6,
+          "route": true,
+          "title": true,
+          "composer": true,
+          "crash": false
+        }
+      ],
+      "errors": []
+    },
+    {
+      "logs": [
+        {
+          "key": "opening",
+          "round": 1,
+          "route": true,
+          "title": true,
+          "composer": true,
+          "crash": false
+        },
+        {
+          "key": "video",
+          "round": 1,
+          "route": true,
+          "title": true,
+          "composer": true,
+          "crash": false
+        },
+        {
+          "key": "poster",
+          "round": 1,
+          "route": true,
+          "title": true,
+          "composer": true,
+          "crash": false
+        },
+        {
+          "key": "captions",
+          "round": 1,
+          "route": true,
+          "title": true,
+          "composer": true,
+          "crash": false
+        },
+        {
+          "key": "opening",
+          "round": 2,
+          "route": true,
+          "title": true,
+          "composer": true,
+          "crash": false
+        },
+        {
+          "key": "video",
+          "round": 2,
+          "route": true,
+          "title": true,
+          "composer": true,
+          "crash": false
+        },
+        {
+          "key": "poster",
+          "round": 2,
+          "route": true,
+          "title": true,
+          "composer": true,
+          "crash": false
+        },
+        {
+          "key": "captions",
+          "round": 2,
+          "route": true,
+          "title": true,
+          "composer": true,
+          "crash": false
+        },
+        {
+          "key": "opening",
+          "round": 3,
+          "route": true,
+          "title": true,
+          "composer": true,
+          "crash": false
+        },
+        {
+          "key": "video",
+          "round": 3,
+          "route": true,
+          "title": true,
+          "composer": true,
+          "crash": false
+        },
+        {
+          "key": "poster",
+          "round": 3,
+          "route": true,
+          "title": true,
+          "composer": true,
+          "crash": false
+        },
+        {
+          "key": "captions",
+          "round": 3,
+          "route": true,
+          "title": true,
+          "composer": true,
+          "crash": false
+        },
+        {
+          "key": "opening",
+          "round": 4,
+          "route": true,
+          "title": true,
+          "composer": true,
+          "crash": false
+        },
+        {
+          "key": "video",
+          "round": 4,
+          "route": true,
+          "title": true,
+          "composer": true,
+          "crash": false
+        },
+        {
+          "key": "poster",
+          "round": 4,
+          "route": true,
+          "title": true,
+          "composer": true,
+          "crash": false
+        },
+        {
+          "key": "captions",
+          "round": 4,
+          "route": true,
+          "title": true,
+          "composer": true,
+          "crash": false
+        },
+        {
+          "key": "opening",
+          "round": 5,
+          "route": true,
+          "title": true,
+          "composer": true,
+          "crash": false
+        },
+        {
+          "key": "video",
+          "round": 5,
+          "route": true,
+          "title": true,
+          "composer": true,
+          "crash": false
+        },
+        {
+          "key": "poster",
+          "round": 5,
+          "route": true,
+          "title": true,
+          "composer": true,
+          "crash": false
+        },
+        {
+          "key": "captions",
+          "round": 5,
+          "route": true,
+          "title": true,
+          "composer": true,
+          "crash": false
+        },
+        {
+          "key": "opening",
+          "round": 6,
+          "route": true,
+          "title": true,
+          "composer": true,
+          "crash": false
+        },
+        {
+          "key": "video",
+          "round": 6,
+          "route": true,
+          "title": true,
+          "composer": true,
+          "crash": false
+        },
+        {
+          "key": "poster",
+          "round": 6,
+          "route": true,
+          "title": true,
+          "composer": true,
+          "crash": false
+        },
+        {
+          "key": "captions",
+          "round": 6,
+          "route": true,
+          "title": true,
+          "composer": true,
+          "crash": false
+        }
+      ],
+      "errors": []
+    }
+  ],
+  "panelRoundTrips": [
+    {
+      "chat": true,
+      "panel": true,
+      "onlyStopped": true,
+      "closed": true,
+      "head": "返事待ち 1件 · 質問 1件",
+      "error": false
+    },
+    {
+      "chat": true,
+      "panel": true,
+      "onlyStopped": true,
+      "closed": true,
+      "head": "返事待ち 1件 · 質問 1件",
+      "error": false
+    },
+    {
+      "chat": true,
+      "panel": true,
+      "onlyStopped": true,
+      "closed": true,
+      "head": "返事待ち 1件 · 質問 1件",
+      "error": false
+    },
+    {
+      "chat": true,
+      "panel": true,
+      "onlyStopped": true,
+      "closed": true,
+      "head": "返事待ち 1件 · 質問 1件",
+      "error": false
+    },
+    {
+      "chat": true,
+      "panel": true,
+      "onlyStopped": true,
+      "closed": true,
+      "head": "返事待ち 1件 · 質問 1件",
+      "error": false
+    },
+    {
+      "chat": true,
+      "panel": true,
+      "onlyStopped": true,
+      "closed": true,
+      "head": "返事待ち 1件 · 質問 1件",
+      "error": false
+    }
+  ],
+  "settings": {
+    "results": [
+      {
+        "label": "一般",
+        "page": "general",
+        "route": true,
+        "heading": "設定 / 一般",
+        "text": 2457,
+        "crash": false
+      },
+      {
+        "label": "外観",
+        "page": "appearance",
+        "route": true,
+        "heading": "設定 / 外観",
+        "text": 1719,
+        "crash": false
+      },
+      {
+        "label": "キーボードショートカット",
+        "page": "keybindings",
+        "route": true,
+        "heading": "設定 / キーボードショートカット",
+        "text": 3628,
+        "crash": false
+      },
+      {
+        "label": "画面キャプチャ",
+        "page": "snap-shot",
+        "route": true,
+        "heading": "設定 / 画面キャプチャ",
+        "text": 73,
+        "crash": false
+      },
+      {
+        "label": "プロバイダー",
+        "page": "providers",
+        "route": true,
+        "heading": "設定 / プロバイダー",
+        "text": 731,
+        "crash": false
+      },
+      {
+        "label": "連携",
+        "page": "integrations",
+        "route": true,
+        "heading": "設定 / 連携",
+        "text": 1858,
+        "crash": false
+      },
+      {
+        "label": "予定タスク",
+        "page": "scheduled-tasks",
+        "route": true,
+        "heading": "設定 / 予定タスク",
+        "text": 110,
+        "crash": false
+      },
+      {
+        "label": "オーケストレーション",
+        "page": "orchestration",
+        "route": true,
+        "heading": "設定 / オーケストレーション",
+        "text": 1371,
+        "crash": false
+      },
+      {
+        "label": "ソース管理",
+        "page": "source-control",
+        "route": true,
+        "heading": "設定 / ソース管理",
+        "text": 1884,
+        "crash": false
+      },
+      {
+        "label": "保存領域",
+        "page": "storage",
+        "route": true,
+        "heading": "設定 / 保存領域",
+        "text": 679,
+        "crash": false
+      },
+      {
+        "label": "接続",
+        "page": "connections",
+        "route": true,
+        "heading": "設定 / 接続",
+        "text": 234,
+        "crash": false
+      },
+      {
+        "label": "アーカイブ",
+        "page": "archived",
+        "route": true,
+        "heading": "設定 / アーカイブ",
+        "text": 94,
+        "crash": false
+      },
+      {
+        "label": "一般",
+        "page": "general",
+        "route": true,
+        "heading": "設定 / 一般",
+        "text": 2457,
+        "crash": false
+      },
+      {
+        "label": "診断を表示",
+        "page": "diagnostics",
+        "route": true,
+        "heading": "設定 / 診断",
+        "text": 63366,
+        "crash": false
+      },
+      {
+        "label": "一般",
+        "page": "general",
+        "route": true,
+        "heading": "設定 / 一般",
+        "text": 2465,
+        "crash": false
+      },
+      {
+        "label": "ライセンスを表示",
+        "page": "open-source-licenses",
+        "route": true,
+        "heading": "設定 / オープンソースライセンス",
+        "text": 23055,
+        "crash": false
+      }
+    ],
+    "errors": []
+  }
+}

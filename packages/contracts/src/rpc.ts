@@ -40,6 +40,9 @@ import * as RpcGroup from "effect/rpc/RpcGroup";
 import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
 import {
   NonNegativeInt,
+  PositiveInt,
+  IsoDateTime,
+  RunId,
   ThreadId,
   MessageId,
   RuntimeRequestId,
@@ -586,6 +589,8 @@ export const WS_METHODS = {
   scheduledTasksList: "scheduledTasks.list",
   scheduledTasksSubscribe: "scheduledTasks.subscribe",
   phoneInbox: "phone.inbox",
+  phoneMarks: "phone.marks",
+  setPhoneMark: "phone.setMark",
   phoneVideos: "phone.videos",
   botsList: "bots.list",
   botsSubscribe: "bots.subscribe",
@@ -1961,6 +1966,22 @@ const WsScheduledTasksSubscribeRpc = Rpc.make(WS_METHODS.scheduledTasksSubscribe
 });
 
 export class PhoneError extends Schema.TaggedError<PhoneError>()("PhoneError", {}) {}
+const PhoneMarkVersion = TrimmedNonEmptyString.check(Schema.isMaxLength(16384));
+const PhoneMark = Schema.Struct({
+  threadId: ThreadId,
+  action: Schema.Literals(["later", "confirm"]),
+  until: Schema.optional(IsoDateTime),
+  at: IsoDateTime,
+  version: PhoneMarkVersion,
+});
+export type PhoneMark = typeof PhoneMark.Type;
+const SetPhoneMarkInput = Schema.Struct({
+  threadId: ThreadId,
+  action: Schema.Literals(["later", "restore", "confirm", "undo"]),
+  runId: Schema.optional(RunId),
+  version: PhoneMarkVersion,
+});
+export type SetPhoneMarkInput = typeof SetPhoneMarkInput.Type;
 const PhoneThreads = Schema.Struct({
   threads: Schema.Array(
     Schema.Struct({ threadId: ThreadId, requestId: Schema.optional(RuntimeRequestId) }),
@@ -1969,6 +1990,7 @@ const PhoneThreads = Schema.Struct({
 export type PhoneThreads = typeof PhoneThreads.Type;
 const PhoneVideo = Schema.Struct({
   threadId: ThreadId,
+  revision: Schema.optional(Schema.String),
   at: Schema.String,
   path: Schema.String,
   name: Schema.String,
@@ -1983,6 +2005,7 @@ const PhoneCard = Schema.Struct({
     }),
   ),
   optional: Schema.optional(Schema.Boolean),
+  unavailable: Schema.optional(Schema.Boolean),
   threadId: ThreadId,
   at: Schema.String,
   kind: Schema.Literals(["question", "approval", "secret", "chat", "reply"]),
@@ -1990,6 +2013,7 @@ const PhoneCard = Schema.Struct({
   requestId: Schema.optional(RuntimeRequestId),
   messageId: Schema.optional(MessageId),
   questionId: Schema.optional(Schema.String),
+  questionCount: Schema.optional(PositiveInt),
   custom: Schema.optional(Schema.Boolean),
   options: Schema.optional(
     Schema.Array(
@@ -2232,6 +2256,16 @@ export const WsCreatorRpcGroup = RpcGroup.make(
 ).middleware(RpcScopeAuthorization);
 
 export const WsBotsRpcGroup = RpcGroup.make(
+  Rpc.make(WS_METHODS.phoneMarks, {
+    payload: Schema.Struct({}),
+    success: Schema.Array(PhoneMark),
+    error: Schema.Union([PhoneError, EnvironmentAuthorizationError]),
+  }),
+  Rpc.make(WS_METHODS.setPhoneMark, {
+    payload: SetPhoneMarkInput,
+    success: Schema.Void,
+    error: Schema.Union([PhoneError, EnvironmentAuthorizationError]),
+  }),
   Rpc.make(WS_METHODS.phoneInbox, {
     payload: PhoneThreads,
     success: Schema.Array(PhoneCard),

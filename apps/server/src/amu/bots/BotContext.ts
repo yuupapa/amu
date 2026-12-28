@@ -12,6 +12,10 @@ import { isLookAroundThread } from "./lookAround.ts";
 export const ensureBotRegistry = (sql: SqlClient.SqlClient) =>
   Effect.gen(function* () {
     // Keep the fork's tables out of upstream's numbered migration sequence.
+    yield* sql`CREATE TABLE IF NOT EXISTS amu_phone_marks (
+      thread_id TEXT PRIMARY KEY, action TEXT CHECK(action IN ('later','confirm')),
+      version TEXT, at TEXT NOT NULL, until_at TEXT
+    )`;
     yield* sql`CREATE TABLE IF NOT EXISTS amu_bots (
     project_id TEXT PRIMARY KEY, create_request_id TEXT NOT NULL UNIQUE, home_thread_id TEXT, runtime_mode TEXT NOT NULL,
     look_around_task_id TEXT, created_at TEXT NOT NULL, appearance TEXT

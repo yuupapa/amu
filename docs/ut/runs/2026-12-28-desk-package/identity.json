@@ -1,0 +1,9 @@
+{
+  "name": "Amu-0.0.93-mac-arm64.zip",
+  "version": "0.0.93",
+  "identifier": "local.amu.desktop",
+  "platform": "macOS arm64",
+  "zipBytes": 161264491,
+  "archiveSha256": "3fc0f1f4a8b3560dc5e9f0d0125be10c0fc5bb21d01ec2a740bffc2c9447438c",
+  "appAsarSha256": "a93c95644f2e697890e09355e8e51dee0f5c80366cf18e740fc56254f0935d66"
+}

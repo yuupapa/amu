@@ -1,9 +1,10 @@
+import * as NodeCrypto from "node:crypto";
+import * as NodeFSP from "node:fs/promises";
 import { PhoneError, type PhoneThreads, type PhoneVideo } from "@t3tools/contracts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -35,7 +36,6 @@ export function videoPaths(text: string) {
 
 export const makeVideos = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
-  const fs = yield* FileSystem.FileSystem;
   const paths = yield* Path.Path;
   const home = yield* HostProcess.HomeDirectory;
   return Effect.fn("Phone.videos")(
@@ -63,10 +63,23 @@ export const makeVideos = Effect.gen(function* () {
             const path = paths.resolve(root || "/", expanded);
             if (seen.has(path)) continue;
             seen.add(path);
-            const info = yield* fs.stat(path).pipe(Effect.orElseSucceed(() => null));
-            if (info?.type === "File")
+            // Effect FileSystem.Info drops ctime and sub-ms precision. Keep the full stat
+            // without reading every video into memory on every refresh.
+            const info = yield* Effect.tryPromise(() => NodeFSP.stat(path, { bigint: true })).pipe(
+              Effect.orElseSucceed(() => null),
+            );
+            if (info?.isFile())
               videos.push({
                 threadId,
+                revision: NodeCrypto.createHash("sha256")
+                  .update(
+                    JSON.stringify([
+                      threadId,
+                      path,
+                      ...[info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].map(String),
+                    ]),
+                  )
+                  .digest("hex"),
                 path,
                 name: paths.basename(path),
                 bytes: Number(info.size),

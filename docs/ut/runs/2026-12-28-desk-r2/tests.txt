@@ -1,0 +1,21 @@
+command vp test run apps/web/src/amu/phone/ apps/web/src/amu/bots/ apps/server/src/amu/phone/ apps/server/src/auth/RpcAuthorization.test.ts packages/client-runtime/src/state/{server,commandPermissions}.test.ts apps/web/src/components/ui/sidebarRail.test.tsx apps/web/src/components/threadSidebarWidth.test.ts apps/web/src/components/Sidebar.logic.test.ts packages/shared/src/replyChoices.test.ts
+ Test Files  28 passed (28)
+      Tests  303 passed (303)
+   Start at  11:37:08
+   Duration  8.19s (transform 46%, import 35%, environment 10%, setup 6%, tests 3%)
+Exit status 0. Node localStorage experimental warning in the test process.
+
+apps/server/src/auth/RpcAuthorization.ts:264:17: warning t3code(no-inline-schema-compile): Hoist Schema.decodeUnknownSync(...) to module scope: the compiled function is rebuilt on every call. Move it to a module-level const.
+apps/server/src/auth/RpcAuthorization.ts:284:26: warning t3code(no-inline-schema-compile): Hoist Schema.decodeUnknownSync(...) to module scope: the compiled function is rebuilt on every call. Move it to a module-level const.
+apps/server/src/ws.ts:11:13: warning eslint(no-unused-vars): Identifier 'Fiber' is imported but never used. help: Consider removing this import.
+apps/server/src/ws.ts:18:13: warning eslint(no-unused-vars): Identifier 'Schedule' is imported but never used. help: Consider removing this import.
+apps/server/src/ws.ts:1285:13: warning eslint(no-unused-vars): Variable 'projectSetupScriptRunner' is declared but never used. Unused variables should start with a '_'. help: Consider removing this declaration.
+packages/contracts/src/rpc.ts:343:8: warning unicorn(require-module-specifiers): Empty import specifier is not allowed help: Remove empty braces
+apps/web/src/components/AppSidebarLayout.tsx:287:5: warning react(set-state-in-effect): Calling setState synchronously within an effect can trigger cascading renders help: Effects should synchronize React with external systems. Calling setState synchronously inside an effect starts another render and is usually unnecessary. Derive the value during render, initialize state directly, or update it from the event that caused the change. Use an effect only when synchronizing with an external system.
+All matched files use the correct format.
+~/packages/shared$ tsc --noEmit ⊘ cache disabled
+~/packages/contracts$ tsc --noEmit ⊘ cache disabled
+~/packages/client-runtime$ tsc --noEmit ⊘ cache disabled
+~/apps/web$ tsc --noEmit ⊘ cache disabled
+~/apps/server$ tsc --noEmit ⊘ cache disabled
+git diff --check and type checks exited 0.

@@ -1089,6 +1089,15 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.scheduledTasksGetWebhookDelivery,
     }),
     botsLive,
+    phoneMarks: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:phone:marks",
+      tag: WS_METHODS.phoneMarks,
+      idleTtlMs: 0,
+    }),
+    setPhoneMark: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:phone:set-mark",
+      tag: WS_METHODS.setPhoneMark,
+    }),
     phoneInbox: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:phone:inbox",
       tag: WS_METHODS.phoneInbox,

@@ -14,9 +14,19 @@ it("shows a single choice, sends complex questions to chat, never exposes secret
     options: q.options,
     custom: true,
   });
-  expect(presentRequest({ type: "user_input_request", questions: [q, q] }).kind).toBe("chat");
+  expect(presentRequest({ type: "user_input_request", questions: [q, q] })).toEqual({
+    kind: "chat",
+    questionCount: 2,
+    text: "どれ？\nどれ？",
+  });
   expect(
     presentRequest({ type: "user_input_request", questions: [{ ...q, multiSelect: true }] }).kind,
+  ).toBe("chat");
+  expect(
+    presentRequest({
+      type: "user_input_request",
+      questions: [{ ...q, allowCustomAnswer: false, options: [] }],
+    }).kind,
   ).toBe("chat");
   expect(presentRequest({ type: "secret_request", value: "private" })).toEqual({
     kind: "secret",

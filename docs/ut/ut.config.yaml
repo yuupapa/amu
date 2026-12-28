@@ -1,0 +1,52 @@
+version: "2.0"
+project:
+  name: "Amu Bot"
+  type: "web-app"
+  root: "."
+
+test:
+  mode: "hybrid"
+  environment: "development"
+  base_url: "http://localhost:6931"
+  participant_profile: "制作中に複数の案件を確認する人の操作をAIが模擬"
+  participant_count: 1
+  moderator: "Codex"
+  locale: "ja-JP"
+
+sources:
+  requirements: ["docs/user/amu-phone.md"]
+  design: []
+  change_sources: ["git"]
+  requirement_id_pattern: ""
+
+artifacts:
+  root: "docs/ut"
+  format: "markdown"
+  create_participant_view: true
+  create_moderator_view: true
+
+execution:
+  order: ["non-mutating", "reversible-mutation", "irreversible-or-external-effect"]
+  allow_production_mutation: false
+  require_confirmation_for_external_effects: true
+
+test_data:
+  enabled: true
+  prefix: "desk-qa-"
+  cleanup: "assisted"
+  require_baseline: true
+  require_dry_run: true
+  require_explicit_approval: true
+
+observation:
+  capture_task_time: false
+  capture_quotes: true
+  capture_screenshots: "optional"
+  anonymize_participants: true
+  recording: "disabled"
+
+analysis:
+  frameworks: ["nielsen-10", "impact-effect-efficiency-satisfaction", "ux-five-planes"]
+  root_issue_target: "3-8"
+  confidence_levels: ["high", "medium", "low"]
+

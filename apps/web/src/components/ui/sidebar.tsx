@@ -17,7 +17,7 @@ import {
 } from "~/components/ui/sheet";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { useResizeDrag } from "~/hooks/useResizeDrag";
-import { useIsMobile } from "~/hooks/useMediaQuery";
+import { useIsMobile, useMediaQuery } from "~/hooks/useMediaQuery";
 import { getLocalStorageItem, setLocalStorageItem } from "~/hooks/useLocalStorage";
 import { resolveSidebarState, type ResponsiveSidebarState } from "./sidebarState";
 import * as Schema from "effect/Schema";
@@ -70,6 +70,7 @@ type SidebarResolvedResizableOptions = {
 };
 
 type SidebarInstanceContextProps = {
+  wideRail: boolean;
   resizable: SidebarResolvedResizableOptions | null;
   side: "left" | "right";
 };
@@ -214,9 +215,15 @@ function Sidebar({
       ...(options.shouldAcceptWidth ? { shouldAcceptWidth: options.shouldAcceptWidth } : {}),
     };
   }, [collapsible, isMobile, resizable]);
+  const compactOrTouch = useMediaQuery("(width < 1024px), (any-pointer: coarse)");
+  const wideRail =
+    compactOrTouch &&
+    state === "expanded" &&
+    resolvedResizable !== null &&
+    resolvedResizable.maxWidth > resolvedResizable.minWidth;
   const instanceContextValue = React.useMemo<SidebarInstanceContextProps>(
-    () => ({ side, resizable: resolvedResizable }),
-    [resolvedResizable, side],
+    () => ({ side, resizable: resolvedResizable, wideRail }),
+    [resolvedResizable, side, wideRail],
   );
 
   if (collapsible === "none") {
@@ -318,6 +325,9 @@ function Sidebar({
             className="flex h-full w-full flex-col bg-sidebar surface-grain group-data-[variant=floating]:rounded-lg group-data-[variant=floating]:border group-data-[variant=floating]:border-sidebar-border group-data-[variant=floating]:shadow-sm/5"
             data-sidebar="sidebar"
             data-slot="sidebar-inner"
+            // Reserve the extra 8px inside the sidebar. The handle must not
+            // reach farther into the first chat control or the last row action.
+            style={wideRail ? { [side === "left" ? "paddingRight" : "paddingLeft"]: 8 } : undefined}
           >
             {children}
           </div>
@@ -374,11 +384,13 @@ function SidebarRail({
   const suppressClickRef = React.useRef(false);
   const resolvedResizable = sidebarInstance?.resizable ?? null;
   const latestResizable = React.useRef(resolvedResizable);
-  const canResize = resolvedResizable !== null && open;
+  const fixedWidth =
+    resolvedResizable !== null && resolvedResizable.maxWidth <= resolvedResizable.minWidth;
+  const canResize = resolvedResizable !== null && open && !fixedWidth;
   const railLabel = canResize ? "Resize Sidebar" : "Toggle Sidebar";
   const railTitle = canResize ? "Drag to resize sidebar" : "Toggle Sidebar";
   const resize = useResizeDrag<HTMLButtonElement>((event) => {
-    if (!resolvedResizable || !open) return null;
+    if (!resolvedResizable || !canResize) return null;
     const rail = event.currentTarget;
     const wrapper = rail.closest<HTMLElement>("[data-slot='sidebar-wrapper']");
     const sidebarRoot = rail.closest<HTMLElement>("[data-slot='sidebar']");
@@ -451,14 +463,14 @@ function SidebarRail({
         });
       },
     };
-    // Toggling the sidebar cancels a drag so the inline width never pins a
-    // collapsed sidebar open.
-  }, String(open));
+    // Cancel a drag on collapse or when the viewport no longer allows resizing.
+  }, String(canResize));
+  const refreshDrag = resize.refresh;
   React.useLayoutEffect(() => {
     latestResizable.current = resolvedResizable;
     // Bounds follow the window; keep an active drag's inline width inside them.
-    resize.refresh();
-  }, [resolvedResizable]);
+    refreshDrag();
+  }, [resolvedResizable, refreshDrag]);
 
   const handleClick = React.useCallback(
     (event: React.MouseEvent<HTMLButtonElement>) => {
@@ -500,6 +512,10 @@ function SidebarRail({
     resolvedResizable.onResize?.(clampedWidth);
   }, [resolvedResizable]);
 
+  // A narrow viewport can leave exactly one allowed width. The regular
+  // sidebar toggle is still available, so do not intercept drags here.
+  if (open && fixedWidth) return null;
+
   return (
     <Tooltip>
       <TooltipTrigger
@@ -508,7 +524,11 @@ function SidebarRail({
             aria-label={railLabel}
             className={cn(
               /* disable pointer events only when offcanvas sidebar is collapsed, that's when the rail sits over the native scrollbar on windows and linux. icon mode stays fully clickable. */
-              "-translate-x-1/2 group-data-[side=left]:-right-4 absolute inset-y-0 z-20 hidden w-4 after:absolute after:inset-y-0 after:left-1/2 after:w-[2px] hover:after:bg-sidebar-border group-data-[side=right]:left-0 sm:flex [[data-collapsible=offcanvas][data-state=collapsed]_&]:pointer-events-none",
+              "absolute inset-y-0 z-20 hidden after:absolute after:inset-y-0 after:w-[2px] hover:after:bg-sidebar-border sm:flex [[data-collapsible=offcanvas][data-state=collapsed]_&]:pointer-events-none",
+              sidebarInstance?.wideRail
+                ? "group-data-[side=left]:-right-[8px] group-data-[side=left]:after:left-[16px] group-data-[side=right]:-left-[8px] group-data-[side=right]:after:left-[8px]"
+                : "-translate-x-1/2 group-data-[side=left]:-right-4 w-4 after:left-1/2 group-data-[side=right]:left-0",
+              canResize && "touch-pan-y",
               "[[data-panel-animations=true]_&]:transition-all [[data-panel-animations=true]_&]:[transition-duration:var(--panel-animation-duration)] [[data-panel-animations=true]_&]:ease-out",
               "in-data-[side=left]:cursor-w-resize in-data-[side=right]:cursor-e-resize",
               "[[data-side=left][data-state=collapsed]_&]:cursor-e-resize [[data-side=right][data-state=collapsed]_&]:cursor-w-resize",
@@ -519,6 +539,7 @@ function SidebarRail({
             )}
             data-sidebar="rail"
             data-slot="sidebar-rail"
+            style={sidebarInstance?.wideRail ? { width: 24 } : undefined}
             onClick={handleClick}
             onLostPointerCapture={(event) => {
               onLostPointerCapture?.(event);

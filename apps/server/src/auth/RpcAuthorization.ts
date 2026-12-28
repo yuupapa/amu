@@ -113,6 +113,8 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.scheduledTasksList]: AuthOrchestrationReadScope,
   [WS_METHODS.scheduledTasksSubscribe]: AuthOrchestrationReadScope,
   [WS_METHODS.phoneInbox]: AuthOrchestrationReadScope,
+  [WS_METHODS.phoneMarks]: AuthOrchestrationReadScope,
+  [WS_METHODS.setPhoneMark]: AuthOrchestrationOperateScope,
   [WS_METHODS.phoneVideos]: AuthOrchestrationReadScope,
   [WS_METHODS.botsList]: AuthOrchestrationReadScope,
   [WS_METHODS.botsSubscribe]: AuthOrchestrationReadScope,

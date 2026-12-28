@@ -86,6 +86,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.scheduledTasksList]: "scheduledTasks",
   [WS_METHODS.scheduledTasksSubscribe]: "scheduledTasks",
   [WS_METHODS.phoneInbox]: "bots",
+  [WS_METHODS.phoneMarks]: "bots",
+  [WS_METHODS.setPhoneMark]: "bots",
   [WS_METHODS.phoneVideos]: "bots",
   [WS_METHODS.botsList]: "bots",
   [WS_METHODS.botsSubscribe]: "bots",

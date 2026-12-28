@@ -1,0 +1,42 @@
+{
+  "runs": [
+    {
+      "ready": true,
+      "backend": true,
+      "mainWindow": true,
+      "rendererEvents": {
+        "created": 1,
+        "dom-ready": 1,
+        "sample": 8,
+        "destroyed": 1
+      },
+      "helperExtensionWarnings": 1,
+      "failedMainLoads": 0
+    },
+    {
+      "ready": true,
+      "backend": true,
+      "mainWindow": true,
+      "rendererEvents": {
+        "created": 1,
+        "dom-ready": 1,
+        "sample": 2,
+        "destroyed": 1
+      },
+      "helperExtensionWarnings": 0,
+      "failedMainLoads": 0
+    }
+  ],
+  "serverRpcRequestErrors": {
+    "projects.readFile": 7,
+    "preview.reportProfiles": 10,
+    "server.reportClientActivity": 1
+  },
+  "tests": 303,
+  "files": 28,
+  "sourceChecks": 44,
+  "signature": "codesign --verify --deep --strict, ad hoc, successful",
+  "installedAsarUnchanged": true,
+  "browser": "Amu preview, local packaged service",
+  "nativeWindowAutomation": false
+}

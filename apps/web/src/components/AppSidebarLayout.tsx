@@ -1,3 +1,4 @@
+import { WorkPanel } from "../amu/phone/WorkPanel";
 import { useAtomValue } from "@effect/atom-react";
 import { useAmuSettingDefaults } from "../amu/settingDefaults";
 import * as Schema from "effect/Schema";
@@ -346,6 +347,7 @@ export function AppSidebarLayout({ children }: { children: ReactNode }) {
           <SidebarRail onDoubleClick={resetSidebarWidth} />
         </Sidebar>
         {children}
+        {!isOnSettings && <WorkPanel />}
         <SidebarControl />
         <NavigationHistoryShortcuts />
         <MainAppLocationTracker />

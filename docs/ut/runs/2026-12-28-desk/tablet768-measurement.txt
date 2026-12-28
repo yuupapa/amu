@@ -1,0 +1,17 @@
+━━ ものさし v1.6.2 ━━
+散らかり度: 40（素点44＝減点の合計。30超は対数圧縮） / 定番度: 25 → 惜しい自己流象限（乱れを減らせば化ける）
+要素数: 416 | 色クラスタ11（似て非なる色6） | 余白14種 | 文字8段 | 角丸5種 | 影3種
+合格圏への道筋（→は上から順にそこまで直し切った場合の散らかり度。修理の順は下の「最優先3件」）: 文字サイズの段数過多 6件=24点→20✓合格線 ・ 似て非なる色 6件=12点→8 ・ 角丸の種類過多 2件=8点→0
+  ▼ 似て非なる色 6件（元色→寄せ先 使用箇所）: #FFFFFF→#FCFCFC span.truncate,button.peer/menu-button,#base-ui-_r_2p_ ・ #F5F8F8→#FCFCFC div._center_1yk2g_203 ・ #FAFAFA→#FCFCFC div.flex,#base-ui-_r_7_ > kbd.pointer-events-none ・ #E4E4E7→#FCFCFC main > header > button,main > section > article,article > fieldset > button ・ #E8F1F1→#FCFCFC div._center_1yk2g_203 > nav > button ・ #262626→#27272A span.truncate
+  ▼ 文字サイズ 役割内の割れ 6（全ページ8段・採点は役割内だけ）: h1 2段→1（15(1 div > h1 > span) 20(1 header > div > h1)） ・ 釦 5段→2（8.3(3 text.font-mono) 12(2 #base-ui-_r_7_ > kbd.pointer-events-none) 13(4 nav > button > span) 14(22 span.truncate) 15(16 main > header > button)） ・ その他 5段→3（12(1 span.text-xs) 13(5 div._ph-meta_1yk2g_22 > span) 14(1 span.truncate) 15(1 main > details > summary) 18(1 svg.shrink-0 > text)）
+  ▼ 角丸 5種（px(使用数 代表セレクタ)・3種以下へ）: 4(4 #base-ui-_r_7_ > kbd.pointer-events-none) 8(144 a.relative) 12(136 div._center_1yk2g_203 > nav > button) 18(24 main > section > article) 999(8 #base-ui-_r_11_ > span.h-1.5)
+最優先3件（統合・破れ→乱れ→型紙の順）: ①[破れ] 小タップ標的1件（両辺24px以上に） ②[乱れ] 文字サイズの段数過多(24点) ③[乱れ] 似て非なる色(12点)
+破れ: コントラスト0・タップ1・はみ出しなし・極小文字0・未計測3（簡易検査・WCAG適合判定ではない）
+  ▼ 小タップ標的 1件: #base-ui-_r_p_ 16×1024
+  ▼ 未計測（目視の宿題） 3件: span.truncate×2 画像/グラデ地 ・ #base-ui-_r_7_ > span.flex-1 画像/グラデ地
+読みやすさ（行長・行間は報告のみ／詰まり・段落なしは採点）: 問題なし
+主要動線: article > fieldset > button「最初の試作品失敗から描きます」→ <button>（行き先は機能検収で確認）
+卒業判定: 未卒業 ← 散らかり度40（基準30未満） / 小タップ標的1件 / 未計測3件（画像/グラデ背景の文字。目視で確認）
+━━ そろい v0（整列台帳・報告のみ） ━━
+ずれ度: 0（参考点・卒業ラインへの算入は裁定待ち）
+ズレ: なし

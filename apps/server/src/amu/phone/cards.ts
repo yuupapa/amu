@@ -90,6 +90,7 @@ export function presentRequest<T extends typeof itemSchema.Type>(
     q &&
     item.questions?.length === 1 &&
     !q.multiSelect &&
+    (q.allowCustomAnswer !== false || q.options.length > 0) &&
     safeText(JSON.stringify(q))
   ) {
     return {
@@ -102,6 +103,9 @@ export function presentRequest<T extends typeof itemSchema.Type>(
   }
   return {
     kind: "chat",
+    ...(item.type === "user_input_request" && item.questions && item.questions.length > 1
+      ? { questionCount: item.questions.length }
+      : {}),
     text:
       item.questions?.map((q) => safeText(q.question) ?? "チャットで確認してください").join("\n") ||
       "チャットで内容を確認してください",

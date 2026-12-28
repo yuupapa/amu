@@ -4,7 +4,7 @@ import { Mochi } from "./Mochi";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { Bot, EnvironmentId } from "@t3tools/contracts";
 import { MessageCirclePlusIcon, SettingsIcon } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import type { MochiState } from "./mochiAppearance";
 import { WorkspacePageHeader } from "../../components/WorkspacePageHeader";
 import { Button } from "../../components/ui/button";
@@ -19,6 +19,8 @@ import { BotSuggestions } from "./BotSuggestions";
 import { useBotEnvironments } from "./BotsSection";
 import { botErrorMessage, botModelName } from "./botPresentation";
 
+import { useDesk, hideDesk, showDesk } from "../phone/deskStore";
+const Desk = lazy(async () => ({ default: (await import("../phone/PhonePage")).WorkDesk }));
 export function BotHome({ environmentId, botId }: { environmentId: EnvironmentId; botId: string }) {
   const navigate = useNavigate();
   const router = useRouter();
@@ -30,8 +32,33 @@ export function BotHome({ environmentId, botId }: { environmentId: EnvironmentId
   const bot =
     live ?? (!destination || destination.loading || destination.failed ? lastBot : undefined);
   if (bot !== lastBot) setLastBot(bot);
+  const [classic, chooseClassic] = useState(false);
+  const chief = bot?.name === "参謀";
+  const desk = chief && !classic;
+  useEffect(() => {
+    if (!desk) return;
+    useDesk.setState({ home: environmentId, dock: null, filter: "全案件" });
+    return () => useDesk.setState({ home: null });
+  }, [desk, environmentId]);
   const [editing, setEditing] = useState<Bot | null>(null);
   const [savedSettings, setSavedSettings] = useState(false);
+  const startHome = useAtomCommand(serverEnvironment.openBotHome, { reportFailure: false });
+  const canStart = useAtomValue(serverEnvironment.openBotHome.permissionAtom(environmentId));
+  const [opening, setOpening] = useState(false);
+  const [openError, setOpenError] = useState(false);
+  async function openChiefChat() {
+    if (!bot || opening || !canStart) return;
+    setOpening(true);
+    const result = await startHome({ environmentId, input: { botId: bot.id } });
+    setOpening(false);
+    if (result._tag === "Success") {
+      if (window.innerWidth >= 1050) showDesk(environmentId);
+      void navigate({
+        to: "/$environmentId/$threadId",
+        params: { environmentId, threadId: result.value },
+      });
+    } else setOpenError(true);
+  }
   const leave = () => {
     if (canGoBack) router.history.back();
     else void navigate({ to: "/", replace: true });
@@ -57,79 +84,105 @@ export function BotHome({ environmentId, botId }: { environmentId: EnvironmentId
   return (
     <SidebarInset>
       <WorkspacePageHeader electron={isElectron}>
-        <span className="truncate text-sm font-medium">Bots</span>
+        <span className="truncate text-sm font-medium">{desk ? "参謀" : "Bots"}</span>
+        {chief && (
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              hideDesk();
+              chooseClassic(!classic);
+            }}
+          >
+            {desk ? "従来のBot画面" : "全案件の仕事"}
+          </Button>
+        )}
+        {desk && bot && (
+          <Button size="sm" disabled={!canStart || opening} onClick={() => void openChiefChat()}>
+            参謀に相談
+          </Button>
+        )}
       </WorkspacePageHeader>
-      <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
-        <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 pt-6 pb-16 sm:px-8">
-          {bot ? (
-            <>
-              <BotBoard
-                bot={bot}
-                environmentId={environmentId}
-                connected={Boolean(destination)}
-                renderOverview={(state) => (
-                  <>
-                    <BotOverview
-                      state={state}
-                      bot={bot}
-                      environmentId={environmentId}
-                      refresh={destination?.refresh}
-                      sameName={Boolean(
-                        destination?.bots.some(
-                          (other) => other.id !== bot.id && other.name === bot.name,
-                        ),
+      {desk ? (
+        <Suspense fallback={<p>全案件の仕事を読み込んでいます…</p>}>
+          {openError && (
+            <p role="alert">参謀のチャットを開けませんでした。接続と操作権限を確認してください。</p>
+          )}
+          <Desk key={environmentId} mode="home" environmentId={environmentId} />
+        </Suspense>
+      ) : (
+        <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
+          <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 pt-6 pb-16 sm:px-8">
+            {bot ? (
+              <>
+                <BotBoard
+                  bot={bot}
+                  environmentId={environmentId}
+                  connected={Boolean(destination)}
+                  renderOverview={(state) => (
+                    <>
+                      <BotOverview
+                        state={state}
+                        bot={bot}
+                        environmentId={environmentId}
+                        refresh={destination?.refresh}
+                        sameName={Boolean(
+                          destination?.bots.some(
+                            (other) => other.id !== bot.id && other.name === bot.name,
+                          ),
+                        )}
+                        onEdit={() => {
+                          setSavedSettings(false);
+                          setEditing(bot);
+                        }}
+                      />
+                      {savedSettings && (
+                        <p role="status" className="text-sm">
+                          Bot の設定を保存しました。
+                        </p>
                       )}
-                      onEdit={() => {
-                        setSavedSettings(false);
-                        setEditing(bot);
-                      }}
-                    />
-                    {savedSettings && (
-                      <p role="status" className="text-sm">
-                        Bot の設定を保存しました。
-                      </p>
-                    )}
-                  </>
-                )}
-              />
-              <BotSuggestions
-                bot={bot}
-                environmentId={environmentId}
-                connected={Boolean(destination)}
-              />
-            </>
-          ) : started ? null : (
-            <div className="space-y-4">
-              <p role="status">
-                {!destination
-                  ? "接続先を確認しています。表示されない場合は接続設定を確認してください。"
-                  : destination.failed
-                    ? "一覧を読み込めませんでした。接続を確認して再読み込みしてください。"
-                    : destination.loading
-                      ? "Bot を読み込んでいます。少しお待ちください。"
-                      : create
-                        ? "この接続先では Bot を作成できません。操作権限を確認してください。"
-                        : "Bot が見つかりません。サイドバーで別の Bot を選んでください。"}
-              </p>
-              <div className="flex gap-2">
-                <Button variant="outline" onClick={leave}>
-                  戻る
-                </Button>
-                {destination && <Button onClick={destination.refresh}>再読み込み</Button>}
+                    </>
+                  )}
+                />
+                <BotSuggestions
+                  bot={bot}
+                  environmentId={environmentId}
+                  connected={Boolean(destination)}
+                />
+              </>
+            ) : started ? null : (
+              <div className="space-y-4">
+                <p role="status">
+                  {!destination
+                    ? "接続先を確認しています。表示されない場合は接続設定を確認してください。"
+                    : destination.failed
+                      ? "一覧を読み込めませんでした。接続を確認して再読み込みしてください。"
+                      : destination.loading
+                        ? "Bot を読み込んでいます。少しお待ちください。"
+                        : create
+                          ? "この接続先では Bot を作成できません。操作権限を確認してください。"
+                          : "Bot が見つかりません。サイドバーで別の Bot を選んでください。"}
+                </p>
+                <div className="flex gap-2">
+                  <Button variant="outline" onClick={leave}>
+                    戻る
+                  </Button>
+                  {destination && <Button onClick={destination.refresh}>再読み込み</Button>}
+                </div>
               </div>
-            </div>
-          )}
-          {(editing || started) && (
-            <BotEditorDialog
-              environmentId={environmentId}
-              bot={editing}
-              onClose={create ? leave : () => setEditing(null)}
-              onSaved={saved}
-              onRemoved={removed}
-            />
-          )}
+            )}
+            {(editing || started) && (
+              <BotEditorDialog
+                environmentId={environmentId}
+                bot={editing}
+                onClose={create ? leave : () => setEditing(null)}
+                onSaved={saved}
+                onRemoved={removed}
+              />
+            )}
+          </div>
         </div>
-      </div>
+      )}
     </SidebarInset>
   );
 }

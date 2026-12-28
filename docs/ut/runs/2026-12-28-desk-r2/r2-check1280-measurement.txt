@@ -1,0 +1,20 @@
+━━ ものさし v1.6.2 ━━
+散らかり度: 14 / 定番度: 33 → AIスロップ象限（整っているが既視感）
+要素数: 509 | 色クラスタ13（似て非なる色5） | 余白15種 | 文字7段 | 角丸3種 | 影3種
+合格圏への道筋（→は上から順にそこまで直し切った場合の散らかり度。修理の順は下の「最優先3件」）: 似て非なる色 5件=10点→4 ・ 文字サイズの段数過多 1件=4点→0
+  ▼ 似て非なる色 5件（元色→寄せ先 使用箇所）: #FFFFFF→#FCFCFC span.truncate,button.peer/menu-button,#base-ui-_r_7e_ ・ #FAFAFA→#FCFCFC div.flex,#base-ui-_r_79_ > kbd.pointer-events-none,label._search_1qur2_344 ・ #E4E4E7→#FCFCFC main > header > button,main > section > article,article > fieldset > button ・ #E8F1F1→#FCFCFC div._center_1qur2_200 > nav > button,div._filters_1qur2_296 > button ・ #262626→#27272A span.truncate
+  ▼ 文字サイズ 役割内の割れ 1（全ページ7段・採点は役割内だけ）: 釦 3段→2（8.3(3 text.font-mono) 12(2 #base-ui-_r_79_ > kbd.pointer-events-none) 14(68 span.truncate)）
+最優先3件（統合・破れ→乱れ→型紙の順）: ①[乱れ] 似て非なる色(10点) ②[乱れ] 文字サイズの段数過多(4点) ③[型紙] 書体を選ぶ。既定のままで出荷しない（default-font-stack）
+破れ: コントラスト0・タップ0・はみ出しなし・極小文字0・未計測3（簡易検査・WCAG適合判定ではない）
+  ▼ 未計測（目視の宿題） 3件: span.truncate×2 画像/グラデ地 ・ #base-ui-_r_79_ > span.flex-1 画像/グラデ地
+読みやすさ（行長・行間は報告のみ／詰まり・段落なしは採点）: 問題なし
+型紙の一致 1: card-grid×2
+  ▼ 型紙の場所: card-grid
+改善ポイント（効く順・上位5）:
+  1. 書体を選ぶ。既定のままで出荷しない（default-font-stack）
+  2. カード格子の節を1つに絞る。残りは表・一覧・文で（card-grid）
+主要動線: article > fieldset > button「最初の試作品失敗から描きます」→ <button>（行き先は機能検収で確認）
+卒業判定: 未卒業 ← 定番度33（基準30未満） / 未計測3件（画像/グラデ背景の文字。目視で確認）
+━━ そろい v0（整列台帳・報告のみ） ━━
+ずれ度: 0（参考点・卒業ラインへの算入は裁定待ち）
+ズレ: なし

@@ -1,0 +1,450 @@
+{
+  "phoneBefore": {
+    "width": 390,
+    "tab": "動画",
+    "position": 12,
+    "duration": 25,
+    "paused": true,
+    "visible": true,
+    "version": true,
+    "draft": "字幕を少し大きく",
+    "offerAdopt": false,
+    "overflow": false
+  },
+  "phoneHidden": {
+    "width": 390,
+    "tab": "仕事",
+    "position": 12,
+    "duration": 25,
+    "paused": true,
+    "visible": false,
+    "version": false,
+    "draft": "字幕を少し大きく",
+    "offerAdopt": false,
+    "overflow": false
+  },
+  "phoneBack": {
+    "width": 390,
+    "tab": "動画",
+    "position": 12,
+    "duration": 25,
+    "paused": true,
+    "visible": true,
+    "version": true,
+    "draft": "字幕を少し大きく",
+    "offerAdopt": false,
+    "overflow": false
+  },
+  "phoneReopen": {
+    "width": 390,
+    "tab": "動画",
+    "position": 12,
+    "duration": 25,
+    "paused": true,
+    "visible": true,
+    "version": true,
+    "draft": "字幕を少し大きく",
+    "offerAdopt": false,
+    "overflow": false
+  },
+  "botDestination": [
+    "/78c7979d-4cba-495d-ba8c-ad3932f83db3/desk-qa-sort-home",
+    false
+  ],
+  "night": [
+    true,
+    true,
+    "rgb(255, 154, 159)",
+    "oklch(0.145 0 none)"
+  ],
+  "desktopQuestions": [
+    12,
+    "字幕を少し大きく",
+    "仕事一覧\n返事待ち 1件 · 質問 1件　あとで 0件\n",
+    true,
+    "desk-qa-chief",
+    false
+  ],
+  "deferred": {
+    "width": 1280,
+    "tab": "動画",
+    "position": 12,
+    "duration": 25,
+    "paused": true,
+    "visible": true,
+    "version": true,
+    "draft": "字幕を少し大きく",
+    "offerAdopt": false,
+    "head": "仕事一覧\n返事待ち 0件 · 質問 0件　あとで 1件\n",
+    "overflow": false
+  },
+  "restored": {
+    "width": 1280,
+    "tab": "動画",
+    "position": 12,
+    "duration": 25,
+    "paused": true,
+    "visible": true,
+    "version": true,
+    "draft": "字幕を少し大きく",
+    "offerAdopt": false,
+    "head": "仕事一覧\n返事待ち 1件 · 質問 1件　あとで 0件\n",
+    "overflow": false
+  },
+  "tabletBefore": {
+    "width": 768,
+    "tab": "動画",
+    "position": 12,
+    "duration": 25,
+    "paused": true,
+    "visible": true,
+    "version": true,
+    "draft": "字幕を少し大きく",
+    "offerAdopt": false,
+    "head": "仕事一覧返事待ち 1件 · 質問 1件　あとで 0件",
+    "overflow": false
+  },
+  "tabletFiltered": [
+    "仕事",
+    "参謀\n従来のBot画面\n参謀に相談\n返事待ち 1\n仕事\n動画\nBot\n?\n参謀　／　全案件\n仕事\n更新\n仕事一覧\n返事待ち 1件 · 質問 1件　あとで 0件\n全案件\n返事待ち\n停止中\n開始・再開待ち\n作業中\n結果を確認中\nあとで\n完了\n星空の短編 · 直接の依頼\n星座の図解\n停止中\n12/28 09:54\n停止・実行結果は直近14日分です。",
+    12,
+    0,
+    "停止中"
+  ],
+  "tabletReturn": {
+    "width": 768,
+    "tab": "動画",
+    "position": 12,
+    "duration": 25,
+    "paused": true,
+    "visible": true,
+    "version": true,
+    "draft": "字幕を少し大きく",
+    "offerAdopt": false,
+    "head": "仕事一覧返事待ち 1件 · 質問 1件　あとで 0件",
+    "overflow": false
+  },
+  "tabletReopen": {
+    "width": 768,
+    "tab": "動画",
+    "position": 12,
+    "duration": 25,
+    "paused": true,
+    "visible": true,
+    "version": true,
+    "draft": "字幕を少し大きく",
+    "offerAdopt": false,
+    "head": "仕事一覧返事待ち 1件 · 質問 1件　あとで 0件",
+    "overflow": false
+  },
+  "autoPause": {
+    "width": 768,
+    "tab": "仕事",
+    "position": 12.767307,
+    "duration": 25,
+    "paused": true,
+    "visible": false,
+    "version": false,
+    "draft": "字幕を少し大きく",
+    "offerAdopt": false,
+    "overflow": false
+  },
+  "autoReturn": {
+    "width": 768,
+    "tab": "動画",
+    "position": 12.767307,
+    "duration": 25,
+    "paused": true,
+    "visible": true,
+    "version": true,
+    "draft": "字幕を少し大きく",
+    "offerAdopt": false,
+    "head": "仕事一覧返事待ち 1件 · 質問 1件　あとで 0件",
+    "overflow": false
+  },
+  "legacy": "Bots\n全案件の仕事\n参謀\n\nGPT-6.3-Astra\n\nホームチャットを開く\nすべてのチャット\nBot を編集\n確認が必要\n0件\n\n確認が必要な仕事はありません。ホームチャットで仕事を頼めます。\n\n作業中\n0件\n\nホームチャットを開いて仕事を頼めます。\n\n完了\n7日以内・最新20件\n\n直近7日間に完了した仕事がここに表示されます。\n\n定期実行\n追加\n\n定期実行はありません。「追加」でホームチャットに仕事を予約できます。\n",
+  "botReady": true,
+  "optional": "任意の返信　4件\nものづくりの物語 · 直接の依頼\n町工場の物語の台本\n12/28 10:03\n\n冒頭はどちらから始めますか？\n\n最初の試作品\n失敗から描きます\n工場の朝\n日常から描きます\n送信\n全文を読む\n12/28 10:02\n\n本編の長さを選んでください。\n\n3分\n短編にします\n8分\n背景まで紹介します\n送信\n全文を読む\n星空の短編 · 直接の依頼\n12/28 10:01\n字幕の仕上げ\n\n夜空の場面の字幕はどちらが読みやすいですか？\n\n白に黒い縁\n明るい場面向き\n淡い黄色\n暗い場面向き\n送信\n全文を読む\n整理Bot\n12/28 09:40\n整理Botのホーム\n\n次の提案（返信は任意）\n\nA. 一覧を確認する\nB. 今回は見送る\n送信\n全文を読む",
+  "searchBefore": [
+    "表紙",
+    "停止中",
+    " 0件\n全案件\n返事待ち\n停止中\n開始・再開待ち\n作業中\n結果を確認中\nあとで\n完了\n\n該当する仕事はありません。\n\n停止・実行結果は直近14日分です。"
+  ],
+  "searchAfter": [
+    "",
+    "停止中",
+    "再開待ち\n作業中\n結果を確認中\nあとで\n完了\n星空の短編 · 直接の依頼\n星座の図解\n停止中\n12/28 09:54\n停止・実行結果は直近14日分です。"
+  ],
+  "controls": [
+    {
+      "screen": [
+        1280,
+        800,
+        1280
+      ],
+      "rail": [
+        199,
+        215,
+        16,
+        800
+      ],
+      "closestLeft": 199,
+      "closestRight": 220,
+      "stop": "rgb(170, 35, 53)",
+      "sidebar": [
+        "停止中\n1",
+        "停止中"
+      ],
+      "buttonEdges": [
+        [
+          "検索\n⌘K",
+          null,
+          8,
+          199,
+          true,
+          true
+        ],
+        [
+          "",
+          "Bot を作成",
+          175,
+          199,
+          true,
+          true
+        ],
+        [
+          "全案件の仕事",
+          null,
+          8,
+          199,
+          true,
+          true
+        ],
+        [
+          "返事待ち\n1",
+          null,
+          8,
+          199,
+          true,
+          true
+        ],
+        [
+          "停止中\n1",
+          null,
+          8,
+          199,
+          true,
+          true
+        ],
+        [
+          "参謀",
+          null,
+          8,
+          199,
+          true,
+          true
+        ],
+        [
+          "整理Bot",
+          null,
+          8,
+          199,
+          true,
+          true
+        ],
+        [
+          "も語\nものづくりの物",
+          null,
+          8,
+          199,
+          true,
+          true
+        ],
+        [
+          "SR\nserver",
+          null,
+          8,
+          199,
+          true,
+          true
+        ],
+        [
+          "星編\n星空の短編",
+          null,
+          8,
+          199,
+          true,
+          true
+        ],
+        [
+          "",
+          "サイドバーの幅を変更",
+          199,
+          215,
+          true,
+          true
+        ]
+      ]
+    },
+    {
+      "screen": [
+        960,
+        960,
+        960
+      ],
+      "rail": [
+        239,
+        263,
+        24,
+        960
+      ],
+      "closestLeft": 239,
+      "closestRight": 268,
+      "stop": "rgb(170, 35, 53)",
+      "sidebar": [
+        "停止中\n1",
+        "停止中"
+      ],
+      "buttonEdges": [
+        [
+          "検索\n⌘K",
+          null,
+          8,
+          239,
+          true,
+          true
+        ],
+        [
+          "",
+          "Bot を作成",
+          215,
+          239,
+          true,
+          true
+        ],
+        [
+          "全案件の仕事",
+          null,
+          8,
+          239,
+          true,
+          true
+        ],
+        [
+          "返事待ち\n1",
+          null,
+          8,
+          239,
+          true,
+          true
+        ],
+        [
+          "停止中\n1",
+          null,
+          8,
+          239,
+          true,
+          true
+        ],
+        [
+          "参謀",
+          null,
+          8,
+          239,
+          true,
+          true
+        ],
+        [
+          "整理Bot",
+          null,
+          8,
+          239,
+          true,
+          true
+        ],
+        [
+          "も語\nものづくりの物",
+          null,
+          8,
+          239,
+          true,
+          true
+        ],
+        [
+          "SR\nserver",
+          null,
+          8,
+          239,
+          true,
+          true
+        ],
+        [
+          "星編\n星空の短編",
+          null,
+          8,
+          239,
+          true,
+          true
+        ],
+        [
+          "",
+          "サイドバーの幅を変更",
+          239,
+          263,
+          true,
+          true
+        ]
+      ]
+    },
+    {
+      "screen": [
+        768,
+        1024,
+        768
+      ],
+      "rail": null,
+      "closestLeft": 199,
+      "closestRight": 220,
+      "stop": "rgb(170, 35, 53)",
+      "sidebar": [
+        "停止中\n1",
+        "停止中"
+      ],
+      "buttonEdges": {
+        "toolIcon": {
+          "_tag": "website",
+          "pageUrl": "http://localhost:6931/bots/78c7979d-4cba-495d-ba8c-ad3932f83db3/desk-qa-chief"
+        },
+        "value": null
+      }
+    }
+  ],
+  "marks": [
+    [
+      {
+        "thread_id": "desk-qa-opening",
+        "action": null
+      }
+    ],
+    [
+      {
+        "thread_id": "desk-qa-opening",
+        "action": null
+      },
+      {
+        "thread_id": "desk-qa-poster",
+        "action": "later"
+      }
+    ],
+    [
+      {
+        "thread_id": "desk-qa-opening",
+        "action": null
+      },
+      {
+        "thread_id": "desk-qa-poster",
+        "action": null
+      }
+    ]
+  ]
+}

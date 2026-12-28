@@ -44,6 +44,7 @@ describe("RPC authorization scopes", () => {
   it("keeps Bot lists available to observers and guards changes on both client and server", () => {
     for (const method of [
       WS_METHODS.phoneInbox,
+      WS_METHODS.phoneMarks,
       WS_METHODS.botsList,
       WS_METHODS.botsSubscribe,
       WS_METHODS.botsSuggestions,
@@ -52,6 +53,7 @@ describe("RPC authorization scopes", () => {
     }
     for (const method of [
       WS_METHODS.botsUpdate,
+      WS_METHODS.setPhoneMark,
       // Opening can recreate a deleted or archived home thread.
       WS_METHODS.botsOpenHome,
       WS_METHODS.botsRemove,
@@ -273,6 +275,30 @@ it("requires operate permission for tool updates even alongside a read-only chec
 });
 
 describe("RPC scope middleware", () => {
+  it.effect("prevents a read-only device from updating work marks before dispatch", () =>
+    Effect.gen(function* () {
+      const method = WS_METHODS.setPhoneMark;
+      const group = WsRpcGroup.omit(
+        ...[...WsRpcGroup.requests.keys()].filter(
+          (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, typeof method> => tag !== method,
+        ),
+      );
+      const client = yield* RpcTest.makeClient(group).pipe(
+        Effect.provide(
+          Layer.merge(
+            group.toLayerHandler(method, () => Effect.die("unexpected mark update")),
+            RpcAuthorization.layer([AuthOrchestrationReadScope]),
+          ),
+        ),
+      );
+      expect(
+        yield* client[method]({ threadId: ThreadId.make("t"), action: "later", version: "q" }).pipe(
+          Effect.flip,
+        ),
+      ).toMatchObject({ requiredPermission: AuthOrchestrationOperateScope });
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("rejects phone answers on a read-only connection before dispatch", () =>
     Effect.gen(function* () {
       const method = ORCHESTRATION_V2_WS_METHODS.dispatchCommand;

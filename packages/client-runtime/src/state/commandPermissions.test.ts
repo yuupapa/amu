@@ -68,6 +68,7 @@ describe("command permissions", () => {
         registry.set(sessions(env), AsyncResult.success(grant(true)));
         registry.set(sessions(other), AsyncResult.success(grant(false)));
         for (const tag of [
+          WS_METHODS.setPhoneMark,
           WS_METHODS.botsUpdate,
           WS_METHODS.botsOpenHome,
           WS_METHODS.botsRemove,

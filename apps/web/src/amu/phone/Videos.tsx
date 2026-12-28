@@ -11,13 +11,20 @@ import { useEnvironmentScope } from "../../state/session";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { VideoReview, type Delivery } from "./VideoReview";
 import { stamp, type Chat } from "./PhoneView";
+import { reviewKey, reviewStatus, versionLabel, type ReviewStatus } from "./video";
 import styles from "./phone.module.css";
 
 function Player({
   clip,
   environmentId,
   ...delivery
-}: Delivery & { clip: PhoneVideo; environmentId: EnvironmentId }) {
+}: Delivery & {
+  active: boolean;
+  clip: PhoneVideo;
+  environmentId: EnvironmentId;
+  destination: string;
+  verify: () => Promise<ReviewStatus>;
+}) {
   const resource = { _tag: "media-file" as const, threadId: clip.threadId, path: clip.path };
   const asset = useAssetUrlState(environmentId, resource);
   const refresh = useAssetUrlRefresh(environmentId, resource);
@@ -25,7 +32,7 @@ function Player({
     <VideoReview
       {...delivery}
       clip={clip}
-      storageKey={JSON.stringify(["amu-review", environmentId, clip.threadId, clip.path, clip.at])}
+      storageKey={reviewKey(environmentId, clip)}
       url={asset._tag === "Success" ? asset.url : null}
       expiresAt={asset._tag === "Success" ? asset.expiresAt : 0}
       sourceFailed={asset._tag === "Failure"}
@@ -33,17 +40,26 @@ function Player({
     />
   );
 }
-export function Videos({
+type VideosProps = {
+  active?: boolean;
+  environmentId: EnvironmentId;
+  ids: ThreadId[];
+  chats: Map<ThreadId, Chat>;
+} & Omit<Delivery, "queued">;
+
+export function Videos(props: VideosProps) {
+  return <VideoBrowser key={props.environmentId} {...props} />;
+}
+
+function VideoBrowser({
+  active = true,
   environmentId,
   connected,
   ids,
   chats,
   canSend,
   send,
-}: { environmentId: EnvironmentId; ids: ThreadId[]; chats: Map<ThreadId, Chat> } & Omit<
-  Delivery,
-  "queued"
->) {
+}: VideosProps) {
   const access = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
   const query = useAtomQueryRunner(serverEnvironment.phoneVideos, {
     reportFailure: false,
@@ -53,15 +69,15 @@ export function Videos({
   const [selected, select] = useState<PhoneVideo | null>(null);
   const [revision, bump] = useState(0);
   const [status, show] = useState("動画を探しています…");
-  const currentIds = useEffectEvent(() => (selected ? null : ids));
+  const currentIds = useEffectEvent(() => ids);
   const ready = ids.length > 0;
-  const request = ready && connected ? revision : null;
+  // Opening the player invalidates any list refresh already in flight. It must
+  // never swap out the video while there is an unsent comment.
+  const request = active && ready && connected && !selected ? revision : null;
   useEffect(() => {
     if (!access || request === null) return;
-    const pendingIds = currentIds();
-    if (!pendingIds) return;
     let cancelled = false;
-    const threads = pendingIds.map((threadId) => ({ threadId }));
+    const threads = currentIds().map((threadId) => ({ threadId }));
     void (async () => {
       show("動画を探しています…");
       const clips: PhoneVideo[] = [];
@@ -91,14 +107,17 @@ export function Videos({
   if (!access && (connected || !selected))
     return <p>動画を見るにはファイルの読み取り権限が必要です。</p>;
   const list = groups.find((g) => g[0]?.threadId === selected?.threadId);
-  const index = list && selected ? list.findIndex((clip) => clip.path === selected.path) : -1;
+  const index =
+    list && selected
+      ? list.findIndex((clip) => clip.path === selected.path && clip.revision === selected.revision)
+      : -1;
   if (selected && list && index >= 0) {
     const chat = chats.get(selected.threadId);
     return (
       <article>
         <button onClick={() => select(null)}>動画一覧に戻る</button>
         <small>
-          {chat?.project}　{chat?.title}
+          {chat?.project}　{chat?.title}　{versionLabel(selected)}
         </small>
         <h2>{selected.name}</h2>
         <div className={styles["ph-row"]}>
@@ -111,12 +130,21 @@ export function Videos({
           </button>
         </div>
         <Player
-          key={JSON.stringify([selected.threadId, selected.path])}
+          active={active}
+          key={reviewKey(environmentId, selected)}
+          destination={chat ? chat.project + "　" + chat.title : "元のチャットを確認できません"}
+          verify={async () => {
+            const result = await query({
+              environmentId,
+              input: { threads: [{ threadId: selected.threadId }] },
+            });
+            return result._tag === "Success" ? reviewStatus(selected, result.value) : "unverified";
+          }}
           environmentId={environmentId}
           connected={connected}
           clip={selected}
           send={send}
-          canSend={canSend}
+          canSend={canSend && !!chat && ids.includes(selected.threadId)}
           queued={!!chat?.start}
         />
       </article>
@@ -133,11 +161,12 @@ export function Videos({
           <article key={id}>
             <small>{chat?.project}</small>
             <h2>{chat?.title}</h2>
-            {group.map((clip, i) => (
+            {group.map((clip) => (
               <button key={clip.path} onClick={() => select(clip)}>
                 {clip.name}
                 <small>
-                  {group.length}本中{group.length - i}本目　{stamp(clip.at)}
+                  {versionLabel(clip)}
+                  {reviewStatus(clip, group) === "older" ? "　旧版" : ""}　{stamp(clip.at)}
                   {" · "}
                   {Math.ceil(clip.bytes / 1000000)} MB
                 </small>
